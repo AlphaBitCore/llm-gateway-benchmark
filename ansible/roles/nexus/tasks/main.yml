@@ -1,0 +1,129 @@
+---
+# Nexus gateway (Go) host-native, built from the LOCAL private repo (rsync'd from
+# the control machine). Services on this box: ai-gateway(:3050) + hub + control-plane
+# + cp-ui via nginx + PG/Redis/NATS. NO compliance-proxy, NO agent (not needed for bench).
+#
+# The repo's own tooling is the source of truth (CLAUDE.md). This role wraps it for
+# a benchmark host (built binaries + systemd) + points the provider at the mock via
+# the admin API (CONFIGURE-NEXUS.md). Repo-specific commands (build tags, cmd paths,
+# seed target, admin auth) are confirmed on first live deploy — flagged inline.
+
+- name: Deps — Vectorscan build chain, NATS, nginx, Node (cp-ui + prisma)
+  ansible.builtin.dnf:
+    name: [cmake, ragel, boost-devel, pcre-devel, nginx, nodejs]
+    state: present
+
+- name: Build + install Vectorscan (Hyperscan-compatible, host-native)
+  ansible.builtin.shell: |
+    test -f /usr/local/lib/libhs.so && exit 0
+    cd /opt && rm -rf vectorscan && git clone --depth 1 https://github.com/VectorCamp/vectorscan
+    cd vectorscan && cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j$(nproc)
+    cmake --install build && ldconfig
+  args: { creates: /usr/local/lib/libhs.so }
+
+- name: Install NATS server
+  ansible.builtin.shell: |
+    test -x /usr/local/bin/nats-server && exit 0
+    cd /tmp && curl -fsSL https://github.com/nats-io/nats-server/releases/latest/download/nats-server-linux-amd64.tar.gz -o nats.tgz
+    tar xzf nats.tgz --strip-components=1 -C /usr/local/bin '*/nats-server'
+  args: { creates: /usr/local/bin/nats-server }
+
+- name: Sync nexus repo from control machine
+  ansible.posix.synchronize:
+    src: "{{ nexus_repo_src }}/"
+    dest: /opt/nexus/
+    delete: false
+    rsync_opts: ["--exclude=.git", "--exclude=node_modules", "--exclude=worktrees"]
+
+# --- Build Go services (ai-gateway, hub, control-plane) with the vectorscan build tag ---
+- name: Build nexus Go services
+  ansible.builtin.shell: |
+    export PATH=$PATH:/usr/local/go/bin
+    export CGO_ENABLED=1
+    cd /opt/nexus
+    for svc in nexus-hub control-plane ai-gateway; do
+      go build -tags vectorscan -o /usr/local/bin/nexus-$svc ./packages/$svc/cmd/$svc || \
+      go build -o /usr/local/bin/nexus-$svc ./packages/$svc/cmd/$svc
+    done
+  args: { creates: /usr/local/bin/nexus-ai-gateway }
+  # cmd path + build tag are per-repo; first deploy confirms (repo build script authoritative).
+
+- name: Apply DB schema + reference seed (Prisma)
+  ansible.builtin.shell: |
+    cd /opt/nexus/tools/db-migrate
+    npm ci
+    DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run db:push
+    DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run seed:prod
+  changed_when: true
+
+- name: Build cp-ui
+  ansible.builtin.shell: |
+    cd /opt/nexus/packages/control-plane-ui
+    npm ci && npm run build
+  args: { creates: /opt/nexus/packages/control-plane-ui/dist }
+
+- name: nginx serves cp-ui
+  ansible.builtin.copy:
+    dest: /etc/nginx/conf.d/cp-ui.conf
+    mode: "0644"
+    content: |
+      server {
+        listen 3000;
+        root /opt/nexus/packages/control-plane-ui/dist;
+        location / { try_files $uri /index.html; }
+        location /api/ { proxy_pass http://127.0.0.1:3001; }
+      }
+  notify: restart nginx
+
+- name: systemd units (nats, hub, control-plane, ai-gateway)
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}.service"
+    mode: "0644"
+    content: |
+      [Unit]
+      Description={{ item.name }}
+      After=network.target postgresql.service {{ redis_pkg }}.service
+      [Service]
+      Type=simple
+      EnvironmentFile=-/etc/nexus/nexus.env
+      ExecStart={{ item.exec }}
+      Restart=on-failure
+      LimitNOFILE=1048576
+      [Install]
+      WantedBy=multi-user.target
+  loop:
+    - { name: nats,                exec: "/usr/local/bin/nats-server -js" }
+    - { name: nexus-hub,           exec: "/usr/local/bin/nexus-nexus-hub" }
+    - { name: nexus-control-plane, exec: "/usr/local/bin/nexus-control-plane" }
+    - { name: nexus-ai-gateway,    exec: "/usr/local/bin/nexus-ai-gateway" }
+  notify: reload systemd
+
+- name: nexus env (DB/Redis/NATS + matcher tuning + 100% durable audit)
+  ansible.builtin.copy:
+    dest: /etc/nexus/nexus.env
+    mode: "0644"
+    content: |
+      DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }}
+      REDIS_URL=redis://localhost:6379
+      NATS_URL=nats://localhost:4222
+      NEXUS_CGO_SCAN_LIMIT={{ nexus_cgo_scan_limit }}
+      AI_GATEWAY_AUDIT_LOSS_MODE={{ nexus_audit_loss_mode }}
+  notify: reload systemd
+
+- name: Enable + start services
+  ansible.builtin.systemd: { name: "{{ item }}", enabled: true, state: started, daemon_reload: true }
+  loop: [nats, nginx, nexus-hub, nexus-control-plane, nexus-ai-gateway]
+
+- name: Wait for ai-gateway
+  ansible.builtin.wait_for: { port: "{{ ports.nexus }}", host: 127.0.0.1, timeout: 120 }
+
+# --- Register the mock as a provider (data via admin API; CONFIGURE-NEXUS.md) ---
+# base_url = mock PRIVATE IP (mock is on another box in this subnet), not 127.0.0.1.
+- name: Configure provider + model + virtual key
+  ansible.builtin.shell: |
+    cd /opt/nexus && BASE_URL="{{ mock_base_url }}" MODEL="{{ mock_model }}" \
+      bash /opt/perf/scripts/nexus-configure.sh
+  args: { chdir: /opt/nexus }
+  failed_when: false
+  # nexus-configure.sh wraps the cp_curl provider/model/VK calls from
+  # CONFIGURE-NEXUS.md; admin-token bootstrap confirmed on first deploy.

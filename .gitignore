@@ -1,0 +1,14 @@
+# generated at deploy time (host IPs / secrets — never commit)
+ansible/inventory.ini
+ansible/host_targets.env
+*.pem
+*.retry
+ansible/*.retry
+
+# local results / scratch
+/results/
+*.jsonl
+
+# os / editor
+.DS_Store
+worktrees/

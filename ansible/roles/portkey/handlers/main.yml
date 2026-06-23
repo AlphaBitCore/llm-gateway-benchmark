@@ -1,0 +1,3 @@
+---
+- name: restart portkey
+  ansible.builtin.systemd: { name: portkey, state: restarted, daemon_reload: true }

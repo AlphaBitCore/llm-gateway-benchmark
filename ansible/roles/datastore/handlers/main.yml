@@ -1,0 +1,10 @@
+---
+- name: restart postgresql
+  ansible.builtin.systemd:
+    name: postgresql
+    state: restarted
+
+- name: restart redis
+  ansible.builtin.systemd:
+    name: "{{ redis_pkg }}"
+    state: restarted

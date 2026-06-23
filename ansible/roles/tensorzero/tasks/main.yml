@@ -1,0 +1,81 @@
+---
+# TensorZero gateway (Rust) host-native → mock.
+# NOTE on storage: TensorZero's native observability store is ClickHouse, NOT
+# PostgreSQL. For a fair pure-proxy comparison we run with observability DISABLED
+# (no ClickHouse) — TensorZero then proxies without its logging store, analogous
+# to running the others without their audit. This asymmetry is called out in the
+# README (TensorZero ≠ PG; it's the Rust upper-bound proxy baseline).
+
+- name: Install Rust toolchain (rustup)
+  ansible.builtin.shell: |
+    command -v cargo >/dev/null 2>&1 || \
+      curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+  args:
+    creates: /root/.cargo/bin/cargo
+
+- name: Clone TensorZero
+  ansible.builtin.git:
+    repo: https://github.com/tensorzero/tensorzero
+    dest: /opt/tensorzero
+    depth: 1
+    version: main
+
+- name: Build TensorZero gateway (release)
+  ansible.builtin.shell: |
+    source /root/.cargo/env
+    cd /opt/tensorzero
+    cargo build --release --bin gateway
+  args:
+    creates: /opt/tensorzero/target/release/gateway
+  # Binary/package name (`gateway`) + run flags are confirmed on first live deploy;
+  # adjust if the crate exposes a different bin (e.g. tensorzero-gateway).
+
+- name: TensorZero config → mock, observability OFF (no ClickHouse)
+  ansible.builtin.copy:
+    dest: /opt/tensorzero/tensorzero.toml
+    mode: "0644"
+    content: |
+      [gateway]
+      bind_address = "0.0.0.0:{{ ports.tensorzero }}"
+      [gateway.observability]
+      enabled = false
+
+      [models."{{ mock_model }}"]
+      routing = ["mock"]
+      [models."{{ mock_model }}".providers.mock]
+      type = "openai"
+      model_name = "{{ mock_model }}"
+      api_base = "{{ mock_base_url }}/v1"
+
+      [functions.chat]
+      type = "chat"
+      [functions.chat.variants.main]
+      type = "chat_completion"
+      model = "{{ mock_model }}"
+  notify: restart tensorzero
+
+- name: TensorZero systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/tensorzero.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=TensorZero gateway
+      After=network.target
+      [Service]
+      Type=simple
+      Environment=OPENAI_API_KEY={{ mock_api_key }}
+      ExecStart=/opt/tensorzero/target/release/gateway --config-file /opt/tensorzero/tensorzero.toml
+      Restart=on-failure
+      LimitNOFILE=1048576
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart tensorzero
+
+- name: Enable + start TensorZero
+  ansible.builtin.systemd: { name: tensorzero, enabled: true, state: started, daemon_reload: true }
+
+- name: Wait for TensorZero
+  ansible.builtin.wait_for: { port: "{{ ports.tensorzero }}", host: 127.0.0.1, timeout: 60 }
+  # TensorZero exposes an OpenAI-compatible endpoint at /openai/v1/chat/completions;
+  # the loadtest targets that path. Live deploy confirms the exact route + smoke.

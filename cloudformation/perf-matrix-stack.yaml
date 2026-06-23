@@ -1,0 +1,347 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  LLM Gateway benchmark matrix — MULTI-BOX, single VPC/subnet, host-native.
+  Eight EC2 instances in ONE public subnet; each gateway isolated on its own box,
+  all hitting the SAME shared remote mock (fair N-way head-to-head across 5
+  languages: Go / Python / Node / Lua / Rust):
+    - mock       : OpenAI-compatible mock provider                 (:3062)
+    - nexus      : Nexus gateway   + PG/Redis/NATS  (Go)           (:3050)
+    - bifrost    : Bifrost gateway + PG/Redis       (Go)           (:8080)
+    - litellm    : LiteLLM proxy   + PG/Redis       (Python)       (:4000)
+    - kong       : Kong AI Gateway + PG (ai-proxy)  (Lua)          (:8000)
+    - portkey    : Portkey gateway + PG/Redis       (Node)         (:8787)
+    - tensorzero : TensorZero       + PG/Redis      (Rust)         (:3000)
+    - loadtest   : k6 load generator                               (—)
+  CloudFormation = infra + base bootstrap. Ansible (../ansible) = host-native
+  install + tuning per Role tag. On-demand: deploy to bring up, delete-stack to
+  tear down. Nothing persistent except the IaC in git.
+
+Parameters:
+  ProjectName:        { Type: String, Default: nexus-perf-matrix }
+  KeyName:            { Type: AWS::EC2::KeyPair::KeyName, Description: Key pair for SSH/Ansible }
+  AdminCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    AllowedPattern: ^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$
+    Description: CIDR allowed to reach SSH + all gateway/mock ports (0.0.0.0/0 = fully open).
+  GatewayInstanceType: { Type: String, Default: c6i.4xlarge, Description: gateway boxes (compute-optimized, NEVER t-series) }
+  AuxInstanceType:     { Type: String, Default: c6i.4xlarge, Description: mock + loadtest boxes (4xlarge for few-K VU x 50KB) }
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: AL2023 x86_64 (use the arm64 path + c7g.* types for Graviton).
+  VolumeSizeGiB:        { Type: Number, Default: 100 }
+  VolumeIops:           { Type: Number, Default: 6000 }
+  VolumeThroughputMBps: { Type: Number, Default: 500 }
+  PlaybookRepoUrl:
+    Type: String
+    Default: ""
+    Description: >
+      Optional git URL of THIS repo. If set, each box self-provisions on boot via
+      ansible-pull (its role from the per-instance tag). If empty, run Ansible from
+      a control machine (scripts/gen-inventory.sh + ansible-playbook).
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-vpc" }]
+
+  Igw:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-igw" }]
+
+  IgwAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref Igw
+
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.1.0/24
+      MapPublicIpOnLaunch: true
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-subnet" }]
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-rt" }]
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttach
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Igw
+
+  SubnetRouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref RouteTable
+
+  Sg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub "${ProjectName} — SSH + gateway/mock ports exposed"
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 22,   ToPort: 22,   CidrIp: !Ref AdminCidr, Description: SSH/Ansible }
+        - { IpProtocol: tcp, FromPort: 3050, ToPort: 3050, CidrIp: !Ref AdminCidr, Description: Nexus gateway }
+        - { IpProtocol: tcp, FromPort: 8080, ToPort: 8080, CidrIp: !Ref AdminCidr, Description: Bifrost gateway }
+        - { IpProtocol: tcp, FromPort: 4000, ToPort: 4000, CidrIp: !Ref AdminCidr, Description: LiteLLM }
+        - { IpProtocol: tcp, FromPort: 8000, ToPort: 8001, CidrIp: !Ref AdminCidr, Description: Kong proxy + admin }
+        - { IpProtocol: tcp, FromPort: 8787, ToPort: 8787, CidrIp: !Ref AdminCidr, Description: Portkey gateway }
+        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, CidrIp: !Ref AdminCidr, Description: TensorZero gateway }
+        - { IpProtocol: tcp, FromPort: 3062, ToPort: 3062, CidrIp: !Ref AdminCidr, Description: mock provider }
+        - { IpProtocol: tcp, FromPort: 9090, ToPort: 9090, CidrIp: !Ref AdminCidr, Description: metrics (optional) }
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 0.0.0.0/0, Description: all outbound }
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-sg" }]
+
+  SgSelfIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref Sg
+      IpProtocol: "-1"
+      SourceSecurityGroupId: !Ref Sg
+      Description: all intra-SG (gateways reach mock, loadtest reaches gateways)
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref Role]
+
+  MockInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref AuxInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref Sg]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, Throughput: !Ref VolumeThroughputMBps, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-mock" }
+        - { Key: Role, Value: mock }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -eux
+          echo mock > /etc/nexus-perf-role
+          dnf -y install git ansible-core
+          if [ -n "${PlaybookRepoUrl}" ]; then
+            ansible-pull -U "${PlaybookRepoUrl}" -d /opt/perf ansible/site.yml --tags mock || true
+          fi
+
+  NexusInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref Sg]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, Throughput: !Ref VolumeThroughputMBps, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-nexus" }
+        - { Key: Role, Value: nexus }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -eux
+          echo nexus > /etc/nexus-perf-role
+          dnf -y install git ansible-core
+          if [ -n "${PlaybookRepoUrl}" ]; then
+            ansible-pull -U "${PlaybookRepoUrl}" -d /opt/perf ansible/site.yml --tags nexus || true
+          fi
+
+  BifrostInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref Sg]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, Throughput: !Ref VolumeThroughputMBps, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-bifrost" }
+        - { Key: Role, Value: bifrost }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -eux
+          echo bifrost > /etc/nexus-perf-role
+          dnf -y install git ansible-core
+          if [ -n "${PlaybookRepoUrl}" ]; then
+            ansible-pull -U "${PlaybookRepoUrl}" -d /opt/perf ansible/site.yml --tags bifrost || true
+          fi
+
+  LitellmInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref Sg]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, Throughput: !Ref VolumeThroughputMBps, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-litellm" }
+        - { Key: Role, Value: litellm }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -eux
+          echo litellm > /etc/nexus-perf-role
+          dnf -y install git ansible-core
+          if [ -n "${PlaybookRepoUrl}" ]; then
+            ansible-pull -U "${PlaybookRepoUrl}" -d /opt/perf ansible/site.yml --tags litellm || true
+          fi
+
+  KongInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref Sg]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, Throughput: !Ref VolumeThroughputMBps, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-kong" }
+        - { Key: Role, Value: kong }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -eux
+          echo kong > /etc/nexus-perf-role
+          dnf -y install git ansible-core
+          if [ -n "${PlaybookRepoUrl}" ]; then
+            ansible-pull -U "${PlaybookRepoUrl}" -d /opt/perf ansible/site.yml --tags kong || true
+          fi
+
+  PortkeyInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref Sg]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, Throughput: !Ref VolumeThroughputMBps, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-portkey" }
+        - { Key: Role, Value: portkey }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -eux
+          echo portkey > /etc/nexus-perf-role
+          dnf -y install git ansible-core
+          if [ -n "${PlaybookRepoUrl}" ]; then
+            ansible-pull -U "${PlaybookRepoUrl}" -d /opt/perf ansible/site.yml --tags portkey || true
+          fi
+
+  TensorzeroInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref Sg]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, Throughput: !Ref VolumeThroughputMBps, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-tensorzero" }
+        - { Key: Role, Value: tensorzero }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -eux
+          echo tensorzero > /etc/nexus-perf-role
+          dnf -y install git ansible-core
+          if [ -n "${PlaybookRepoUrl}" ]; then
+            ansible-pull -U "${PlaybookRepoUrl}" -d /opt/perf ansible/site.yml --tags tensorzero || true
+          fi
+
+  LoadtestInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref AuxInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref Sg]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, Throughput: !Ref VolumeThroughputMBps, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-loadtest" }
+        - { Key: Role, Value: loadtest }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -eux
+          echo loadtest > /etc/nexus-perf-role
+          dnf -y install git ansible-core
+          if [ -n "${PlaybookRepoUrl}" ]; then
+            ansible-pull -U "${PlaybookRepoUrl}" -d /opt/perf ansible/site.yml --tags loadtest || true
+          fi
+
+Outputs:
+  MockPrivateIp:      { Value: !GetAtt MockInstance.PrivateIp,       Description: mock private IP (gateways point here :3062) }
+  MockPublicIp:       { Value: !GetAtt MockInstance.PublicIp }
+  NexusPublicIp:      { Value: !GetAtt NexusInstance.PublicIp,       Description: "Nexus :3050" }
+  BifrostPublicIp:    { Value: !GetAtt BifrostInstance.PublicIp,     Description: "Bifrost :8080" }
+  LitellmPublicIp:    { Value: !GetAtt LitellmInstance.PublicIp,     Description: "LiteLLM :4000" }
+  KongPublicIp:       { Value: !GetAtt KongInstance.PublicIp,        Description: "Kong :8000" }
+  PortkeyPublicIp:    { Value: !GetAtt PortkeyInstance.PublicIp,     Description: "Portkey :8787" }
+  TensorzeroPublicIp: { Value: !GetAtt TensorzeroInstance.PublicIp,  Description: "TensorZero :3000" }
+  LoadtestPublicIp:   { Value: !GetAtt LoadtestInstance.PublicIp,    Description: "k6 box" }
+  SubnetId:           { Value: !Ref Subnet }

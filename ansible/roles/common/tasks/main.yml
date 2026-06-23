@@ -1,0 +1,84 @@
+---
+# Base tuning + toolchain applied to every box. Idempotent.
+
+- name: Base packages
+  ansible.builtin.dnf:
+    name:
+      - git
+      - gcc
+      - gcc-c++
+      - make
+      - cmake
+      - tar
+      - gzip
+      - jq
+      - htop
+      - sysstat
+      - util-linux        # taskset / cpuset for core pinning
+    state: present
+
+# --- Kernel / network tuning for high-RPS (few-K concurrency) benchmarks ---
+- name: Sysctl tuning
+  ansible.posix.sysctl:
+    name: "{{ item.k }}"
+    value: "{{ item.v }}"
+    sysctl_file: /etc/sysctl.d/99-perf.conf
+    reload: true
+  loop:
+    - { k: fs.file-max,                  v: "2000000" }
+    - { k: net.core.somaxconn,           v: "65535" }
+    - { k: net.core.netdev_max_backlog,  v: "65535" }
+    - { k: net.ipv4.ip_local_port_range, v: "1024 65535" }
+    - { k: net.ipv4.tcp_tw_reuse,        v: "1" }
+    - { k: net.ipv4.tcp_fin_timeout,     v: "15" }
+    - { k: net.ipv4.tcp_max_syn_backlog, v: "65535" }
+
+- name: File-descriptor limits (gateways + generator open many sockets)
+  ansible.builtin.copy:
+    dest: /etc/security/limits.d/99-perf.conf
+    content: |
+      *  soft  nofile  1048576
+      *  hard  nofile  1048576
+    mode: "0644"
+
+- name: systemd default + service NOFILE
+  ansible.builtin.copy:
+    dest: /etc/systemd/system.conf.d/99-perf.conf
+    content: |
+      [Manager]
+      DefaultLimitNOFILE=1048576
+    mode: "0644"
+  notify: reload systemd
+
+# --- Go toolchain (nexus/bifrost/loadtest/mock-rebuild + general) ---
+- name: Detect arch
+  ansible.builtin.set_fact:
+    go_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
+
+- name: Check installed Go version
+  ansible.builtin.command: /usr/local/go/bin/go version
+  register: go_check
+  changed_when: false
+  failed_when: false
+
+- name: Install Go {{ go_version }}
+  when: "go_version not in (go_check.stdout | default(''))"
+  block:
+    - name: Download Go tarball
+      ansible.builtin.get_url:
+        url: "https://go.dev/dl/go{{ go_version }}.linux-{{ go_arch }}.tar.gz"
+        dest: /tmp/go.tgz
+        mode: "0644"
+    - name: Remove old Go
+      ansible.builtin.file: { path: /usr/local/go, state: absent }
+    - name: Unpack Go
+      ansible.builtin.unarchive:
+        src: /tmp/go.tgz
+        dest: /usr/local
+        remote_src: true
+
+- name: Go on PATH for all users
+  ansible.builtin.copy:
+    dest: /etc/profile.d/go.sh
+    content: "export PATH=$PATH:/usr/local/go/bin:$HOME/go/bin\n"
+    mode: "0755"

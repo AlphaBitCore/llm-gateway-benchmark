@@ -1,0 +1,67 @@
+---
+# Portkey Gateway (Node/TypeScript, Hono) host-native → mock.
+# Portkey routes per-request via headers (x-portkey-provider + custom host), so the
+# upstream is set by the loadtest's request headers (see loadtest role / README),
+# not a static config file. PG/Redis are installed for parity but the OSS gateway
+# is largely stateless (no DB required for plain proxying) — noted honestly.
+
+- name: Node.js {{ node_major }}
+  ansible.builtin.shell: |
+    dnf -y module enable nodejs:{{ node_major }} || true
+    dnf -y install nodejs
+  changed_when: false
+
+- name: Clone Portkey gateway
+  ansible.builtin.git:
+    repo: "{{ portkey_repo }}"
+    dest: /opt/portkey
+    depth: 1
+    version: main
+
+- name: npm install + build
+  ansible.builtin.shell: |
+    cd /opt/portkey
+    npm ci
+    npm run build
+  args:
+    creates: /opt/portkey/build
+
+- name: Portkey systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/portkey.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Portkey gateway
+      After=network.target
+      [Service]
+      Type=simple
+      WorkingDirectory=/opt/portkey
+      Environment=PORT={{ ports.portkey }}
+      ExecStart=/usr/bin/node /opt/portkey/build/start-server.js
+      Restart=on-failure
+      LimitNOFILE=1048576
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart portkey
+
+- name: Enable + start Portkey
+  ansible.builtin.systemd: { name: portkey, enabled: true, state: started, daemon_reload: true }
+
+- name: Wait for Portkey
+  ansible.builtin.wait_for: { port: "{{ ports.portkey }}", host: 127.0.0.1, timeout: 60 }
+
+- name: Smoke — route to mock via Portkey headers
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.portkey }}/v1/chat/completions"
+    method: POST
+    headers:
+      x-portkey-provider: "openai"
+      x-portkey-custom-host: "{{ mock_base_url }}/v1"
+      Authorization: "Bearer {{ mock_api_key }}"
+    body_format: json
+    body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_portkey" }] }
+  register: r
+  failed_when: "'chatcmpl-llm-mock' not in (r.content | default(''))"
+  # build entrypoint path / header names may vary by Portkey version — first live
+  # deploy confirms; adjust ExecStart (build/start-server.js) + headers if needed.

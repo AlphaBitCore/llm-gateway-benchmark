@@ -1,0 +1,74 @@
+---
+# LiteLLM (Python) host-native proxy → mock. PG (DATABASE_URL) + Redis (cache).
+# Per CONFIGURE-LITELLM-BIFROST.md: api_base MUST include /v1, api_key any non-empty.
+
+- name: Python + pip
+  ansible.builtin.dnf:
+    name: [python3, python3-pip]
+    state: present
+
+- name: Install LiteLLM proxy
+  ansible.builtin.pip:
+    name: "litellm[proxy]"
+    state: present
+    extra_args: --upgrade
+
+- name: LiteLLM config dir
+  ansible.builtin.file: { path: /etc/litellm, state: directory, mode: "0755" }
+
+- name: LiteLLM config.yaml → mock (api_base WITH /v1)
+  ansible.builtin.copy:
+    dest: /etc/litellm/config.yaml
+    mode: "0644"
+    content: |
+      model_list:
+        - model_name: {{ mock_model }}
+          litellm_params:
+            model: openai/{{ mock_model }}
+            api_base: {{ mock_base_url }}/v1
+            api_key: {{ mock_api_key }}
+      litellm_settings:
+        drop_params: true
+        cache: true
+        cache_params:
+          type: redis
+          host: localhost
+          port: 6379
+  notify: restart litellm
+
+- name: LiteLLM systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/litellm.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=LiteLLM proxy
+      After=network.target postgresql.service {{ redis_pkg }}.service
+      [Service]
+      Type=simple
+      Environment=DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }}
+      Environment=REDIS_URL=redis://localhost:6379
+      ExecStart=/usr/local/bin/litellm --config /etc/litellm/config.yaml --host 0.0.0.0 --port {{ ports.litellm }} --num_workers {{ ansible_processor_vcpus | default(8) }}
+      Restart=on-failure
+      LimitNOFILE=1048576
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart litellm
+
+- name: Enable + start LiteLLM
+  ansible.builtin.systemd: { name: litellm, enabled: true, state: started, daemon_reload: true }
+
+- name: Wait for LiteLLM
+  ansible.builtin.wait_for: { port: "{{ ports.litellm }}", host: 127.0.0.1, timeout: 90 }
+
+- name: Smoke — must hit the mock
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.litellm }}/v1/chat/completions"
+    method: POST
+    headers: { Authorization: "Bearer sk-1234" }
+    body_format: json
+    body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_litellm" }] }
+  register: r
+  failed_when: "'chatcmpl-llm-mock' not in (r.content | default(''))"
+  # Note: LiteLLM proxy may require a master key; if so set LITELLM_MASTER_KEY and
+  # adjust the Authorization header. First deploy will surface it (we verify live).

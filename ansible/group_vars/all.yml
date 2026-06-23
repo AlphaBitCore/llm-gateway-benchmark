@@ -1,0 +1,53 @@
+---
+# Shared variables for the LLM-gateway benchmark matrix.
+# Override per-run via -e or by editing here.
+
+# --- Toolchain versions ---
+go_version: "1.26.4"
+k6_version: "v0.52.0"
+node_major: "22"            # Portkey gateway
+postgres_major: "16"
+redis_pkg: "redis6"          # AL2023 package name
+
+# --- Shared mock upstream ---
+# The gateways forward here. Set mock_host to the mock box's PRIVATE IP
+# (scripts/gen-inventory.sh fills this from the CloudFormation MockPrivateIp output).
+# Fallback: the public hosted instance (no deploy needed) — see nexus-mock-provider/README.
+mock_host: "{{ hostvars[groups['mock'][0]].private_ip | default('127.0.0.1') }}"
+mock_port: 3062
+mock_base_url: "http://{{ mock_host }}:{{ mock_port }}"
+mock_model: "mock-gpt-4o"          # any mock-* id the provider lists
+mock_api_key: "sk-mock-bench"      # mock ignores the key; gateways still need one set
+
+# --- Gateway listen ports (must match the CloudFormation security group) ---
+ports:
+  nexus: 3050
+  bifrost: 8080
+  litellm: 4000
+  kong: 8000
+  kong_admin: 8001
+  portkey: 8787
+  tensorzero: 3000
+
+# --- Nexus matcher tuning (from FINAL_MATRIX: cap5 optimal on 12-core; see report) ---
+# On a dedicated gateway box, GOMAXPROCS = real cores, so `auto` is correct there.
+nexus_cgo_scan_limit: "auto"
+nexus_audit_loss_mode: "block"     # 100% durable audit (no drops) for fair comparison
+
+# --- Source locations (built on the box from a synced copy of the private repo) ---
+# These are CONTROL-MACHINE local paths; the nexus/loadtest roles rsync them to the box.
+# (ansible-pull self-provision mode cannot reach the private repo — use control-machine push.)
+nexus_repo_src: "~/workspaces/workspace-nexus/itech-nexus-gateway"
+mock_artifact_src: "~/Downloads/nexus-mock-provider"
+
+# Public gateways (cloned/installed on the box directly):
+bifrost_repo: "https://github.com/maximhq/bifrost"
+portkey_repo: "https://github.com/Portkey-AI/gateway"
+
+# --- Datastore standardization (everyone PG + Redis, host-native) ---
+pg_bench_db: "gatewaybench"
+pg_bench_user: "bench"
+pg_bench_password: "benchpass"      # local rig only; never a real secret
+
+# --- VPC CIDR (mock systemd IPAddressAllow must include this for multi-box reach) ---
+vpc_cidr: "10.0.0.0/16"

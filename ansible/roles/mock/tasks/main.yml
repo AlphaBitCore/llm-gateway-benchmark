@@ -1,0 +1,77 @@
+---
+# Deploy the prebuilt OpenAI-compatible mock (linux/amd64 static binary) from the
+# control machine's ~/Downloads/nexus-mock-provider. Shared upstream for all gateways.
+# KEY multi-box fix: the shipped unit is loopback-locked (IPAddressDeny=any); we
+# relax it to the VPC CIDR so gateway boxes reach mock:3062 over the private subnet.
+
+- name: Create nexus service user
+  ansible.builtin.user:
+    name: nexus
+    system: true
+    create_home: false
+    shell: /sbin/nologin
+
+- name: Copy prebuilt mock binary
+  ansible.builtin.copy:
+    src: "{{ mock_artifact_src }}/bin/nexus-mock-provider"
+    dest: /usr/local/bin/nexus-mock-provider
+    mode: "0755"
+    owner: root
+    group: root
+
+- name: "Install mock systemd unit (multi-box: reachable from the VPC subnet)"
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/nexus-mock-provider.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Nexus Mock Provider (OpenAI-compatible upstream for perf testing)
+      After=network.target
+
+      [Service]
+      Type=simple
+      User=nexus
+      Group=nexus
+      Environment=GIN_MODE=release
+      ExecStart=/usr/local/bin/nexus-mock-provider --server-port {{ mock_port }} --provider-type openai
+      Restart=on-failure
+      RestartSec=5s
+      LimitNOFILE=1048576
+      # Multi-box rig: gateways live on OTHER boxes in the same subnet, so the
+      # mock must be reachable on the private IP — allow the VPC CIDR + loopback.
+      IPAddressAllow=localhost {{ vpc_cidr }}
+      IPAddressDeny=any
+      NoNewPrivileges=yes
+      PrivateTmp=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      StandardOutput=journal
+      StandardError=journal
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart mock
+
+- name: Enable + start mock
+  ansible.builtin.systemd:
+    name: nexus-mock-provider
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for mock to listen
+  ansible.builtin.wait_for:
+    port: "{{ mock_port }}"
+    host: 127.0.0.1
+    timeout: 30
+
+- name: Smoke — /v1/models returns mock-* ids
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ mock_port }}/v1/models"
+    return_content: true
+  register: mock_models
+  failed_when: "'mock-' not in mock_models.content"
+
+- name: Report mock models
+  ansible.builtin.debug:
+    msg: "mock up on :{{ mock_port }} — /v1/models OK"

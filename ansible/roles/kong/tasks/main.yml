@@ -1,0 +1,87 @@
+---
+# Kong AI Gateway (Lua/OpenResty) host-native, PG mode, ai-proxy plugin → mock.
+# Critical for fairness: the ai-proxy plugin must be ENABLED (a bare Kong reverse
+# proxy that just forwards bytes is NOT an AI gateway — see the Kong-benchmark
+# analysis). PG mode (not DB-less) to standardize on PostgreSQL.
+
+- name: Add Kong yum repo
+  ansible.builtin.yum_repository:
+    name: kong
+    description: Kong
+    baseurl: https://packages.konghq.com/public/gateway-3.x/rpm/amazonlinux/2023/$basearch
+    gpgcheck: false
+    enabled: true
+
+- name: Install Kong
+  ansible.builtin.dnf:
+    name: kong
+    state: present
+
+- name: kong.conf (PG mode → local PostgreSQL)
+  ansible.builtin.copy:
+    dest: /etc/kong/kong.conf
+    mode: "0644"
+    content: |
+      database = postgres
+      pg_host = 127.0.0.1
+      pg_port = 5432
+      pg_user = {{ pg_bench_user }}
+      pg_password = {{ pg_bench_password }}
+      pg_database = {{ pg_bench_db }}
+      proxy_listen = 0.0.0.0:{{ ports.kong }} reuseport backlog=16384
+      admin_listen = 0.0.0.0:{{ ports.kong_admin }}
+      nginx_worker_processes = auto
+  notify: restart kong
+
+- name: Kong DB bootstrap (idempotent)
+  ansible.builtin.command: kong migrations bootstrap -c /etc/kong/kong.conf
+  register: kong_boot
+  changed_when: "'already' not in (kong_boot.stderr | default('') + kong_boot.stdout | default(''))"
+  failed_when: kong_boot.rc != 0 and 'already bootstrapped' not in (kong_boot.stderr | default(''))
+
+- name: Start Kong
+  ansible.builtin.command: kong start -c /etc/kong/kong.conf
+  register: kong_start
+  changed_when: "'already running' not in (kong_start.stderr | default(''))"
+  failed_when: kong_start.rc != 0 and 'already running' not in (kong_start.stderr | default(''))
+
+- name: Wait for Kong admin
+  ansible.builtin.wait_for: { port: "{{ ports.kong_admin }}", host: 127.0.0.1, timeout: 60 }
+
+# --- Route + ai-proxy plugin → mock (this is what makes it an AI gateway) ---
+- name: Create route /chat (idempotent via named route)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong_admin }}/routes"
+    method: POST
+    body_format: json
+    body: { name: mock-chat, paths: ["/v1/chat/completions"], strip_path: false }
+    status_code: [201, 409]
+
+- name: Attach ai-proxy plugin → mock upstream
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong_admin }}/routes/mock-chat/plugins"
+    method: POST
+    body_format: json
+    body:
+      name: ai-proxy
+      config:
+        route_type: "llm/v1/chat"
+        auth: { header_name: "Authorization", header_value: "Bearer {{ mock_api_key }}" }
+        model:
+          provider: openai
+          name: "{{ mock_model }}"
+          options: { upstream_url: "{{ mock_base_url }}/v1/chat/completions" }
+    status_code: [201, 409]
+  notify: restart kong
+
+- name: Smoke — Kong ai-proxy must hit the mock
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong }}/v1/chat/completions"
+    method: POST
+    body_format: json
+    body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_kong" }] }
+    status_code: [200]
+  register: r
+  failed_when: "'chatcmpl-llm-mock' not in (r.content | default(''))"
+  retries: 3
+  delay: 3
