@@ -19,48 +19,6 @@
     dest: /usr/local/bin/loadtest
     mode: "0755"
 
-- name: Drop the matrix runner (targets each gateway, runs the staged sweep)
-  ansible.builtin.copy:
-    dest: /usr/local/bin/run-matrix.sh
-    mode: "0755"
-    content: |
-      #!/bin/bash
-      # Usage: run-matrix.sh   (reads /etc/nexus/targets.env for per-gateway IP:port + model)
-      # Stages 50:25s,100:25s,150:25s,200:60s — same as the FINAL_MATRIX report.
-      set -euo pipefail
-      source /etc/nexus/targets.env
-      OUT="${OUT:-/var/log/perf-matrix/$(date +%Y%m%dT%H%M%S)}"
-      mkdir -p "$OUT"
-      run() { # name url model
-        echo "=== $1 -> $2 (model $3) ==="
-        loadtest --target "$2" --model "$3" \
-          --stages "50:25s,100:25s,150:25s,200:60s" \
-          --out "$OUT/$1.jsonl" 2>&1 | tee "$OUT/$1.txt"
-      }
-      run nexus      "http://$NEXUS/v1/chat/completions"      "$NEXUS_MODEL"
-      run bifrost    "http://$BIFROST/v1/chat/completions"    "$BIFROST_MODEL"
-      run litellm    "http://$LITELLM/v1/chat/completions"    "$LITELLM_MODEL"
-      run kong       "http://$KONG/v1/chat/completions"       "$KONG_MODEL"
-      run portkey    "http://$PORTKEY/v1/chat/completions"    "$PORTKEY_MODEL"
-      run tensorzero "http://$TENSORZERO/openai/v1/chat/completions" "$TENSORZERO_MODEL"
-      echo "results in $OUT"
-      # GENERATOR-HEALTH guard: loadtest prints port/FD exhaustion + gen-side errors;
-      # if any appear, the result reflects the generator, not the gateway — re-run on
-      # a bigger loadtest box (the rig already uses c6i.4xlarge).
-
-- name: Config dir for targets.env
-  ansible.builtin.file: { path: /etc/nexus, state: directory, mode: "0755" }
-
-- name: targets.env template (filled by gen-inventory.sh / operator)
-  ansible.builtin.copy:
-    dest: /etc/nexus/targets.env
-    force: false
-    mode: "0644"
-    content: |
-      # Per-gateway PRIVATE IP:port + the model string each expects.
-      NEXUS=10.0.1.x:3050;            NEXUS_MODEL={{ mock_model }}
-      BIFROST=10.0.1.x:8080;          BIFROST_MODEL=mock-provider/{{ mock_model }}
-      LITELLM=10.0.1.x:4000;          LITELLM_MODEL={{ mock_model }}
-      KONG=10.0.1.x:8000;             KONG_MODEL={{ mock_model }}
-      PORTKEY=10.0.1.x:8787;          PORTKEY_MODEL={{ mock_model }}
-      TENSORZERO=10.0.1.x:3000;       TENSORZERO_MODEL={{ mock_model }}
+# Driving the load is the scripts/bench/ suite's job (run from the control machine
+# over SSH): it reads the inventory, pushes a request profile, and runs loadtest with
+# the right --target/--model/--vk/--stages per gateway. See docs/LOADTEST-RUNBOOK.md.

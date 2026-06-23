@@ -40,7 +40,7 @@ ports:
   portkey: 8787
   tensorzero: 3000
 
-# --- Nexus matcher tuning (from FINAL_MATRIX: cap5 optimal on 12-core; see report) ---
+# --- Nexus matcher tuning ---
 # On a dedicated gateway box, GOMAXPROCS = real cores, so `auto` is correct there.
 nexus_cgo_scan_limit: "auto"
 nexus_audit_loss_mode: "block"     # 100% durable audit (no drops) for fair comparison
@@ -49,11 +49,12 @@ nexus_audit_loss_mode: "block"     # 100% durable audit (no drops) for fair comp
 # 32) — never committed. See the nexus role. The gateway entropy-checks the master
 # key, so fixed/example values are rejected.
 
-# --- Nexus repo source (CONTROL-MACHINE local path) ---
-# Binaries + cp-ui ship prebuilt in artifacts/, but the nexus role still rsyncs the
-# repo for the DB tooling (tools/db-migrate prisma schema + seed) and the OAuth login
-# helper (tests/lib/auth.sh). Override if your checkout lives elsewhere.
-nexus_repo_src: "~/workspaces/workspace-nexus/itech-nexus-gateway"
+# --- Nexus source checkout (maintainer-only, CONTROL-MACHINE local path) ---
+# Nexus binaries + cp-ui ship prebuilt in artifacts/, but the nexus role still rsyncs
+# a checkout for the DB tooling (tools/db-migrate prisma schema + seed) and the OAuth
+# login helper (tests/lib/auth.sh). Only the maintainer with the Nexus source needs
+# this; override via `-e nexus_repo_src=...` or the NEXUS_REPO_SRC env var.
+nexus_repo_src: "{{ lookup('env', 'NEXUS_REPO_SRC') | default('~/src/nexus-gateway', true) }}"
 
 # Bifrost runs via its official npx launcher (no source build): the launcher fetches
 # the prebuilt, UI-embedded gateway binary for the platform. transport_version pins it.

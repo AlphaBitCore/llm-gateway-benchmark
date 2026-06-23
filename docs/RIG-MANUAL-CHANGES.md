@@ -1,9 +1,9 @@
 # Rig manual changes — to fold into Ansible/scripts
 
 Running log of every change made by hand on the perf rig (outside the existing
-Ansible) so the next session can codify them. Nexus box = `54.227.204.186`
-(private `172.31.0.36`); loadtest box = `44.212.21.114`; bifrost = `3.89.125.35`
-(private `172.31.0.149`); mock = `54.167.191.160` (private `172.31.0.98`).
+Ansible) so the next session can codify them. Box addresses come from
+`ansible/inventory.ini` (generated per deploy by `scripts/gen-inventory.sh`); refer
+to boxes by role (nexus / loadtest / bifrost / mock), not hardcoded IPs.
 
 Legend: ✅ already in `ansible/roles/nexus` (verified) · ⚠️ NEW (needs codifying).
 
@@ -44,13 +44,12 @@ Legend: ✅ already in `ansible/roles/nexus` (verified) · ⚠️ NEW (needs cod
   stream profiles (`perf-hotpath-stream.json`) ship 50→200 stages. The mock injects
   ~200ms inter-token latency, so each stream is long-lived; forcing 1600 concurrent
   streams overwhelms the run (it crawls / hangs). Non-stream can ramp to 1600 fine.
-- `targets.env` on the loadtest box had a placeholder `BIFROST=10.0.1.x:8080` — use
-  the real private IPs (bifrost `172.31.0.149:8080`, nexus `172.31.0.36:3050`).
-- Bifrost: no VK, model `mock-provider/mock-gpt-4o`. Nexus: `-vk $(sudo cat
-  /etc/nexus/bench-vk)`, model `mock-gpt-4o`.
+- Target each gateway by its PRIVATE IP from `ansible/inventory.ini` (the
+  `scripts/bench/` suite does this automatically). Bifrost: no VK, model
+  `mock-provider/mock-gpt-4o`. Nexus: `-vk $(sudo cat /etc/nexus/bench-vk)`, model
+  `mock-gpt-4o`. TensorZero: model `tensorzero::model_name::mock-gpt-4o`.
 
-## (rolling) — code optimizations land in the nexus repo, not here
-Performance optimizations to make Nexus beat Bifrost are committed to the
-`itech-nexus-gateway` repo (the `feature/perf-hotpath-lazy-canonical-audit`
-branch) and ship via rebuilt `artifacts/`. They are NOT rig env changes; this doc
+## (rolling) — Nexus code optimizations land in the Nexus source, not here
+Performance optimizations to Nexus are committed in the (private) Nexus source repo
+and ship to this rig via rebuilt `artifacts/`. They are NOT rig env changes; this doc
 only tracks rig/host/script changes. Each rebuild → bump `artifacts/` + re-provision.

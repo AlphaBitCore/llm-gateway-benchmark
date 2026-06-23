@@ -20,9 +20,10 @@ CloudFormation (infra) + Ansible (host-native install) for a fair, reproducible,
 ## Prerequisites (control machine)
 - AWS CLI configured; an EC2 key pair.
 - `ansible-core` + collections: `ansible-galaxy collection install ansible.posix community.postgresql`
-- Local sources the rig builds from:
-  - Nexus + loadtest: `~/workspaces/workspace-nexus/itech-nexus-gateway` (private repo)
-  - Mock binary: `~/Downloads/nexus-mock-provider`
+- Gateway/mock/loadtest binaries + cp-ui ship **prebuilt in `artifacts/`** — the roles
+  copy them, nothing compiles on-box. Only the Nexus maintainer additionally needs a
+  local Nexus source checkout (for its DB tooling), set via `nexus_repo_src` /
+  `NEXUS_REPO_SRC`.
 
 ## 1. Deploy infra
 ```bash
@@ -46,14 +47,15 @@ Each role finishes with a **smoke check** asserting the mock signature
 (`id == chatcmpl-llm-mock`, prompt echoed, usage 9/1/10) — proof the gateway
 actually reaches the mock and not a real provider.
 
-## 3. Run the matrix
+## 3. Run the benchmark
 ```bash
-# on the loadtest box (private IPs already wired by gen-inventory):
-ssh ec2-user@<loadtest-public-ip> sudo run-matrix.sh
+cp scripts/bench/bench.env.example scripts/bench/bench.env   # knobs + creds (gitignored)
+scripts/bench/bench.sh                                       # clean→setup→restart→run→monitor→report
 ```
-Stages `50:25s,100:25s,150:25s,200:60s`. Every run prints a **generator-health
-guard** — if it reports port/FD exhaustion or generator-side errors, the result
-reflects the generator, not the gateway (re-run; the box is already c6i.4xlarge).
+Results land in `results/<run-id>/report.md`. **Check generator health first** (the
+report's validity gate): if the load generator was the bottleneck (FD/port
+exhaustion), the numbers don't count — re-run. Compare gateways by **TTFT delta** (the
+shared mock's latency cancels). Full guide: [`docs/LOADTEST-RUNBOOK.md`](./docs/LOADTEST-RUNBOOK.md).
 
 ## 4. Tear down (on-demand)
 ```bash
@@ -81,17 +83,12 @@ Nothing persists except the IaC in git. Delete when idle to control cost.
 - **Portkey**: routes via request headers (`x-portkey-provider` + custom host).
 - **TensorZero**: OpenAI-compatible endpoint at `/openai/v1/chat/completions`.
 
-## "Confirm on first deploy" (honest list)
-These use the standard documented method but are confirmed live on first run
-(repo/vendor specifics): nexus build tags + `cmd/` paths + seed target + admin-API
-auth (`scripts/nexus-configure.sh`); Portkey build entrypoint + header names;
-TensorZero gateway bin name + route. Each role's smoke check surfaces any drift.
-
 ## Layout
 ```
-cloudformation/perf-matrix-stack.yaml   8 instances, 1 VPC/subnet, ports exposed
-ansible/site.yml, group_vars/, roles/   common · datastore · mock · 6 gateways · loadtest
-scripts/gen-inventory.sh                 inventory + targets from stack outputs
-scripts/nexus-configure.sh               provider/model/VK via admin API
-mock-provider/                           (deploy uses ~/Downloads/nexus-mock-provider)
+cloudformation/   perf-matrix-stack.yaml (8 instances, SG, IAM) · network-stack · validate-stack
+ansible/          site.yml + group_vars + roles/ (common · datastore · mock · 6 gateways · loadtest)
+scripts/          deploy.sh · down.sh · gen-inventory.sh · box.sh · nexus-configure.sh
+scripts/bench/    load-test orchestration (clean/setup/restart/run/monitor/report) + profiles
+artifacts/        prebuilt linux/amd64 binaries + cp-ui zip + prisma db-migrate
+docs/             LOADTEST-RUNBOOK.md
 ```
