@@ -46,6 +46,10 @@
       Type=simple
       WorkingDirectory=/opt/portkey
       Environment=PORT={{ ports.portkey }}
+      # Portkey blocks private-IP custom hosts (SSRF protection): the mock's private
+      # IP is in 172.16/12, so it must be allow-listed or the proxy returns
+      # {"message":"Invalid custom host"}. Keep the localhost defaults too.
+      Environment=TRUSTED_CUSTOM_HOSTS={{ mock_host }},localhost,127.0.0.1,::1,host.docker.internal
       ExecStart=/usr/bin/node /opt/portkey/build/start-server.js
       Restart=on-failure
       LimitNOFILE=1048576
@@ -55,6 +59,10 @@
 
 - name: Enable + start Portkey
   ansible.builtin.systemd: { name: portkey, enabled: true, state: started, daemon_reload: true }
+
+# Apply a pending restart now (unit/env change) so the smoke hits the new env.
+- name: Apply pending portkey restart before smoke
+  ansible.builtin.meta: flush_handlers
 
 - name: Wait for Portkey
   ansible.builtin.wait_for: { port: "{{ ports.portkey }}", host: 127.0.0.1, timeout: 60 }
