@@ -14,13 +14,21 @@ RUN="${RUN_ID:-$(cat "$ROOT/${LOCAL_OUT:-results}/.last-run" 2>/dev/null || true
 [ -n "$RUN" ] || die "no run-id (set RUN_ID or run run.sh first)"
 base="$ROOT/${LOCAL_OUT:-results}"
 
-# pull a run's per-gateway dirs from the loadtest box → local
+# pull a run's per-gateway dirs from the loadtest box → local. Retries: the data
+# always persists on the box, but the streamed tar can hit a transient SSH hiccup
+# right after a heavy run — so try a few times before giving up (re-running report.sh
+# also recovers). Verifies a summary-*.json actually landed before declaring success.
 pull_run() {
-  local run="$1"; local dst="$base/$run"
+  local run="$1"; local dst="$base/$run" i
   mkdir -p "$dst"
   inf "pulling $run from loadtest box"
-  on loadtest "cd '$REMOTE_OUT/$run' 2>/dev/null && tar czf - ." 2>/dev/null | tar xzf - -C "$dst" 2>/dev/null \
-    || warn "could not pull $run (already local?)"
+  for i in 1 2 3; do
+    if on loadtest "cd '$REMOTE_OUT/$run' 2>/dev/null && tar czf - ." 2>/dev/null | tar xzf - -C "$dst" 2>/dev/null; then
+      ls "$dst"/*/summary-*.json >/dev/null 2>&1 && return 0
+    fi
+    sleep 2
+  done
+  ls "$dst"/*/summary-*.json >/dev/null 2>&1 || warn "could not pull $run after retries (data is still on the box; re-run report.sh)"
 }
 
 # emit the per-stage table for one gateway dir as markdown rows.
