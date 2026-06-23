@@ -68,6 +68,7 @@
     headers: { Authorization: "Bearer sk-1234" }
     body_format: json
     body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_litellm" }] }
+    return_content: true
   register: r
   failed_when: "'chatcmpl-llm-mock' not in (r.content | default(''))"
   # Note: LiteLLM proxy may require a master key; if so set LITELLM_MASTER_KEY and

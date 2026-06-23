@@ -4,3 +4,11 @@
 
 - name: restart nginx
   ansible.builtin.systemd: { name: nginx, state: restarted }
+
+# nexus.env is an EnvironmentFile= for these units; a running process does NOT
+# pick up env changes on daemon-reload or `state: started` (no-op when running).
+# Any nexus.env change must restart them so the new env (issuer/public URLs/
+# tuning) actually takes effect.
+- name: restart nexus services
+  ansible.builtin.systemd: { name: "{{ item }}", state: restarted, daemon_reload: true }
+  loop: [nexus-hub, nexus-control-plane, nexus-ai-gateway]

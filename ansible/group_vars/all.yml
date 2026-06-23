@@ -2,6 +2,17 @@
 # Shared variables for the LLM-gateway benchmark matrix.
 # Override per-run via -e or by editing here.
 
+# --- Operator SSH access (passwordless login with your own key) ---
+# Provide YOUR public key(s) via the BENCH_SSH_PUBLIC_KEYS environment variable
+# (NOT committed in config) — one or more keys separated by ';' or newlines, e.g.
+#   export BENCH_SSH_PUBLIC_KEYS="ssh-ed25519 AAAA... me ; ssh-rsa AAAA... laptop"
+# They are added to every box's ec2-user so you can SSH in without the stack key
+# pair. Empty (unset) = no-op. (-e extra_ssh_public_keys=[...] still works too.)
+extra_ssh_public_keys: >-
+  {{ (lookup('env', 'BENCH_SSH_PUBLIC_KEYS') | default('', true)).split(';')
+     | map('trim') | select('match', '^(ssh-|ecdsa-|sk-)') | list }}
+extra_ssh_public_keys_file: "{{ playbook_dir }}/authorized_keys"
+
 # --- Toolchain versions ---
 go_version: "1.26.4"
 k6_version: "v0.52.0"
@@ -33,6 +44,10 @@ ports:
 # On a dedicated gateway box, GOMAXPROCS = real cores, so `auto` is correct there.
 nexus_cgo_scan_limit: "auto"
 nexus_audit_loss_mode: "block"     # 100% durable audit (no drops) for fair comparison
+# Inter-service shared secrets (INTERNAL_SERVICE_TOKEN, CREDENTIAL_ENCRYPTION_KEY,
+# etc.) are generated on the box once into /etc/nexus/secrets.env (openssl rand -hex
+# 32) — never committed. See the nexus role. The gateway entropy-checks the master
+# key, so fixed/example values are rejected.
 
 # --- Source locations (built on the box from a synced copy of the private repo) ---
 # These are CONTROL-MACHINE local paths; the nexus/loadtest roles rsync them to the box.
@@ -40,8 +55,12 @@ nexus_audit_loss_mode: "block"     # 100% durable audit (no drops) for fair comp
 nexus_repo_src: "~/workspaces/workspace-nexus/itech-nexus-gateway"
 mock_artifact_src: "~/Downloads/nexus-mock-provider"
 
+# Bifrost runs via its official npx launcher (no source build): the launcher fetches
+# the prebuilt, UI-embedded gateway binary for the platform. transport_version pins it.
+bifrost_launcher: "@maximhq/bifrost"
+bifrost_transport_version: "v1.5.16"
+
 # Public gateways (cloned/installed on the box directly):
-bifrost_repo: "https://github.com/maximhq/bifrost"
 portkey_repo: "https://github.com/Portkey-AI/gateway"
 
 # --- Datastore standardization (everyone PG + Redis, host-native) ---

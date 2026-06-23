@@ -8,15 +8,37 @@
 # the admin API (CONFIGURE-NEXUS.md). Repo-specific commands (build tags, cmd paths,
 # seed target, admin auth) are confirmed on first live deploy — flagged inline.
 
-- name: Deps — Vectorscan build chain, NATS, nginx, Node (cp-ui + prisma)
+- name: Deps — Vectorscan build chain, NATS, nginx, Node 22 (cp-ui + prisma)
   ansible.builtin.dnf:
-    name: [cmake, ragel, boost-devel, pcre-devel, nginx, nodejs]
+    # Prisma 7 + the cp-ui build need Node >= 20.19/22.12; AL2023's default nodejs is
+    # 18 and has no dnf modules, so install nodejs22 explicitly (allowerasing swaps it in).
+    name: [cmake, gcc, gcc-c++, make, boost-devel, pcre-devel, nginx, nodejs22, nodejs22-npm, git, jq, openssl]
     state: present
+    allowerasing: true
+
+- name: Make node 22 the default (prisma rejects the 18 still registered as an alternative)
+  ansible.builtin.command: alternatives --set node /usr/bin/node-22
+  changed_when: false
+  failed_when: false
+
+# Vectorscan's build needs ragel to generate its lexers, but AL2023 ships no ragel
+# package. Build the self-contained 6.x line from source (no colm dependency).
+- name: Build + install ragel from source (no AL2023 package available)
+  ansible.builtin.shell: |
+    set -e
+    cd /tmp && rm -rf ragel-6.10
+    curl -fsSL https://www.colm.net/files/ragel/ragel-6.10.tar.gz -o ragel.tgz
+    tar xzf ragel.tgz && cd ragel-6.10
+    ./configure --prefix=/usr/local && make -j"$(nproc)" && make install
+  args: { creates: /usr/local/bin/ragel }
 
 - name: Build + install Vectorscan (Hyperscan-compatible, host-native)
   ansible.builtin.shell: |
     test -f /usr/local/lib/libhs.so && exit 0
-    cd /opt && rm -rf vectorscan && git clone --depth 1 https://github.com/VectorCamp/vectorscan
+    # SIMDe ships as a git submodule; without --recurse-submodules the build fails
+    # with "SIMDe backend requested but SIMDe is not available on the system".
+    cd /opt && rm -rf vectorscan
+    git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/VectorCamp/vectorscan
     cd vectorscan && cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j$(nproc)
     cmake --install build && ldconfig
   args: { creates: /usr/local/lib/libhs.so }
@@ -24,8 +46,14 @@
 - name: Install NATS server
   ansible.builtin.shell: |
     test -x /usr/local/bin/nats-server && exit 0
-    cd /tmp && curl -fsSL https://github.com/nats-io/nats-server/releases/latest/download/nats-server-linux-amd64.tar.gz -o nats.tgz
-    tar xzf nats.tgz --strip-components=1 -C /usr/local/bin '*/nats-server'
+    # The release asset name carries the version, so the version-less
+    # latest/download path 404s. Resolve the real asset URL from the API.
+    cd /tmp
+    url=$(curl -fsSL https://api.github.com/repos/nats-io/nats-server/releases/latest \
+      | grep -o 'https://[^"]*linux-amd64\.tar\.gz' | head -1)
+    test -n "$url"
+    curl -fsSL "$url" -o nats.tgz
+    tar xzf nats.tgz --strip-components=1 -C /usr/local/bin --wildcards '*/nats-server'
   args: { creates: /usr/local/bin/nats-server }
 
 - name: Sync nexus repo from control machine
@@ -56,22 +84,110 @@
     DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run seed:prod
   changed_when: true
 
+# The cp-ui OAuth client is seeded with localhost:3000 redirects only. Here the SPA
+# is served by nginx over HTTPS at the box's public IP, so the browser's OAuth
+# redirect is https://<public-ip>/auth/callback. The authserver validates
+# redirect_uri against OAuthClient.redirectUris, so that public https origin must be
+# allow-listed or login 400s. Idempotent: appended only if not already present.
+- name: Allow-list the public-IP OAuth redirect for cp-ui
+  ansible.builtin.shell: |
+    PGPASSWORD='{{ pg_bench_password }}' psql -h localhost -U {{ pg_bench_user }} -d {{ pg_bench_db }} -v ON_ERROR_STOP=1 -c \
+      "UPDATE \"OAuthClient\" SET \"redirectUris\" = array_append(\"redirectUris\", 'https://{{ inventory_hostname }}/auth/callback') WHERE id = 'cp-ui' AND NOT ('https://{{ inventory_hostname }}/auth/callback' = ANY(\"redirectUris\"));"
+  register: cpui_redirect
+  changed_when: "'UPDATE 1' in cpui_redirect.stdout"
+
 - name: Build cp-ui
   ansible.builtin.shell: |
     cd /opt/nexus/packages/control-plane-ui
     npm ci && npm run build
   args: { creates: /opt/nexus/packages/control-plane-ui/dist }
 
-- name: nginx serves cp-ui
+# Clean base nginx.conf with NO default server (ours in conf.d is the :80 default),
+# so there's no duplicate-default_server conflict with the stock AL2023 config.
+- name: Base nginx.conf (no default server)
+  ansible.builtin.copy:
+    dest: /etc/nginx/nginx.conf
+    mode: "0644"
+    content: |
+      user nginx;
+      worker_processes auto;
+      error_log /var/log/nginx/error.log notice;
+      pid /run/nginx.pid;
+      events { worker_connections 65535; }
+      http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+        sendfile on;
+        keepalive_timeout 65;
+        include /etc/nginx/conf.d/*.conf;
+      }
+  notify: restart nginx
+
+# Self-signed TLS cert so cp-ui can be served over HTTPS. The login flow uses
+# WebCrypto (crypto.subtle.digest for PKCE SHA-256), which browsers expose ONLY
+# in a secure context (HTTPS or localhost) — plain HTTP at a public IP makes
+# crypto.subtle undefined and login crashes. SAN = the box's public IP so the
+# cert matches the URL the operator types (still a "proceed anyway" warning,
+# which is fine for a benchmark rig; the context is then secure and PKCE works).
+- name: Self-signed TLS cert for cp-ui HTTPS
+  ansible.builtin.shell: |
+    install -d -m0755 /etc/nginx/ssl
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+      -keyout /etc/nginx/ssl/bench.key -out /etc/nginx/ssl/bench.crt \
+      -subj "/CN={{ inventory_hostname }}" \
+      -addext "subjectAltName=IP:{{ inventory_hostname }}"
+    chmod 0600 /etc/nginx/ssl/bench.key
+  args: { creates: /etc/nginx/ssl/bench.crt }
+  notify: restart nginx
+
+# Serve cp-ui + reverse-proxy the control-plane over HTTPS at https://<public-ip>/.
+# The SPA is fully same-origin (derives API base + OAuth redirect from
+# window.location.origin), so everything shares this one https origin:
+# /api, /oauth, /authserver, /.well-known, /scim all proxy to the CP on :3001.
+# :80 just 301-redirects to :443.
+- name: nginx serves cp-ui + control-plane (HTTPS :443, :80 redirects)
   ansible.builtin.copy:
     dest: /etc/nginx/conf.d/cp-ui.conf
     mode: "0644"
     content: |
       server {
-        listen 3000;
+        listen 80 default_server;
+        server_name _;
+        return 301 https://$host$request_uri;
+      }
+      server {
+        listen 443 ssl default_server;
+        server_name _;
+        ssl_certificate     /etc/nginx/ssl/bench.crt;
+        ssl_certificate_key /etc/nginx/ssl/bench.key;
         root /opt/nexus/packages/control-plane-ui/dist;
-        location / { try_files $uri /index.html; }
-        location /api/ { proxy_pass http://127.0.0.1:3001; }
+        index index.html;
+        client_max_body_size 32m;
+
+        # Optional deployment overrides: 404 when absent instead of falling
+        # through to index.html (which would return HTML for a .json fetch).
+        location = /theme.json { try_files $uri =404; }
+        location = /brand.json { try_files $uri =404; }
+
+        location / { try_files $uri $uri/ /index.html; }
+        location /api/internal/ { return 403; }
+        location /api/ {
+          proxy_pass http://127.0.0.1:3001;
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_buffering off;
+          proxy_read_timeout 660s;
+          proxy_send_timeout 660s;
+        }
+        location /oauth/       { proxy_pass http://127.0.0.1:3001; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; }
+        location /authserver/  { proxy_pass http://127.0.0.1:3001; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; }
+        location /.well-known/ { proxy_pass http://127.0.0.1:3001; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; }
+        location /scim/        { proxy_pass http://127.0.0.1:3001; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; }
+        location = /healthz    { proxy_pass http://127.0.0.1:3001; }
+        location = /ready      { proxy_pass http://127.0.0.1:3001; }
       }
   notify: restart nginx
 
@@ -83,11 +199,14 @@
       [Unit]
       Description={{ item.name }}
       After=network.target postgresql.service {{ redis_pkg }}.service
+      StartLimitIntervalSec=0
       [Service]
       Type=simple
-      EnvironmentFile=-/etc/nexus/nexus.env
+      EnvironmentFile=/etc/nexus/nexus.env
+      EnvironmentFile=/etc/nexus/secrets.env
       ExecStart={{ item.exec }}
       Restart=on-failure
+      RestartSec=3s
       LimitNOFILE=1048576
       [Install]
       WantedBy=multi-user.target
@@ -98,17 +217,58 @@
     - { name: nexus-ai-gateway,    exec: "/usr/local/bin/nexus-ai-gateway" }
   notify: reload systemd
 
-- name: nexus env (DB/Redis/NATS + matcher tuning + 100% durable audit)
+- name: Config dir for nexus.env + bench virtual key
+  ansible.builtin.file: { path: /etc/nexus, state: directory, mode: "0755" }
+
+# Generate the inter-service shared secrets ONCE (random, high-entropy — the gateway
+# rejects degenerate keys). Persisted so re-provisions keep the same keys (encrypted
+# data in PG stays decryptable). Never committed to the repo.
+- name: Generate nexus shared secrets (once)
+  ansible.builtin.shell: |
+    umask 077
+    {
+      echo "INTERNAL_SERVICE_TOKEN=$(openssl rand -hex 32)"
+      echo "CREDENTIAL_ENCRYPTION_KEY=$(openssl rand -hex 32)"
+      echo "HUB_CONFIG_TOKEN=$(openssl rand -hex 32)"
+      echo "ADMIN_KEY_HMAC_SECRET=$(openssl rand -hex 32)"
+      echo "COMPLIANCE_PROXY_API_TOKEN=$(openssl rand -hex 32)"
+      echo "AI_GATEWAY_API_TOKEN=$(openssl rand -hex 32)"
+    } > /etc/nexus/secrets.env
+    chmod 0640 /etc/nexus/secrets.env
+  args: { creates: /etc/nexus/secrets.env }
+
+- name: nexus env (shared by hub/control-plane/ai-gateway; each reads the vars it needs)
   ansible.builtin.copy:
     dest: /etc/nexus/nexus.env
-    mode: "0644"
+    mode: "0640"
     content: |
-      DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }}
-      REDIS_URL=redis://localhost:6379
+      # --- infra (Redis is REDIS_ADDRS host:port, no scheme; CP/AIG have no defaults) ---
+      DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }}?sslmode=disable
+      REDIS_ADDRS=localhost:6379
+      MQ_DRIVER=nats
       NATS_URL=nats://localhost:4222
+      # --- per-service public URLs + ports (ai-gateway default port is 8080 → force 3050) ---
+      NEXUS_HUB_PUBLIC_URL=http://localhost:3060
+      NEXUS_HUB_PORT=3060
+      # CP + cp-ui are reached via nginx over HTTPS at the box's public IP, so the
+      # OAuth issuer + public URL must be that same https origin (the SPA is strictly
+      # same-origin; HTTPS is required so WebCrypto/PKCE works — see the cert task).
+      CONTROL_PLANE_PUBLIC_URL=https://{{ inventory_hostname }}/
+      CONTROL_PLANE_PORT=3001
+      # gateway API stays plain HTTP on :3050 (VK auth; load tests hit it directly)
+      AI_GATEWAY_PUBLIC_URL=http://{{ inventory_hostname }}:{{ ports.nexus }}
+      AI_GATEWAY_PORT={{ ports.nexus }}
+      AUTH_SERVER_ISSUER=https://{{ inventory_hostname }}/
+      # --- inter-service URLs ---
+      NEXUS_HUB_URL=http://localhost:3060
+      AI_GATEWAY_URL=http://localhost:{{ ports.nexus }}
+      # (shared secrets live in /etc/nexus/secrets.env, generated below)
+      # --- benchmark tuning ---
       NEXUS_CGO_SCAN_LIMIT={{ nexus_cgo_scan_limit }}
       AI_GATEWAY_AUDIT_LOSS_MODE={{ nexus_audit_loss_mode }}
-  notify: reload systemd
+  notify:
+    - reload systemd
+    - restart nexus services   # EnvironmentFile change needs a real restart to take effect
 
 - name: Enable + start services
   ansible.builtin.systemd: { name: "{{ item }}", enabled: true, state: started, daemon_reload: true }
@@ -117,13 +277,49 @@
 - name: Wait for ai-gateway
   ansible.builtin.wait_for: { port: "{{ ports.nexus }}", host: 127.0.0.1, timeout: 120 }
 
-# --- Register the mock as a provider (data via admin API; CONFIGURE-NEXUS.md) ---
-# base_url = mock PRIVATE IP (mock is on another box in this subnet), not 127.0.0.1.
+# Control-plane API (:3001) backs the admin API the configure script calls.
+- name: Wait for control-plane API
+  ansible.builtin.wait_for: { port: 3001, host: 127.0.0.1, timeout: 120 }
+
+# --- Register the mock as a provider/model + mint a virtual key (data via admin API) ---
+# nexus-configure.sh logs in with the seeded admin via the repo's OAuth helper
+# (tests/lib/auth.sh) and creates provider -> mock, the model, and a personal VK
+# (written to /etc/nexus/bench-vk). base_url = mock PRIVATE IP (mock is on another box).
+- name: Scripts dir
+  ansible.builtin.file: { path: /opt/perf/scripts, state: directory, mode: "0755" }
+
+- name: Install the configure script
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../scripts/nexus-configure.sh"
+    dest: /opt/perf/scripts/nexus-configure.sh
+    mode: "0755"
+
 - name: Configure provider + model + virtual key
   ansible.builtin.shell: |
-    cd /opt/nexus && BASE_URL="{{ mock_base_url }}" MODEL="{{ mock_model }}" \
+    NEXUS_REPO=/opt/nexus BASE_URL="{{ mock_base_url }}" MODEL="{{ mock_model }}" \
       bash /opt/perf/scripts/nexus-configure.sh
-  args: { chdir: /opt/nexus }
-  failed_when: false
-  # nexus-configure.sh wraps the cp_curl provider/model/VK calls from
-  # CONFIGURE-NEXUS.md; admin-token bootstrap confirmed on first deploy.
+  register: nexus_cfg
+  changed_when: true
+
+# The gateway booted before the provider/model existed, so reload its in-memory
+# catalog (else routing returns ROUTING_NO_MATCH for the freshly-added model).
+- name: Reload ai-gateway catalog (provider/model were added after boot)
+  ansible.builtin.systemd: { name: nexus-ai-gateway, state: restarted }
+
+- name: Wait for ai-gateway (post-reload)
+  ansible.builtin.wait_for: { port: "{{ ports.nexus }}", host: 127.0.0.1, timeout: 60 }
+
+- name: Read the bench virtual key
+  ansible.builtin.slurp: { src: /etc/nexus/bench-vk }
+  register: bench_vk
+
+- name: Smoke — gateway must reach the mock (id == chatcmpl-llm-mock)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.nexus }}/v1/chat/completions"
+    method: POST
+    headers: { Authorization: "Bearer {{ bench_vk.content | b64decode }}" }
+    body_format: json
+    return_content: true
+    body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_nexus" }] }
+  register: r
+  failed_when: "'chatcmpl-llm-mock' not in (r.content | default(''))"

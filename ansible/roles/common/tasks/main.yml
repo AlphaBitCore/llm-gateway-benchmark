@@ -1,6 +1,21 @@
 ---
 # Base tuning + toolchain applied to every box. Idempotent.
 
+# Authorize the operator's own SSH public key(s) so they can log in without the
+# stack key pair. Keys come from the `extra_ssh_public_keys` list and/or a local
+# file (default ansible/authorized_keys, one key per line). Empty = no-op.
+- name: Authorize operator SSH public keys (passwordless login)
+  ansible.posix.authorized_key:
+    user: "{{ ansible_user | default('ec2-user') }}"
+    key: "{{ item }}"
+    state: present
+  loop: "{{ (extra_ssh_public_keys | default([])) + extra_ssh_key_file_lines }}"
+  vars:
+    extra_ssh_key_file_lines: >-
+      {{ (lookup('file', extra_ssh_public_keys_file, errors='ignore') | default('', true)).splitlines()
+         | map('trim') | select('match', '^(ssh-|ecdsa-|sk-)') | list }}
+  when: item | length > 0
+
 - name: Base packages
   ansible.builtin.dnf:
     name:

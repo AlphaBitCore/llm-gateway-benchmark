@@ -12,3 +12,9 @@ ansible/*.retry
 # os / editor
 .DS_Store
 worktrees/
+
+# operator's own SSH public keys (passwordless login); not committed
+ansible/authorized_keys
+
+# benchmark run config + credentials (copy from bench.env.example); not committed
+scripts/bench/bench.env

@@ -1,0 +1,25 @@
+{
+  "_comment": "Streaming variant of the benchmark hot-path profile (SSE). Same sized prompt + stages as nonstream.json so the streaming vs non-streaming delta is the only difference.",
+  "defaults": {
+    "protocol": "openai-chat",
+    "target": "http://REPLACE_TARGET/v1/chat/completions",
+    "headers": { "Authorization": "Bearer REPLACE_WITH_VK" },
+    "model": "mock-gpt-4o",
+    "max_tokens": 64
+  },
+  "stages": [
+    { "concurrency": 50,  "duration": "25s" },
+    { "concurrency": 100, "duration": "25s" },
+    { "concurrency": 150, "duration": "25s" },
+    { "concurrency": 200, "duration": "60s" }
+  ],
+  "warmup": "10s",
+  "cache_mode": "bust",
+  "correlation": { "uuid_in_prompt": true, "header": "x-request-id" },
+  "scenarios": [
+    {
+      "name": "bench-stream", "weight": 100, "turns": 1, "stream": true, "max_tokens": 64,
+      "content": { "mode": "sized", "approx_input_tokens": 12000 }
+    }
+  ]
+}

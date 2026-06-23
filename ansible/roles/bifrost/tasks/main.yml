@@ -1,30 +1,15 @@
 ---
-# Bifrost (Go) host-native: build from source, PG (config+logs) + Redis (vector_store),
-# custom provider 'mock-provider' → mock. GOTCHA (per CONFIGURE-LITELLM-BIFROST.md):
-# OPENAI_API_KEY must NOT be in the env, or openai/* routes to real OpenAI. The
-# loadtest must call the model as `mock-provider/<model>`.
+# Bifrost via its official npx launcher (@maximhq/bifrost) — the launcher downloads the
+# prebuilt, UI-embedded bifrost-http binary for this platform and runs it. NO source
+# build (no UI/vite, no cgo, no toolchain). transport-version pins the gateway binary.
+# Datastores: PG (config + logs) + Redis (vector_store, idle). GOTCHA
+# (CONFIGURE-LITELLM-BIFROST.md): no OPENAI_API_KEY in the env, or openai/* routes to
+# real OpenAI — the loadtest calls the model as `mock-provider/<model>`.
 
-- name: Node.js (Bifrost embeds a built UI)
-  ansible.builtin.shell: |
-    command -v node >/dev/null 2>&1 || dnf -y module enable nodejs:{{ node_major }}
-    dnf -y install nodejs
-  changed_when: false
-
-- name: Clone Bifrost
-  ansible.builtin.git:
-    repo: "{{ bifrost_repo }}"
-    dest: /opt/bifrost
-    depth: 1
-    version: main
-
-- name: Build bifrost-http (host-native, static sqlite)
-  ansible.builtin.shell: |
-    export PATH=$PATH:/usr/local/go/bin
-    cd /opt/bifrost
-    make setup-workspace
-    make build LOCAL=1
-  args:
-    creates: /opt/bifrost/tmp/bifrost-http
+- name: Node.js + npm (only to run the bifrost npx launcher)
+  ansible.builtin.dnf:
+    name: [nodejs, npm]
+    state: present
 
 - name: Bifrost app-dir
   ansible.builtin.file: { path: /opt/bifrost/data, state: directory, mode: "0755" }
@@ -41,7 +26,7 @@
         "providers": {
           "mock-provider": {
             "keys": [{ "name": "mock", "value": "{{ mock_api_key }}", "weight": 1, "models": ["*"] }],
-            "network_config": { "base_url": "{{ mock_base_url }}", "default_request_timeout_in_seconds": 300, "max_retries": 0 },
+            "network_config": { "base_url": "{{ mock_base_url }}", "default_request_timeout_in_seconds": 300, "max_retries": 0, "allow_private_network": true },
             "custom_provider_config": { "base_provider_type": "openai" }
           }
         },
@@ -53,35 +38,61 @@
       }
   notify: restart bifrost
 
-- name: Bifrost systemd unit (NO OPENAI_API_KEY — avoids real-OpenAI routing gotcha)
+# Warm the npm/npx cache so the first service start does not race the download.
+- name: Pre-fetch the bifrost launcher into the npm cache
+  ansible.builtin.command:
+    cmd: "npx -y {{ bifrost_launcher }} --transport-version {{ bifrost_transport_version }} --help"
+  environment: { HOME: /root }
+  changed_when: false
+  failed_when: false
+
+- name: Bifrost systemd unit (official npx launcher; NO OPENAI_API_KEY)
   ansible.builtin.copy:
     dest: /etc/systemd/system/bifrost.service
     mode: "0644"
     content: |
       [Unit]
-      Description=Bifrost gateway
-      After=network.target postgresql.service {{ redis_pkg }}.service
+      Description=Bifrost gateway (npx {{ bifrost_launcher }} {{ bifrost_transport_version }})
+      After=network-online.target postgresql.service {{ redis_pkg }}.service
+      Wants=network-online.target
       [Service]
       Type=simple
-      ExecStart=/opt/bifrost/tmp/bifrost-http -host 0.0.0.0 -port {{ ports.bifrost }} -app-dir /opt/bifrost/data -log-level info -log-style json
+      Environment=HOME=/root
+      ExecStart=/usr/bin/npx -y {{ bifrost_launcher }} --transport-version {{ bifrost_transport_version }} -host 0.0.0.0 -port {{ ports.bifrost }} -app-dir /opt/bifrost/data -log-level info -log-style json
       Restart=on-failure
+      RestartSec=5s
       LimitNOFILE=1048576
-      Environment=BIFROST_HOST=0.0.0.0
       [Install]
       WantedBy=multi-user.target
   notify: restart bifrost
 
+# Bifrost persists config to PG and, with source_of_truth=config.json, does NOT update
+# already-persisted providers on reboot. So reset the DB before starting: config.json
+# re-seeds a clean store every provision (the rig is ephemeral). Must stop bifrost first
+# to drop the DB (WITH FORCE terminates any lingering connections).
+- name: Stop bifrost before reseeding (no-op on first install)
+  ansible.builtin.systemd: { name: bifrost, state: stopped }
+  failed_when: false
+
+- name: Reset the bifrost PG database so config.json is the authoritative seed
+  become_user: postgres
+  ansible.builtin.shell: |
+    psql -c "DROP DATABASE IF EXISTS {{ pg_bench_db }} WITH (FORCE);"
+    psql -c "CREATE DATABASE {{ pg_bench_db }} OWNER {{ pg_bench_user }};"
+  changed_when: true
+
 - name: Enable + start Bifrost
   ansible.builtin.systemd: { name: bifrost, enabled: true, state: started, daemon_reload: true }
 
-- name: Wait for Bifrost
-  ansible.builtin.wait_for: { port: "{{ ports.bifrost }}", host: 127.0.0.1, timeout: 60 }
+- name: Wait for Bifrost (first start may download the pinned transport binary)
+  ansible.builtin.wait_for: { port: "{{ ports.bifrost }}", host: 127.0.0.1, timeout: 180 }
 
 - name: Smoke — must hit the mock (id == chatcmpl-llm-mock)
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ ports.bifrost }}/v1/chat/completions"
     method: POST
     body_format: json
+    return_content: true
     body: { model: "mock-provider/{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_bifrost" }] }
   register: r
   failed_when: "'chatcmpl-llm-mock' not in (r.content | default(''))"

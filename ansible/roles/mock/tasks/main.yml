@@ -37,10 +37,9 @@
       Restart=on-failure
       RestartSec=5s
       LimitNOFILE=1048576
-      # Multi-box rig: gateways live on OTHER boxes in the same subnet, so the
-      # mock must be reachable on the private IP — allow the VPC CIDR + loopback.
-      IPAddressAllow=localhost {{ vpc_cidr }}
-      IPAddressDeny=any
+      # Access control is handled by the AWS security group (intra-SG traffic is
+      # allowed between all rig boxes; external :3062 access is limited to AccessCidr),
+      # so no systemd IP filter here — that keeps the mock reachable in any VPC CIDR.
       NoNewPrivileges=yes
       PrivateTmp=yes
       ProtectSystem=strict

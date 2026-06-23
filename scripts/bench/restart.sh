@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# restart.sh — restart each selected gateway's service so every run starts from
+# a cold process (no warmed pools / GC heap / in-memory cache carried over from
+# a prior run). Waits for the health endpoint before returning.
+#
+#   scripts/bench/restart.sh
+set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+load_env
+
+# systemd unit name per gateway (override in bench.env via SVC_<gw>=...).
+svc_name() {
+  case "$1" in
+    nexus) echo "${SVC_nexus:-nexus-ai-gateway}" ;;
+    *)     local v="SVC_$1"; echo "${!v:-$1}" ;;
+  esac
+}
+# local readiness probe per gateway (path that returns 2xx when up).
+ready_url() {
+  local gw="$1" port; port="$(gw_port "$gw")"
+  case "$gw" in
+    nexus) echo "http://127.0.0.1:$port/ready" ;;
+    *)     echo "http://127.0.0.1:$port/" ;;
+  esac
+}
+
+for gw in $GATEWAYS; do
+  svc="$(svc_name "$gw")"
+  inf "restart: $gw ($svc)"
+  on "$gw" "sudo systemctl restart $svc"
+  url="$(ready_url "$gw")"
+  on "$gw" "for i in \$(seq 1 30); do curl -fsS -o /dev/null '$url' 2>/dev/null && exit 0; sleep 1; done; echo 'WARN: $gw not ready after 30s' >&2" \
+    && ok "  $gw ready" || warn "  $gw did not become ready"
+done
+ok "restart complete for: $GATEWAYS"
