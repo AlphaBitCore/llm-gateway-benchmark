@@ -1,8 +1,9 @@
 ---
-# Load generator box: builds the team's optimized Go loadtest from tools/loadtest
-# (pre-generated sized prompts + zero-copy body — validated NOT the bottleneck,
-# sustained 8805 RPS clean) and installs k6 as an alternative. Targets each
-# gateway's PRIVATE IP (same subnet, low latency).
+# Load generator box: the team's optimized Go loadtest (pre-generated sized prompts
+# + zero-copy body — validated NOT the bottleneck, sustained 8805 RPS clean) shipped
+# as a prebuilt binary from artifacts/, plus k6. Targets each gateway's PRIVATE IP
+# (same subnet, low latency). The scripts/bench/ suite drives it and ships its own
+# request profiles, so the private nexus repo is NOT synced here.
 
 - name: Install k6
   ansible.builtin.shell: |
@@ -11,13 +12,6 @@
     curl -fsSL "https://github.com/grafana/k6/releases/download/{{ k6_version }}/k6-{{ k6_version }}-linux-amd64.tar.gz" -o k6.tgz
     tar xzf k6.tgz && install -m0755 k6-{{ k6_version }}-linux-amd64/k6 /usr/local/bin/k6
   args: { creates: /usr/local/bin/k6 }
-
-- name: Sync nexus repo (for tools/loadtest)
-  ansible.posix.synchronize:
-    src: "{{ nexus_repo_src }}/"
-    dest: /opt/nexus/
-    delete: false
-    rsync_opts: ["--exclude=.git", "--exclude=node_modules", "--exclude=worktrees"]
 
 - name: Install prebuilt loadtest generator (from artifacts/)
   ansible.builtin.copy:
