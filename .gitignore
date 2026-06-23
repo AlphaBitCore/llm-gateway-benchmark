@@ -22,3 +22,6 @@ scripts/bench/bench.env
 # NOTE: artifacts/ (prebuilt linux/amd64 bins + cp-ui zip) IS committed on purpose —
 # others need the binaries to run the rig (nexus is not buildable without the
 # private source). Single files are <100MB so plain git (no LFS) is fine.
+
+# never commit real .env under artifacts (secrets); keep .env.example
+artifacts/**/.env
