@@ -1,20 +1,10 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  LLM Gateway benchmark matrix — MULTI-BOX, single VPC/subnet, host-native.
-  Eight EC2 instances in ONE public subnet; each gateway isolated on its own box,
-  all hitting the SAME shared remote mock (fair N-way head-to-head across 5
-  languages: Go / Python / Node / Lua / Rust):
-    - mock       : OpenAI-compatible mock provider                 (:3062)
-    - nexus      : Nexus gateway   + PG/Redis/NATS  (Go)           (:3050)
-    - bifrost    : Bifrost gateway + PG/Redis       (Go)           (:8080)
-    - litellm    : LiteLLM proxy   + PG/Redis       (Python)       (:4000)
-    - kong       : Kong AI Gateway + PG (ai-proxy)  (Lua)          (:8000)
-    - portkey    : Portkey gateway + PG/Redis       (Node)         (:8787)
-    - tensorzero : TensorZero       + PG/Redis      (Rust)         (:3000)
-    - loadtest   : k6 load generator                               (—)
-  CloudFormation = infra + base bootstrap. Ansible (../ansible) = host-native
-  install + tuning per Role tag. On-demand: deploy to bring up, delete-stack to
-  tear down. Nothing persistent except the IaC in git.
+  LLM Gateway benchmark matrix (multi-box, single VPC/subnet, host-native).
+  8 EC2 instances: shared mock + 6 gateways (nexus/bifrost/litellm/kong/portkey/
+  tensorzero) + k6 loadtest, each gateway isolated on its own box against the same
+  mock. CloudFormation = infra; Ansible = host-native install. On-demand: deploy
+  to bring up, delete-stack to tear down. See ARCHITECTURE.md.
 
 Parameters:
   ProjectName:        { Type: String, Default: nexus-perf-matrix }
@@ -24,8 +14,8 @@ Parameters:
     Default: 0.0.0.0/0
     AllowedPattern: ^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$
     Description: CIDR allowed to reach SSH + all gateway/mock ports (0.0.0.0/0 = fully open).
-  GatewayInstanceType: { Type: String, Default: c6i.4xlarge, Description: gateway boxes (compute-optimized, NEVER t-series) }
-  AuxInstanceType:     { Type: String, Default: c6i.4xlarge, Description: mock + loadtest boxes (4xlarge for few-K VU x 50KB) }
+  GatewayInstanceType: { Type: String, Default: c6i.4xlarge, Description: "gateway boxes (compute-optimized; NEVER t-series)" }
+  AuxInstanceType:     { Type: String, Default: c6i.4xlarge, Description: "mock + loadtest boxes (4xlarge for few-K VU x 50KB)" }
   LatestAmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
