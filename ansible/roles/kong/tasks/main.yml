@@ -4,18 +4,22 @@
 # proxy that just forwards bytes is NOT an AI gateway — see the Kong-benchmark
 # analysis). PG mode (not DB-less) to standardize on PostgreSQL.
 
-- name: Add Kong yum repo
-  ansible.builtin.yum_repository:
-    name: kong
-    description: Kong
-    baseurl: https://packages.konghq.com/public/gateway-3.x/rpm/amazonlinux/2023/$basearch
-    gpgcheck: false
-    enabled: true
+# Kong AI Gateway (the AI-focused Kong distribution, repo ai-gateway-20). Same kong
+# binary/CLI/kong.conf/ai-proxy as Kong Gateway, but the free AI-gateway build — no
+# enterprise license + no HTTPS-on-proxy enforcement (kong-enterprise-edition free
+# mode answered the proxy port with "Please use HTTPS protocol"). el/9 RPM works on
+# AL2023 (RHEL9-compatible). Cloudsmith config writes packages.konghq.com baseurls.
+- name: Add Kong AI Gateway repo (ai-gateway-20, el/9)
+  ansible.builtin.get_url:
+    url: "https://dl.cloudsmith.io/public/kong/ai-gateway-20/config.rpm.txt?distro=el&codename=9"
+    dest: /etc/yum.repos.d/kong-ai-gateway-20.repo
+    mode: "0644"
 
-- name: Install Kong
+- name: Install Kong AI Gateway (includes ai-proxy)
   ansible.builtin.dnf:
-    name: kong
+    name: kong-ai-gateway
     state: present
+    disable_gpg_check: true
 
 - name: kong.conf (PG mode → local PostgreSQL)
   ansible.builtin.copy:
@@ -31,7 +35,10 @@
       proxy_listen = 0.0.0.0:{{ ports.kong }} reuseport backlog=16384
       admin_listen = 0.0.0.0:{{ ports.kong_admin }}
       nginx_worker_processes = auto
-  notify: restart kong
+      # ai-proxy isn't loaded by default; it must be listed in `plugins` or the
+      # Admin API rejects it with "plugin 'ai-proxy' not enabled".
+      plugins = bundled,ai-proxy
+  register: kong_conf
 
 - name: Kong DB bootstrap (idempotent)
   ansible.builtin.command: kong migrations bootstrap -c /etc/kong/kong.conf
@@ -39,23 +46,58 @@
   changed_when: "'already' not in (kong_boot.stderr | default('') + kong_boot.stdout | default(''))"
   failed_when: kong_boot.rc != 0 and 'already bootstrapped' not in (kong_boot.stderr | default(''))
 
+# Apply any pending migrations (on a fresh DB this is a no-op; needed when the DB
+# was bootstrapped by a different Kong version, else `kong start` aborts with
+# "New migrations available; run 'kong migrations up'").
+- name: Kong migrations up
+  ansible.builtin.command: kong migrations up -y -c /etc/kong/kong.conf
+  register: kong_up
+  changed_when: "'No migrations to run' not in (kong_up.stdout | default('') + kong_up.stderr | default(''))"
+  failed_when: kong_up.rc != 0 and 'No migrations to run' not in (kong_up.stdout | default('') + kong_up.stderr | default(''))
+
+- name: Kong migrations finish
+  ansible.builtin.command: kong migrations finish -y -c /etc/kong/kong.conf
+  changed_when: false
+  failed_when: false
+
 - name: Start Kong
   ansible.builtin.command: kong start -c /etc/kong/kong.conf
   register: kong_start
   changed_when: "'already running' not in (kong_start.stderr | default(''))"
   failed_when: kong_start.rc != 0 and 'already running' not in (kong_start.stderr | default(''))
 
+# If kong was already running and kong.conf changed (e.g. the plugins line), a
+# plain `kong start` is a no-op, so reload to apply the new config BEFORE the
+# Admin API route/plugin tasks (else ai-proxy is rejected as "not enabled").
+- name: Reload Kong to apply kong.conf changes
+  ansible.builtin.command: kong reload -c /etc/kong/kong.conf
+  when: kong_conf is changed and 'already running' in (kong_start.stderr | default(''))
+  changed_when: true
+
 - name: Wait for Kong admin
   ansible.builtin.wait_for: { port: "{{ ports.kong_admin }}", host: 127.0.0.1, timeout: 60 }
 
-# --- Route + ai-proxy plugin → mock (this is what makes it an AI gateway) ---
-- name: Create route /chat (idempotent via named route)
+# --- Service + Route + ai-proxy plugin → mock (this is what makes it an AI gateway) ---
+# A route needs a Service or Kong's balancer 503s "no Service found"; ai-proxy
+# overrides the actual upstream in the access phase, so this service URL is just a
+# placeholder to satisfy Kong's routing (point it at the mock anyway, harmless).
+- name: Create/Update Kong service (placeholder; ai-proxy overrides the upstream)
   ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ ports.kong_admin }}/routes"
-    method: POST
+    url: "http://127.0.0.1:{{ ports.kong_admin }}/services/mock-svc"
+    method: PUT
     body_format: json
-    body: { name: mock-chat, paths: ["/v1/chat/completions"], strip_path: false }
-    status_code: [201, 409]
+    body: { url: "{{ mock_base_url }}/v1/chat/completions" }
+    status_code: [200, 201]
+
+- name: Create/Update route on the service (PUT upsert; force http+https)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong_admin }}/services/mock-svc/routes/mock-chat"
+    method: PUT
+    body_format: json
+    # protocols MUST include http: kong-ai-gateway defaults new routes to https-only
+    # (https_redirect_status_code 426), so plain-HTTP load tests get "Please use HTTPS".
+    body: { paths: ["/v1/chat/completions"], strip_path: false, protocols: ["http", "https"] }
+    status_code: [200, 201]
 
 - name: Attach ai-proxy plugin → mock upstream
   ansible.builtin.uri:
