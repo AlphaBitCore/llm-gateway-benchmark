@@ -20,15 +20,25 @@
     depth: 1
     version: main
 
+# A workspace member (tensorzero-python) uses pyo3 with abi3-py310, so the build
+# needs a Python >= 3.10 interpreter; AL2023's default python3 is 3.9. Install
+# python3.11 and point pyo3 at it, or the build aborts in pyo3-build-config.
+- name: Python 3.11 (pyo3 build dep)
+  ansible.builtin.dnf:
+    name: [python3.11, python3.11-devel]
+    state: present
+
 - name: Build TensorZero gateway (release)
   ansible.builtin.shell: |
     source /root/.cargo/env
-    cd /opt/tensorzero
+    export PYO3_PYTHON=/usr/bin/python3.11
+    cd /opt/tensorzero/crates
     cargo build --release --bin gateway
   args:
-    creates: /opt/tensorzero/target/release/gateway
-  # Binary/package name (`gateway`) + run flags are confirmed on first live deploy;
-  # adjust if the crate exposes a different bin (e.g. tensorzero-gateway).
+    creates: /opt/tensorzero/crates/target/release/gateway
+  # The Rust workspace lives in crates/ (no root Cargo.toml); package/bin name is
+  # `gateway`, so the binary lands at crates/target/release/gateway. The repo pins a
+  # rust-toolchain, which rustup fetches on first build (adds a few min).
 
 - name: TensorZero config → mock, observability OFF (no ClickHouse)
   ansible.builtin.copy:
@@ -65,7 +75,7 @@
       [Service]
       Type=simple
       Environment=OPENAI_API_KEY={{ mock_api_key }}
-      ExecStart=/opt/tensorzero/target/release/gateway --config-file /opt/tensorzero/tensorzero.toml
+      ExecStart=/opt/tensorzero/crates/target/release/gateway --config-file /opt/tensorzero/tensorzero.toml
       Restart=on-failure
       LimitNOFILE=1048576
       [Install]
@@ -77,5 +87,22 @@
 
 - name: Wait for TensorZero
   ansible.builtin.wait_for: { port: "{{ ports.tensorzero }}", host: 127.0.0.1, timeout: 60 }
-  # TensorZero exposes an OpenAI-compatible endpoint at /openai/v1/chat/completions;
-  # the loadtest targets that path. Live deploy confirms the exact route + smoke.
+
+# TensorZero's OpenAI-compatible endpoint is /openai/v1/chat/completions and the
+# model field MUST be `tensorzero::model_name::<model>`. It rewrites the upstream
+# response (its own id), so the smoke checks for a valid completion ("choices")
+# rather than the mock's chatcmpl-llm-mock id. The loadtest must use this same
+# model string + path (see host_targets.env / bench.env MODEL_tensorzero).
+- name: Smoke — TensorZero proxies to the mock
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.tensorzero }}/openai/v1/chat/completions"
+    method: POST
+    headers: { Authorization: "Bearer {{ mock_api_key }}" }
+    body_format: json
+    body: { model: "tensorzero::model_name::{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_tensorzero" }] }
+    status_code: [200]
+    return_content: true
+  register: r
+  failed_when: "'choices' not in (r.content | default(''))"
+  retries: 3
+  delay: 3

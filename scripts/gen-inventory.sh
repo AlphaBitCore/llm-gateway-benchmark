@@ -50,7 +50,7 @@ field() { echo "$ROWS" | awk -v r="$1" -v c="$2" '$1==r{v=$c} END{if(v!="None")p
   echo "LITELLM=$(field litellm 3):4000;        LITELLM_MODEL=mock-gpt-4o"
   echo "KONG=$(field kong 3):8000;              KONG_MODEL=mock-gpt-4o"
   echo "PORTKEY=$(field portkey 3):8787;        PORTKEY_MODEL=mock-gpt-4o"
-  echo "TENSORZERO=$(field tensorzero 3):3000;  TENSORZERO_MODEL=mock-gpt-4o"
+  echo "TENSORZERO=$(field tensorzero 3):3000;  TENSORZERO_MODEL=tensorzero::model_name::mock-gpt-4o"
 } > "$TARGETS"
 
 echo "✓ wrote $INV"
