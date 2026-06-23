@@ -21,7 +21,7 @@ setup_nexus_hooks() {
     -tAc \"SELECT count(*) FILTER (WHERE enabled), count(*) FROM rule_pack_install;\""
   # Reload the gateway so the hook pipeline is rebuilt from the new install set.
   on nexus 'sudo systemctl restart nexus-ai-gateway'
-  on nexus 'for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:3050/ready 2>/dev/null && break; sleep 1; done; true'
+  on nexus 'for i in $(seq 1 40); do curl -fsS -o /dev/null http://127.0.0.1:3050/healthz 2>/dev/null && break; sleep 1; done; true'
   ok "nexus hooks set to $want and gateway reloaded"
 }
 

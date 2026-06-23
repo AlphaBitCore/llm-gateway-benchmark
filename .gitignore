@@ -18,3 +18,7 @@ ansible/authorized_keys
 
 # benchmark run config + credentials (copy from bench.env.example); not committed
 scripts/bench/bench.env
+
+# NOTE: artifacts/ (prebuilt linux/amd64 bins + cp-ui zip) IS committed on purpose —
+# others need the binaries to run the rig (nexus is not buildable without the
+# private source). Single files are <100MB so plain git (no LFS) is fine.

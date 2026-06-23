@@ -19,7 +19,7 @@ svc_name() {
 ready_url() {
   local gw="$1" port; port="$(gw_port "$gw")"
   case "$gw" in
-    nexus) echo "http://127.0.0.1:$port/ready" ;;
+    nexus) echo "http://127.0.0.1:$port/healthz" ;;   # nexus ai-gateway health (/ready 404s)
     *)     echo "http://127.0.0.1:$port/" ;;
   esac
 }
