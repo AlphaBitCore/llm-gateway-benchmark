@@ -5,11 +5,19 @@
 # not a static config file. PG/Redis are installed for parity but the OSS gateway
 # is largely stateless (no DB required for plain proxying) — noted honestly.
 
-- name: Node.js {{ node_major }}
-  ansible.builtin.shell: |
-    dnf -y module enable nodejs:{{ node_major }} || true
-    dnf -y install nodejs
+# AL2023 has no nodejs dnf modules and its default nodejs is 18 (too old for the
+# Portkey build); install the nodejs22 package explicitly and make it the default,
+# same as the nexus role.
+- name: Node.js 22 (Portkey build + runtime)
+  ansible.builtin.dnf:
+    name: [nodejs22, nodejs22-npm, git]
+    state: present
+    allowerasing: true
+
+- name: Make node 22 the default
+  ansible.builtin.command: alternatives --set node /usr/bin/node-22
   changed_when: false
+  failed_when: false
 
 - name: Clone Portkey gateway
   ansible.builtin.git:
