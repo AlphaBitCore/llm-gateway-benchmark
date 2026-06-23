@@ -1,0 +1,91 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Minimal live-validation of the perf-matrix infra building blocks (same VPC/subnet/
+  IGW/route/SG/IAM + ONE t2.nano with the real UserData shape). Proves the resource
+  mechanics deploy cleanly within tight vCPU quota; NOT the full benchmark. Delete
+  after CREATE_COMPLETE.
+
+Parameters:
+  ProjectName: { Type: String, Default: nexus-perf-validate }
+  KeyName:     { Type: AWS::EC2::KeyPair::KeyName }
+  AdminCidr:   { Type: String, Default: 0.0.0.0/0 }
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties: { CidrBlock: 10.0.0.0/16, EnableDnsSupport: true, EnableDnsHostnames: true,
+                  Tags: [{ Key: Name, Value: !Sub "${ProjectName}-vpc" }] }
+  Igw:
+    Type: AWS::EC2::InternetGateway
+    Properties: { Tags: [{ Key: Name, Value: !Sub "${ProjectName}-igw" }] }
+  IgwAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Igw }
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.0.1.0/24, MapPublicIpOnLaunch: true,
+                  AvailabilityZone: !Select [0, !GetAZs ""],
+                  Tags: [{ Key: Name, Value: !Sub "${ProjectName}-subnet" }] }
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc, Tags: [{ Key: Name, Value: !Sub "${ProjectName}-rt" }] }
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttach
+    Properties: { RouteTableId: !Ref RouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Igw }
+  SubnetRouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref RouteTable }
+  Sg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub "${ProjectName} validation SG"
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref AdminCidr, Description: SSH }
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 0.0.0.0/0, Description: all outbound }
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-sg" }]
+  SgSelfIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: { GroupId: !Ref Sg, IpProtocol: "-1", SourceSecurityGroupId: !Ref Sg, Description: intra-SG }
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore]
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref Role] }
+  ValidateInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t2.nano        # 1 vCPU — fits the ~2-vCPU quota headroom
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref Sg]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: 20, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-box" }
+        - { Key: Role, Value: validate }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -eux
+          echo validate > /etc/nexus-perf-role
+          dnf -y install git ansible-core
+          touch /home/ec2-user/VALIDATE_OK
+
+Outputs:
+  InstanceId: { Value: !Ref ValidateInstance }
+  PublicIp:   { Value: !GetAtt ValidateInstance.PublicIp }
+  SsmConnect: { Value: !Sub "aws ssm start-session --target ${ValidateInstance}" }
