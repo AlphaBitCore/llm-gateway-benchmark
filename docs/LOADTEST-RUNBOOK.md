@@ -58,6 +58,34 @@ RUN_ID=on  NEXUS_HOOKS=on  scripts/bench/bench.sh
 COMPARE="off on" scripts/bench/report.sh      # nexus off-vs-on delta table
 ```
 
+### Reading the results (methodology)
+
+1. **Check generator health FIRST — it's a validity gate.** Each gateway's
+   `summary-*.json` has a `generator_health` block; `report.md` surfaces it as a
+   per-gateway OK/INVALID verdict. **INVALID** (FD/port exhaustion, generator
+   errors, or dropped sink records) means the *load generator*, not the gateway,
+   was the bottleneck — those numbers don't count. Raise `ulimit -n` on the
+   loadtest box (the boxes already ship `nofile=1048576`) and re-run. Never report
+   an INVALID run.
+2. **Compare gateways by TTFT, not absolute latency.** Every gateway forwards to
+   the *same shared mock*, so the mock's upstream latency is a constant present in
+   every gateway's number. It cancels in the gateway-to-gateway (or hooks-off vs
+   hooks-on) **TTFT delta** — that delta is the gateway's own overhead. Absolute
+   p50/p95/p99 are dominated by the mock and are not a fair cross-gateway metric.
+3. **ITL (inter-token latency)** is only meaningful for the streaming profile
+   (`PROFILE=stream`); for `nonstream` it is 0.
+
+### Profiling a bottleneck (optional, when a number looks wrong)
+
+- **Gateway side (CPU/heap/GC):** while load is at peak, on the nexus box
+  `sudo kill -USR1 $(pgrep -f nexus-ai-gateway)` → a CPU profile lands in
+  `/var/log/nexus-pprof/` (armed via `NEXUS_PPROF_*` in `nexus.env`, zero overhead
+  until triggered). `monitor.sh` does this automatically and pulls the profile into
+  `results/<run>/monitor/`.
+- **Generator side (prove the loadtest box isn't the bottleneck):** run the tool
+  with `LOADTEST_PPROF_ADDR=127.0.0.1:6066` and
+  `go tool pprof http://localhost:6066/debug/pprof/profile`.
+
 ### Key knobs (`scripts/bench/bench.env`)
 
 - `GATEWAYS` — which deployed gateways to drive (default `"nexus bifrost"`)

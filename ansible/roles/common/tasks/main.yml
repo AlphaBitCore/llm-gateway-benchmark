@@ -65,35 +65,5 @@
     mode: "0644"
   notify: reload systemd
 
-# --- Go toolchain (nexus/bifrost/loadtest/mock-rebuild + general) ---
-- name: Detect arch
-  ansible.builtin.set_fact:
-    go_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
-
-- name: Check installed Go version
-  ansible.builtin.command: /usr/local/go/bin/go version
-  register: go_check
-  changed_when: false
-  failed_when: false
-
-- name: Install Go {{ go_version }}
-  when: "go_version not in (go_check.stdout | default(''))"
-  block:
-    - name: Download Go tarball
-      ansible.builtin.get_url:
-        url: "https://go.dev/dl/go{{ go_version }}.linux-{{ go_arch }}.tar.gz"
-        dest: /tmp/go.tgz
-        mode: "0644"
-    - name: Remove old Go
-      ansible.builtin.file: { path: /usr/local/go, state: absent }
-    - name: Unpack Go
-      ansible.builtin.unarchive:
-        src: /tmp/go.tgz
-        dest: /usr/local
-        remote_src: true
-
-- name: Go on PATH for all users
-  ansible.builtin.copy:
-    dest: /etc/profile.d/go.sh
-    content: "export PATH=$PATH:/usr/local/go/bin:$HOME/go/bin\n"
-    mode: "0755"
+# No Go toolchain: every gateway/mock/loadtest binary ships prebuilt in artifacts/
+# (copied by its role), so nothing compiles on-box.

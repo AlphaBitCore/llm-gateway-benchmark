@@ -23,42 +23,85 @@ pull_run() {
     || warn "could not pull $run (already local?)"
 }
 
-# emit the per-stage table for one gateway dir as markdown rows
+# emit the per-stage table for one gateway dir as markdown rows.
+# console columns after stripping '|' and '%':
+#   1 stage 2 conc 3 dur 4 reqs 5 rps 6 ok 7 lat_p50 8 lat_p95 9 lat_p99
+#   10 ttft_p50 11 ttft_p95 12 itl_p50 13 itl_p95
 gw_table() {
   local dir="$1"
   local console; console="$(ls "$dir"/console.txt 2>/dev/null | head -1)"
   [ -f "$console" ] || { echo "_(no console output)_"; return; }
-  echo "| stage | conc | reqs | rps | ok% | p50 ms | p95 ms | p99 ms |"
-  echo "|------:|-----:|-----:|----:|----:|-------:|-------:|-------:|"
-  # data rows start with an integer stage index; strip the '|' separators + '%'
+  echo "| stage | conc | reqs | rps | ok% | lat_p50 | lat_p95 | lat_p99 | ttft_p50 | ttft_p95 |"
+  echo "|------:|-----:|-----:|----:|----:|--------:|--------:|--------:|---------:|---------:|"
   awk '$1 ~ /^[0-9]+$/ {
         gsub(/\|/," "); gsub(/%/,"");
-        printf "| %s | %s | %s | %s | %s | %s | %s | %s |\n",$1,$2,$4,$5,$6,$7,$8,$9 }' "$console"
+        printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",$1,$2,$4,$5,$6,$7,$8,$9,$10,$11 }' "$console"
 }
 
-# headline = the highest-concurrency (last) stage row: "rps ok% p99"
+# headline = the highest-concurrency (last) stage row: "rps ok% lat_p99 ttft_p95"
 gw_peak() {
   local dir="$1"; local console; console="$(ls "$dir"/console.txt 2>/dev/null | head -1)"
-  [ -f "$console" ] || { echo "- - -"; return; }
-  awk '$1 ~ /^[0-9]+$/ { gsub(/\|/," "); gsub(/%/,""); rps=$5; ok=$6; p99=$9 } END { print rps, ok, p99 }' "$console"
+  [ -f "$console" ] || { echo "- - - -"; return; }
+  awk '$1 ~ /^[0-9]+$/ { gsub(/\|/," "); gsub(/%/,""); rps=$5; ok=$6; p99=$9; ttft=$11 } END { print rps, ok, p99, ttft }' "$console"
+}
+
+# generator-health validity gate: the loadtest summary JSON says whether the
+# GENERATOR (not the gateway) was the bottleneck. FD/port exhaustion, generator
+# errors, or dropped sink records => the numbers are invalid and must be re-run.
+# prints: "OK <detail>" | "INVALID <reasons>" | "NODATA"
+gw_health() {
+  local dir="$1"
+  local sj; sj="$(ls -t "$dir"/summary-*.json 2>/dev/null | head -1)"
+  [ -f "$sj" ] || { echo "NODATA (no summary-*.json)"; return; }
+  python3 - "$sj" <<'PY'
+import json,sys
+try:
+    gh=json.load(open(sys.argv[1])).get("generator_health",{}) or {}
+except Exception as e:
+    print("NODATA (unreadable summary: %s)"%e); sys.exit()
+fdw=(gh.get("fd_warning") or "").strip()
+errs=gh.get("generator_errors") or {}
+drop=gh.get("sink_dropped") or 0
+bad=[]
+if fdw: bad.append("fd_warning=%s"%fdw)
+if errs: bad.append("generator_errors=%s"%json.dumps(errs))
+if drop: bad.append("sink_dropped=%s"%drop)
+print(("INVALID "+"; ".join(bad)) if bad else "OK (fd_limit=%s)"%gh.get("fd_limit","?"))
+PY
 }
 
 pull_run "$RUN"
 report="$base/$RUN/report.md"
+any_invalid=0
 {
   echo "# Benchmark report — \`$RUN\`"
   echo
   echo "- profile: \`${PROFILE}\`  ·  stages: \`${STAGES}\`  ·  nexus hooks: \`${NEXUS_HOOKS:-off}\`"
   echo "- gateways: \`${GATEWAYS}\`"
   echo "- mock upstream: shared (id \`chatcmpl-llm-mock\`); all gateways forward to it over the private subnet"
+  echo "- **comparison metric: per-gateway TTFT** — the shared mock's upstream latency"
+  echo "  is common to every gateway, so it cancels in the gateway-to-gateway TTFT delta."
+  echo
+  echo "## Generator health (data validity gate)"
+  echo
+  echo "If any row is INVALID the load generator (not the gateway) was the bottleneck —"
+  echo "those numbers don't count; raise \`ulimit -n\` on the loadtest box and re-run."
+  echo
+  echo "| gateway | verdict |"
+  echo "|---------|---------|"
+  for gw in $GATEWAYS; do
+    h="$(gw_health "$base/$RUN/$gw")"
+    case "$h" in INVALID*) any_invalid=1;; esac
+    echo "| $gw | $h |"
+  done
   echo
   echo "## Headline (peak stage)"
   echo
-  echo "| gateway | rps | ok% | p99 ms |"
-  echo "|---------|----:|----:|-------:|"
+  echo "| gateway | rps | ok% | lat_p99 ms | ttft_p95 ms |"
+  echo "|---------|----:|----:|-----------:|------------:|"
   for gw in $GATEWAYS; do
-    read -r rps ok p99 <<< "$(gw_peak "$base/$RUN/$gw")"
-    echo "| $gw | $rps | $ok | $p99 |"
+    read -r rps ok p99 ttft <<< "$(gw_peak "$base/$RUN/$gw")"
+    echo "| $gw | $rps | $ok | $p99 | $ttft |"
   done
   echo
   for gw in $GATEWAYS; do
@@ -78,13 +121,17 @@ if [ -n "${COMPARE:-}" ]; then
     echo
     echo "| metric | hooks-off (\`$off\`) | hooks-on (\`$on_\`) |"
     echo "|--------|------------------:|-----------------:|"
-    read -r r1 o1 p1 <<< "$(gw_peak "$base/$off/nexus")"
-    read -r r2 o2 p2 <<< "$(gw_peak "$base/$on_/nexus")"
-    echo "| peak rps | $r1 | $r2 |"
-    echo "| ok%      | $o1 | $o2 |"
-    echo "| p99 ms   | $p1 | $p2 |"
+    read -r r1 o1 p1 t1 <<< "$(gw_peak "$base/$off/nexus")"
+    read -r r2 o2 p2 t2 <<< "$(gw_peak "$base/$on_/nexus")"
+    echo "| peak rps     | $r1 | $r2 |"
+    echo "| ok%          | $o1 | $o2 |"
+    echo "| lat_p99 ms   | $p1 | $p2 |"
+    echo "| ttft_p95 ms  | $t1 | $t2 |"
+    echo
+    echo "_Hooks cost = the ttft_p95 delta (hooks-on − hooks-off); the shared mock cancels._"
   } >> "$report"
 fi
 
 ok "report → $report"
+[ "$any_invalid" = 1 ] && warn "GENERATOR-HEALTH: at least one gateway's run is INVALID — re-run (see report)."
 cat "$report"

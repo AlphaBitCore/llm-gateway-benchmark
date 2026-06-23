@@ -1,18 +1,21 @@
 ---
-# Nexus gateway (Go) host-native, built from the LOCAL private repo (rsync'd from
-# the control machine). Services on this box: ai-gateway(:3050) + hub + control-plane
+# Nexus gateway (Go) host-native, from PREBUILT assets (artifacts/linux-amd64/ +
+# cp-ui-dist.zip). Services on this box: ai-gateway(:3050) + hub + control-plane
 # + cp-ui via nginx + PG/Redis/NATS. NO compliance-proxy, NO agent (not needed for bench).
 #
-# The repo's own tooling is the source of truth (CLAUDE.md). This role wraps it for
-# a benchmark host (built binaries + systemd) + points the provider at the mock via
-# the admin API (CONFIGURE-NEXUS.md). Repo-specific commands (build tags, cmd paths,
-# seed target, admin auth) are confirmed on first live deploy — flagged inline.
+# Binaries + cp-ui are copied (no on-box compile). The repo is still rsync'd for the
+# DB tooling (tools/db-migrate prisma schema + seed) and the OAuth login helper
+# (tests/lib/auth.sh) the configure step uses. The provider is pointed at the mock
+# via the admin API. Binaries are the vectorscan build — see the build recipe.
 
-- name: Deps — Vectorscan build chain, NATS, nginx, Node 22 (cp-ui + prisma)
+- name: Deps — nginx, Node 22 (prisma/seed), libstdc++ (run vectorscan bins), unzip (cp-ui)
   ansible.builtin.dnf:
-    # Prisma 7 + the cp-ui build need Node >= 20.19/22.12; AL2023's default nodejs is
-    # 18 and has no dnf modules, so install nodejs22 explicitly (allowerasing swaps it in).
-    name: [cmake, gcc, gcc-c++, make, boost-devel, pcre-devel, nginx, nodejs22, nodejs22-npm, git, jq, openssl]
+    # The Go services + cp-ui are now shipped as prebuilt assets (artifacts/), so the
+    # Vectorscan/cgo build chain is gone. Runtime needs: nginx; Node 22 for prisma
+    # db:push + seed (AL2023's default node 18 is too old, allowerasing swaps it in);
+    # libstdc++ to run the vectorscan-linked Go binaries (libhs is statically linked,
+    # so no libhs runtime dep); unzip to unpack the cp-ui dist; git/jq/openssl utils.
+    name: [nginx, nodejs22, nodejs22-npm, libstdc++, unzip, git, jq, openssl]
     state: present
     allowerasing: true
 
@@ -21,27 +24,8 @@
   changed_when: false
   failed_when: false
 
-# Vectorscan's build needs ragel to generate its lexers, but AL2023 ships no ragel
-# package. Build the self-contained 6.x line from source (no colm dependency).
-- name: Build + install ragel from source (no AL2023 package available)
-  ansible.builtin.shell: |
-    set -e
-    cd /tmp && rm -rf ragel-6.10
-    curl -fsSL https://www.colm.net/files/ragel/ragel-6.10.tar.gz -o ragel.tgz
-    tar xzf ragel.tgz && cd ragel-6.10
-    ./configure --prefix=/usr/local && make -j"$(nproc)" && make install
-  args: { creates: /usr/local/bin/ragel }
-
-- name: Build + install Vectorscan (Hyperscan-compatible, host-native)
-  ansible.builtin.shell: |
-    test -f /usr/local/lib/libhs.so && exit 0
-    # SIMDe ships as a git submodule; without --recurse-submodules the build fails
-    # with "SIMDe backend requested but SIMDe is not available on the system".
-    cd /opt && rm -rf vectorscan
-    git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/VectorCamp/vectorscan
-    cd vectorscan && cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j$(nproc)
-    cmake --install build && ldconfig
-  args: { creates: /usr/local/lib/libhs.so }
+# Vectorscan is no longer built on-box: it is statically linked into the prebuilt
+# Go binaries (artifacts/linux-amd64/), so the host only needs libstdc++ at runtime.
 
 - name: Install NATS server
   ansible.builtin.shell: |
@@ -63,18 +47,17 @@
     delete: false
     rsync_opts: ["--exclude=.git", "--exclude=node_modules", "--exclude=worktrees"]
 
-# --- Build Go services (ai-gateway, hub, control-plane) with the vectorscan build tag ---
-- name: Build nexus Go services
-  ansible.builtin.shell: |
-    export PATH=$PATH:/usr/local/go/bin
-    export CGO_ENABLED=1
-    cd /opt/nexus
-    for svc in nexus-hub control-plane ai-gateway; do
-      go build -tags vectorscan -o /usr/local/bin/nexus-$svc ./packages/$svc/cmd/$svc || \
-      go build -o /usr/local/bin/nexus-$svc ./packages/$svc/cmd/$svc
-    done
-  args: { creates: /usr/local/bin/nexus-ai-gateway }
-  # cmd path + build tag are per-repo; first deploy confirms (repo build script authoritative).
+# --- Install prebuilt Go services (vectorscan build; see artifacts/ + the build
+# recipe). On-box build was dropped: it needs CGO_LDFLAGS="-lstdc++ -lm" + the full
+# Vectorscan toolchain, and a missing flag silently falls back to a non-vectorscan
+# binary. The hub binary MUST be named nexus-nexus-hub (its systemd ExecStart). ---
+- name: Install prebuilt nexus Go binaries
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../artifacts/linux-amd64/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    mode: "0755"
+  loop: [nexus-ai-gateway, nexus-control-plane, nexus-nexus-hub]
+  notify: restart nexus services
 
 - name: Apply DB schema + reference seed (Prisma)
   ansible.builtin.shell: |
@@ -96,11 +79,11 @@
   register: cpui_redirect
   changed_when: "'UPDATE 1' in cpui_redirect.stdout"
 
-- name: Build cp-ui
-  ansible.builtin.shell: |
-    cd /opt/nexus/packages/control-plane-ui
-    npm ci && npm run build
-  args: { creates: /opt/nexus/packages/control-plane-ui/dist }
+- name: Install prebuilt cp-ui (unzip dist asset)
+  ansible.builtin.unarchive:
+    src: "{{ playbook_dir }}/../artifacts/cp-ui-dist.zip"
+    dest: /opt/nexus/packages/control-plane-ui/
+    creates: /opt/nexus/packages/control-plane-ui/dist/index.html
 
 # Clean base nginx.conf with NO default server (ours in conf.d is the :80 default),
 # so there's no duplicate-default_server conflict with the stock AL2023 config.
@@ -139,6 +122,24 @@
     chmod 0600 /etc/nginx/ssl/bench.key
   args: { creates: /etc/nginx/ssl/bench.crt }
   notify: restart nginx
+
+# The control-plane validates its own tokens by fetching JWKS (and revocation) over
+# the public https issuer (AUTH_SERVER_ISSUER). Go's HTTP client trusts the SYSTEM CA
+# pool, so the self-signed cert must be added to it or those self-calls fail TLS →
+# login succeeds but every admin call is 401. Must restart CP after, to reload the pool.
+- name: Trust the self-signed cert system-wide (CP JWKS/revocation self-call)
+  ansible.builtin.copy:
+    src: /etc/nginx/ssl/bench.crt
+    dest: /etc/pki/ca-trust/source/anchors/nexus-bench.crt
+    remote_src: true
+    mode: "0644"
+  register: ca_anchor
+  notify: restart nexus services
+
+- name: Update the system CA trust store
+  ansible.builtin.command: update-ca-trust
+  when: ca_anchor.changed
+  notify: restart nexus services
 
 # Serve cp-ui + reverse-proxy the control-plane over HTTPS at https://<public-ip>/.
 # The SPA is fully same-origin (derives API base + OAuth redirect from
@@ -220,6 +221,9 @@
 - name: Config dir for nexus.env + bench virtual key
   ansible.builtin.file: { path: /etc/nexus, state: directory, mode: "0755" }
 
+- name: pprof output dir (kill -USR1 writes CPU profiles here)
+  ansible.builtin.file: { path: /var/log/nexus-pprof, state: directory, mode: "0755" }
+
 # Generate the inter-service shared secrets ONCE (random, high-entropy — the gateway
 # rejects degenerate keys). Persisted so re-provisions keep the same keys (encrypted
 # data in PG stays decryptable). Never committed to the repo.
@@ -266,6 +270,11 @@
       # --- benchmark tuning ---
       NEXUS_CGO_SCAN_LIMIT={{ nexus_cgo_scan_limit }}
       AI_GATEWAY_AUDIT_LOSS_MODE={{ nexus_audit_loss_mode }}
+      # pprof: armed but zero-overhead at idle; a capture only happens on `kill -USR1
+      # <pid>`, writing a CPU profile (CPU_SECONDS long) into PPROF_DIR. monitor.sh uses it.
+      NEXUS_PPROF_ENABLED=true
+      NEXUS_PPROF_DIR=/var/log/nexus-pprof
+      NEXUS_PPROF_CPU_SECONDS=30
   notify:
     - reload systemd
     - restart nexus services   # EnvironmentFile change needs a real restart to take effect
@@ -273,6 +282,12 @@
 - name: Enable + start services
   ansible.builtin.systemd: { name: "{{ item }}", enabled: true, state: started, daemon_reload: true }
   loop: [nats, nginx, nexus-hub, nexus-control-plane, nexus-ai-gateway]
+
+# Run pending restarts NOW (CA-trust / nexus.env changes) so the control-plane is
+# already running with the trusted CA before the configure step logs in — otherwise
+# its JWKS self-call over https fails TLS and every admin call 401s. Order: hub first.
+- name: Apply pending nexus restarts before configuring
+  ansible.builtin.meta: flush_handlers
 
 - name: Wait for ai-gateway
   ansible.builtin.wait_for: { port: "{{ ports.nexus }}", host: 127.0.0.1, timeout: 120 }

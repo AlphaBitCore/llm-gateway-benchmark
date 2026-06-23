@@ -1,6 +1,6 @@
 ---
-# Deploy the prebuilt OpenAI-compatible mock (linux/amd64 static binary) from the
-# control machine's ~/Downloads/nexus-mock-provider. Shared upstream for all gateways.
+# Deploy the prebuilt OpenAI-compatible mock (linux/amd64 binary) from artifacts/.
+# Shared upstream for all gateways.
 # KEY multi-box fix: the shipped unit is loopback-locked (IPAddressDeny=any); we
 # relax it to the VPC CIDR so gateway boxes reach mock:3062 over the private subnet.
 
@@ -11,9 +11,9 @@
     create_home: false
     shell: /sbin/nologin
 
-- name: Copy prebuilt mock binary
+- name: Copy prebuilt mock binary (from artifacts/)
   ansible.builtin.copy:
-    src: "{{ mock_artifact_src }}/bin/nexus-mock-provider"
+    src: "{{ playbook_dir }}/../artifacts/linux-amd64/nexus-mock-provider"
     dest: /usr/local/bin/nexus-mock-provider
     mode: "0755"
     owner: root

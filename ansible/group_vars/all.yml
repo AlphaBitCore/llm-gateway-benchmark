@@ -14,7 +14,7 @@ extra_ssh_public_keys: >-
 extra_ssh_public_keys_file: "{{ playbook_dir }}/authorized_keys"
 
 # --- Toolchain versions ---
-go_version: "1.26.4"
+# (no go_version: all Go binaries ship prebuilt in artifacts/ — nothing compiles on-box)
 k6_version: "v0.52.0"
 node_major: "22"            # Portkey gateway
 postgres_major: "16"
@@ -49,11 +49,11 @@ nexus_audit_loss_mode: "block"     # 100% durable audit (no drops) for fair comp
 # 32) — never committed. See the nexus role. The gateway entropy-checks the master
 # key, so fixed/example values are rejected.
 
-# --- Source locations (built on the box from a synced copy of the private repo) ---
-# These are CONTROL-MACHINE local paths; the nexus/loadtest roles rsync them to the box.
-# (ansible-pull self-provision mode cannot reach the private repo — use control-machine push.)
+# --- Nexus repo source (CONTROL-MACHINE local path) ---
+# Binaries + cp-ui ship prebuilt in artifacts/, but the nexus role still rsyncs the
+# repo for the DB tooling (tools/db-migrate prisma schema + seed) and the OAuth login
+# helper (tests/lib/auth.sh). Override if your checkout lives elsewhere.
 nexus_repo_src: "~/workspaces/workspace-nexus/itech-nexus-gateway"
-mock_artifact_src: "~/Downloads/nexus-mock-provider"
 
 # Bifrost runs via its official npx launcher (no source build): the launcher fetches
 # the prebuilt, UI-embedded gateway binary for the platform. transport_version pins it.

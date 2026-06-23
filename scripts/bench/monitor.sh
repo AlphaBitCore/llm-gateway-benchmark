@@ -28,6 +28,12 @@ load=$(awk "{print \$1}" /proc/loadavg); echo "$busy $load $(nproc)"'
 inf "monitor run-id $RUN  ${SECONDS_TOTAL}s @ ${INTERVAL}s  → $mondir"
 for gw in $GATEWAYS; do echo "epoch,cpu_busy_pct,loadavg1,nproc" > "$mondir/$gw.csv"; done
 
+# nexus CPU profile (file-based pprof, armed via NEXUS_PPROF_* in nexus.env): trigger
+# a kill -USR1 capture ~12s in (past warmup, into steady load); pulled after sampling.
+if echo "$GATEWAYS" | grep -qw nexus; then
+  ( sleep 12; on nexus 'sudo kill -USR1 $(pgrep -f /usr/local/bin/nexus-ai-gateway | head -1) 2>/dev/null' >/dev/null 2>&1 ) &
+fi
+
 end=$(( $(date +%s) + SECONDS_TOTAL ))
 while [ "$(date +%s)" -lt "$end" ]; do
   for gw in $GATEWAYS; do
@@ -37,11 +43,13 @@ while [ "$(date +%s)" -lt "$end" ]; do
   sleep "$INTERVAL"
 done
 
-# nexus: grab a CPU profile snapshot if pprof is exposed (best effort).
+# pull the CPU profile the kill -USR1 produced (newest file in the pprof dir).
 if echo "$GATEWAYS" | grep -qw nexus; then
-  on nexus 'curl -fsS "http://127.0.0.1:3050/debug/pprof/profile?seconds=15" -o /tmp/nexus-cpu.pprof 2>/dev/null && echo ok || echo none' >/dev/null 2>&1 || true
-  pull nexus /tmp/nexus-cpu.pprof "$mondir/nexus-cpu.pprof" 2>/dev/null \
-    && ok "pulled nexus CPU pprof → $mondir/nexus-cpu.pprof" \
-    || warn "nexus pprof not available (pprof endpoint may be disabled)"
+  newest="$(on nexus 'ls -t /var/log/nexus-pprof/* 2>/dev/null | head -1')"
+  if [ -n "$newest" ]; then
+    pull nexus "$newest" "$mondir/nexus-cpu.pprof" && ok "pulled nexus CPU pprof → $mondir/nexus-cpu.pprof"
+  else
+    warn "no nexus pprof file (is NEXUS_PPROF_ENABLED set + the gateway restarted after?)"
+  fi
 fi
 ok "monitor complete → $mondir"

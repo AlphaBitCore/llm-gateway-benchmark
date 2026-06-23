@@ -19,15 +19,11 @@
     delete: false
     rsync_opts: ["--exclude=.git", "--exclude=node_modules", "--exclude=worktrees"]
 
-- name: Build the Go loadtest tool
-  ansible.builtin.shell: |
-    export PATH=$PATH:/usr/local/go/bin
-    # The synced repo ships a go.work that does not list tools/loadtest; build it
-    # standalone against its own go.mod instead of the workspace.
-    export GOWORK=off
-    cd /opt/nexus/tools/loadtest
-    go build -o /usr/local/bin/loadtest .
-  args: { creates: /usr/local/bin/loadtest }
+- name: Install prebuilt loadtest generator (from artifacts/)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../artifacts/linux-amd64/loadtest"
+    dest: /usr/local/bin/loadtest
+    mode: "0755"
 
 - name: Drop the matrix runner (targets each gateway, runs the staged sweep)
   ansible.builtin.copy:
