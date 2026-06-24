@@ -28,7 +28,7 @@ Parameters:
     Description: CIDR allowed to reach the gateway/UI/mock/metrics ports (public by default so others can reproduce the benchmark).
   GatewayInstanceType: { Type: String, Default: c6i.4xlarge, Description: "gateway boxes (compute-optimized; not burstable)" }
   AuxInstanceType:     { Type: String, Default: c6i.4xlarge, Description: "mock + loadtest boxes" }
-  VolumeSizeGiB:       { Type: Number, Default: 120, Description: "root gp3 size (builds + datastores need headroom)" }
+  VolumeSizeGiB:       { Type: Number, Default: 200, Description: "root gp3 size — every gw box at 200G so audit spill (50G) + NATS jetstream (8G) + PG payload growth never fill the disk (a full disk kills the run)" }
   # Root gp3 perf. The stress test writes heavily to disk (audit BYTEA + NATS jetstream
   # + spill spool + PG WAL), so size the volume so it is never the bottleneck — then the
   # only disk cap left is the INSTANCE's EBS bandwidth (~593 MiB/s sustained / ~1250 burst,
