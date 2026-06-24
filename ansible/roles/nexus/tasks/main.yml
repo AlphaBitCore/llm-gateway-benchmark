@@ -355,19 +355,18 @@
 # matches loopback only (RFC 8252), so a real host must be added explicitly. Register this
 # box's HTTPS origins straight in the DB — public IP for your browser, private IP for
 # in-VPC. Idempotent: the @> guard makes it a no-op once both are present.
+# Use psql (the gateway box has the client; clean.sh uses it too) rather than the
+# community.postgresql module, which needs psycopg2 installed on the target — the gateway
+# boxes don't have it.
 - name: Register this box's HTTPS origin(s) as cp-ui OAuth redirect URIs
-  community.postgresql.postgresql_query:
-    db: "{{ pg_bench_db }}"
-    login_host: 127.0.0.1
-    login_user: "{{ pg_bench_user }}"
-    login_password: "{{ pg_bench_password }}"
-    query: >-
-      UPDATE "OAuthClient"
-         SET "redirectUris" = ARRAY(SELECT DISTINCT unnest("redirectUris" || ARRAY[%(pub)s, %(priv)s]))
-       WHERE id = 'cp-ui' AND NOT ("redirectUris" @> ARRAY[%(pub)s, %(priv)s])
-    named_args:
-      pub: "https://{{ public_ip | default(inventory_hostname, true) }}/auth/callback"
-      priv: "https://{{ private_ip | default(inventory_hostname, true) }}/auth/callback"
+  vars:
+    cb_pub: "https://{{ public_ip | default(inventory_hostname, true) }}/auth/callback"
+    cb_priv: "https://{{ private_ip | default(inventory_hostname, true) }}/auth/callback"
+  ansible.builtin.shell:
+    cmd: |
+      PGPASSWORD='{{ pg_bench_password }}' psql -h 127.0.0.1 -U '{{ pg_bench_user }}' -d '{{ pg_bench_db }}' -v ON_ERROR_STOP=1 -tAc "UPDATE \"OAuthClient\" SET \"redirectUris\" = ARRAY(SELECT DISTINCT unnest(\"redirectUris\" || ARRAY['{{ cb_pub }}','{{ cb_priv }}'])) WHERE id = 'cp-ui' AND NOT (\"redirectUris\" @> ARRAY['{{ cb_pub }}','{{ cb_priv }}']);"
+  register: cpui_redirect
+  changed_when: cpui_redirect.stdout is search('UPDATE [1-9]')
 
 # --- Register the mock as a provider/model + mint a virtual key (data via admin API) ---
 # nexus-configure.sh logs in with the seeded admin via the repo's OAuth helper
