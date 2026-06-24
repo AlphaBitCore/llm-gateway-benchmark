@@ -293,6 +293,14 @@ the captured rows → compares to the number of requests the generator actually 
 With `NEXUS_AUDIT_BODIES=on` it also checks the request/response **bodies** landed
 (`traffic_event_payload`).
 
+> **What the bodies flag does and doesn't gate.** `NEXUS_AUDIT_BODIES` only gates
+> capture of the **user content** (the full request prompt + the completion) — the
+> heavy, optional part. **Gateway-generated error responses are always recorded**
+> regardless of the flag (their synthetic error envelope carries no user content and
+> is the most useful thing to have when a request fails — kept for traceability). So
+> on a clean 100%-ok run, bodies-off truly captures no payloads; if requests error,
+> you'll still see those error envelopes in the audit — by design.
+
 To look manually (on the nexus box): `psql` is local —
 ```bash
 PGPASSWORD=benchpass psql -h localhost -U bench -d gatewaybench -c "SELECT count(*) FROM traffic_event;"
