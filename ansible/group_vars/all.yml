@@ -54,15 +54,24 @@ nexus_audit_max_queued_records: 100000
 nexus_audit_spool_dir: "/var/lib/nexus/audit-spool"
 nexus_audit_spool_max_total_mb: 51200    # 50 GiB on-disk spill buffer
 nexus_lazy_canonical: "1"
-# NATS NEXUS_EVENTS jetstream cap. The store lives on /var/lib/nats (a real disk — the
-# nats unit runs with -sd, NOT the /tmp tmpfs default), so this can be large without
-# eating RAM; still keep it under the data-disk free space.
-nexus_stream_max_bytes: "8GB"
+# Audit wire gateway->hub: binary = the compact framed codec the live perf box uses
+# (faster than the json default); frame-max bounds a single audit frame.
+nexus_audit_wire: "binary"
+nexus_audit_frame_max_bytes: 262144
+# Upstream (to the mock) keepalive pool — high caps so the gateway reuses connections at
+# high RPS instead of churning sockets (matches the perf-session env).
+nexus_upstream_max_idle_conns: 10000
+nexus_upstream_max_idle_conns_per_host: 5000
+# NATS NEXUS_EVENTS jetstream cap (env NEXUS_EVENTS_MAX_BYTES — the current binary's key;
+# the older NEXUS_STREAM_MAX_BYTES alias still works but this matches the live perf box).
+# The store lives on /var/lib/nats (a real disk — the nats unit runs with -sd, NOT the
+# /tmp tmpfs default), so this can be large without eating RAM; keep it under data-disk free.
+nexus_events_max_bytes: "8GB"
 # Hub disk-write path: COPY->staging->INSERT…SELECT ON CONFLICT (tighter WAL, less
 # server CPU) with a large drain batch it amortizes over. Needs inline_*_body as BYTEA
 # (the seed schema provides it); any COPY error falls back to per-item pgx.Batch.
 nexus_hub_traffic_copy: "1"
-nexus_hub_consumer_batch_size: 500
+nexus_hub_consumer_batch_size: 2000   # live perf-box value (larger drain batch, more amortized)
 # Hot-path write-behind (T1b): accumulate quota-usage + credential success-stats
 # in-process and flush to Redis every 250ms, keeping the per-request path Redis-free.
 # Tradeoff: SOFT quota (overshoot bounded to one 250ms flush) + ~1s stale quota reads;
