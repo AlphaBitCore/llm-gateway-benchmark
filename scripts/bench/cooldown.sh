@@ -63,7 +63,9 @@ for gw in $GATEWAYS; do
   fi
 
   # Gate 3 (nexus): audit drain — traffic_event count stable across a 10s window.
-  if [ "$gw" = "nexus" ]; then
+  if [ "$gw" = "nexus" ] && [ "${SKIP_NEXUS_DRAIN:-0}" = "1" ]; then
+    inf "  SKIP_NEXUS_DRAIN=1 — skipping nexus audit-drain gate (clean guarantees zero-start)"
+  elif [ "$gw" = "nexus" ]; then
     prev="$(int_or "$(nexus_traffic_count)" -1)"
     stable=0
     for _ in $(seq 1 12); do

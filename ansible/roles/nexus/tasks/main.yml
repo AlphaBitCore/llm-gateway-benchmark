@@ -41,6 +41,22 @@
     tar xzf nats.tgz --strip-components=1 -C /usr/local/bin --wildcards '*/nats-server'
   args: { creates: /usr/local/bin/nats-server }
 
+# The `nats` CLI (distinct from nats-server) is what the bench clean step uses to
+# authoritatively purge the NEXUS_EVENTS JetStream backlog between runs (deleting the
+# on-disk store dir does NOT work — nats restores it on restart). Ships as a versioned
+# linux-amd64 zip, so resolve the real asset URL from the API like nats-server above.
+- name: Install nats CLI (JetStream purge for bench deep-clean)
+  ansible.builtin.shell: |
+    test -x /usr/local/bin/nats && exit 0
+    cd /tmp
+    url=$(curl -fsSL https://api.github.com/repos/nats-io/natscli/releases/latest \
+      | grep -o 'https://[^"]*linux-amd64\.zip' | head -1)
+    test -n "$url"
+    curl -fsSL "$url" -o natscli.zip
+    rm -rf /tmp/natscli && python3 -c "import zipfile; zipfile.ZipFile('/tmp/natscli.zip').extractall('/tmp/natscli')"
+    install -m 0755 "$(find /tmp/natscli -type f -name nats | head -1)" /usr/local/bin/nats
+  args: { creates: /usr/local/bin/nats }
+
 # Asset-only deploy: the DB tooling (Prisma schema + seed) ships as a self-contained
 # asset in artifacts/db-migrate, and the OAuth login helper is vendored as
 # scripts/nexus-auth.sh. So NO source-repo checkout / full-repo rsync is needed —

@@ -16,6 +16,10 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_env
+if [ "${SKIP_VERIFY_AUDIT:-0}" = "1" ]; then
+  inf "SKIP_VERIFY_AUDIT=1 — skipping audit completeness check"
+  exit 0
+fi
 RUN_ID="${RUN_ID:-$(cat "$ROOT/${LOCAL_OUT:-results}/.last-run" 2>/dev/null || true)}"
 [ -n "$RUN_ID" ] || die "set RUN_ID (the run to verify) — no ${LOCAL_OUT:-results}/.last-run found"
 REMOTE_OUT="${REMOTE_OUT:-/var/log/perf-bench}"
