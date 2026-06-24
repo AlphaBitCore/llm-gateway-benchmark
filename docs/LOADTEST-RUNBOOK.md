@@ -290,15 +290,34 @@ Warmup (15s) is already baked into the profile. Don't drop below 30s (noisy tail
 pile on >8 stages per run — geometric placement beats a linear every-200 ladder: same
 resolution near the knee, far less wall-clock.
 
-### The headline comparison — nexus hooks off vs on
+### The nexus-only comparisons — hooks off/on and bodies off/on
 
-`hooks-off` = the bare gateway (no content scanning). `hooks-on` = every request is
-content-scanned (the compliance cost). Run both and diff:
+nexus has two cost dimensions no other gateway has, and they're the headline comparisons:
+- **`NEXUS_HOOKS`** — `off` = the bare gateway (no content scanning); `on` = every request
+  is content-scanned (the compliance cost).
+- **`NEXUS_AUDIT_BODIES`** — `off` = audit stores metadata only; `on` = stores the full
+  request+response bodies (the heaviest no-loss-audit case).
+
+`run-tiers.sh` sweeps these automatically for `GATEWAY=nexus`: every tier runs across
+**hooks{off,on} × bodies{off,on}** (4 combos/tier), each with a `RUN_ID` suffixed
+`-hooks<h>-bodies<b>`, so any pair is a clean diff:
+```bash
+GATEWAY=nexus scripts/bench/run-tiers.sh        # full matrix (trim with HOOKS=off / BODIES=off)
+# hooks off vs on at the 550 chat tier, bodies held off:
+COMPARE="nexus-550-nonstream-hooksoff-bodiesoff nexus-550-nonstream-hookson-bodiesoff" scripts/bench/report.sh
+# bodies off vs on, hooks held off:
+COMPARE="nexus-550-nonstream-hooksoff-bodiesoff nexus-550-nonstream-hooksoff-bodieson" scripts/bench/report.sh
+```
+Or one cycle by hand:
 ```bash
 RUN_ID=off NEXUS_HOOKS=off scripts/bench/bench.sh
 RUN_ID=on  NEXUS_HOOKS=on  scripts/bench/bench.sh
 COMPARE="off on" scripts/bench/report.sh        # off-vs-on delta table
 ```
+> **Fairness:** compare like-for-like. bifrost (no audit/scan) lines up against nexus
+> **hooks-off + bodies-off** (also bare) for the routing-core race; hooks-on / bodies-on
+> show what those features *cost*, reported separately — never mix "nexus with audit on"
+> against "a bare competitor".
 > A **Vectorscan validity gate** runs automatically on `hooks=on`: it sends a PII probe
 > and fails the run unless the response comes back redacted (a mis-built nexus binary
 > can silently disable scanning, which would make hooks-on look artificially fast). If
