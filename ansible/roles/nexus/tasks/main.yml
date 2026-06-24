@@ -100,17 +100,10 @@
     DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run seed:prod
   changed_when: true
 
-# The cp-ui OAuth client is seeded with localhost:3000 redirects only. Here the SPA
-# is served by nginx over HTTPS at the box's public IP, so the browser's OAuth
-# redirect is https://<public-ip>/auth/callback. The authserver validates
-# redirect_uri against OAuthClient.redirectUris, so that public https origin must be
-# allow-listed or login 400s. Idempotent: appended only if not already present.
-- name: Allow-list the public-IP OAuth redirect for cp-ui
-  ansible.builtin.shell: |
-    PGPASSWORD='{{ pg_bench_password }}' psql -h localhost -U {{ pg_bench_user }} -d {{ pg_bench_db }} -v ON_ERROR_STOP=1 -c \
-      "UPDATE \"OAuthClient\" SET \"redirectUris\" = array_append(\"redirectUris\", 'https://{{ inventory_hostname }}/auth/callback') WHERE id = 'cp-ui' AND NOT ('https://{{ inventory_hostname }}/auth/callback' = ANY(\"redirectUris\"));"
-  register: cpui_redirect
-  changed_when: "'UPDATE 1' in cpui_redirect.stdout"
+# (cp-ui OAuth redirect URIs are registered AFTER the control-plane is up — see the
+# "Register this box's HTTPS origin(s)" task below; it adds both the public and private
+# IP origins. The old single-host task here used inventory_hostname, which is the PRIVATE
+# IP on a control-box run, so it was wrong; removed in favour of the public+private one.)
 
 - name: Install prebuilt cp-ui (unzip dist asset)
   ansible.builtin.unarchive:
@@ -145,15 +138,27 @@
 # crypto.subtle undefined and login crashes. SAN = the box's public IP so the
 # cert matches the URL the operator types (still a "proceed anyway" warning,
 # which is fine for a benchmark rig; the context is then secure and PKCE works).
-- name: Self-signed TLS cert for cp-ui HTTPS
+- name: Self-signed TLS cert for cp-ui HTTPS (SAN = public + private IP + loopback)
+  vars:
+    cert_pub: "{{ public_ip | default(inventory_hostname, true) }}"
+    cert_priv: "{{ private_ip | default(inventory_hostname, true) }}"
   ansible.builtin.shell: |
     install -d -m0755 /etc/nginx/ssl
+    # Regenerate only if missing OR the existing cert's SAN doesn't cover this box's public
+    # IP (e.g. it was first signed for the private IP). The CP validates its own tokens over
+    # the public https issuer, so the cert MUST carry the public IP or those self-calls 401.
+    if [ -f /etc/nginx/ssl/bench.crt ] && \
+       openssl x509 -in /etc/nginx/ssl/bench.crt -noout -text 2>/dev/null | grep -qF 'IP Address:{{ cert_pub }}'; then
+      echo cert-ok; exit 0
+    fi
     openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
       -keyout /etc/nginx/ssl/bench.key -out /etc/nginx/ssl/bench.crt \
-      -subj "/CN={{ inventory_hostname }}" \
-      -addext "subjectAltName=IP:{{ inventory_hostname }}"
+      -subj "/CN={{ cert_pub }}" \
+      -addext "subjectAltName=IP:{{ cert_pub }},IP:{{ cert_priv }},IP:127.0.0.1,DNS:localhost"
     chmod 0600 /etc/nginx/ssl/bench.key
-  args: { creates: /etc/nginx/ssl/bench.crt }
+    echo cert-regenerated
+  register: cert_gen
+  changed_when: "'cert-regenerated' in cert_gen.stdout"
   notify: restart nginx
 
 # The control-plane validates its own tokens by fetching JWKS (and revocation) over
