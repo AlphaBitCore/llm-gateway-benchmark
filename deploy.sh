@@ -398,11 +398,19 @@ aws cloudformation deploy --region "$REGION" --stack-name "$STACK" \
     "ProjectName=$STACK" "KeyName=$KEY_NAME" "VpcId=$VPC_ID" "SubnetId=$SUBNET_ID" \
     "SecurityGroupId=$SECURITY_GROUP_ID" \
     "AdminCidr=$ADMIN_CIDR" "AccessCidr=$ACCESS_CIDR" "GatewayInstanceType=$GATEWAY_TYPE" "AuxInstanceType=$AUX_TYPE" \
-    "VolumeSizeGiB=$VOLUME_GIB" "VolumeIops=$VOLUME_IOPS" "VolumeThroughput=$VOLUME_THROUGHPUT" \
+    "VolumeSizeGiB=$VOLUME_GIB" "VolumeIops=$VOLUME_IOPS" \
     "DeployMock=$DEPLOY_MOCK" "DeployNexus=$DEPLOY_NEXUS" "DeployBifrost=$DEPLOY_BIFROST" \
     "DeployLoadtest=$DEPLOY_LOADTEST" "DeployLitellm=$DEPLOY_LITELLM" "DeployKong=$DEPLOY_KONG" \
     "DeployPortkey=$DEPLOY_PORTKEY" "DeployTensorzero=$DEPLOY_TENSORZERO"
 ok "stack '$STACK' is up"
+
+# gp3 root-volume throughput can't be set inline on an EC2::Instance (the Ebs schema
+# has no Throughput property), so apply it online now. Non-fatal: deploy still succeeds
+# if it can't (e.g. IAM lacks ec2:ModifyVolume) — it prints the manual command.
+if [ "${VOLUME_THROUGHPUT:-0}" != "0" ]; then
+  REGION="$REGION" "$ROOT/scripts/set-ebs-throughput.sh" "$STACK" "$VOLUME_THROUGHPUT" \
+    || warn "couldn't set EBS throughput now — re-run: scripts/set-ebs-throughput.sh $STACK $VOLUME_THROUGHPUT"
+fi
 
 # ---------- 6. inventory + outputs ----------
 echo

@@ -31,7 +31,8 @@ in the numbered sections below.
 |------------|----------|--------------|
 | **Run a stress test** (one full cycle) | `scripts/bench/bench.sh` | clean → setup → restart → health → cooldown → run → verify-audit → report → §5 |
 | **Test specific gateway(s)** | `GATEWAYS="nexus bifrost" scripts/bench/bench.sh` | any of nexus/bifrost/litellm/kong/portkey/tensorzero (space-separated) → §5 |
-| **Set the concurrency / load** | `STAGES="200:60s" scripts/bench/bench.sh` | closed `N:dur` · open `@rate:dur` · ramp `@from-to:dur` → §5 |
+| **Pick the prompt size** | `PROFILE=nonstream-550 scripts/bench/bench.sh` | 6 tiers — `nonstream-128`/`stream-128`, `nonstream-550`/`stream-550`, `nonstream`/`stream`; **run them all**, size decides the bottleneck → §5 |
+| **Set the concurrency / load** | `STAGES="200:60s" scripts/bench/bench.sh` | closed `N:dur` · open `@rate:dur` · ramp `@from-to:dur`; ladder is **tier-aware** → §5 |
 | **Read the report** | `cat results/<run>/report.md`  ·  A/B diff: `COMPARE="off on" scripts/bench/report.sh` | per-stage RPS/ok%/p99/TTFT + validity gate → §6 |
 | **Check the targets are healthy** | `scripts/bench/health.sh` | every selected gateway must route to the mock (`chatcmpl-llm-mock`) → §5 |
 | **Check how much audit data was lost** | `scripts/bench/verify-audit.sh` | per gateway: captured rows vs requests sent → **LOSSLESS / INCOMPLETE N%** → §7 |
@@ -204,23 +205,61 @@ Set these inline (they win over `bench.env`) or edit `bench.env`:
 |------|-------------|---------|
 | `GATEWAYS` | which gateways to drive | `GATEWAYS="nexus bifrost litellm kong portkey tensorzero"` |
 | `STAGES` | **the load / concurrency** (see below) | `STAGES="200:60s"` |
-| `PROFILE` | request shape: `nonstream` or `stream` | `PROFILE=stream` |
+| `PROFILE` | request shape — the prompt-size tier (run them all; see below) | `PROFILE=nonstream-550` |
 | `NEXUS_HOOKS` | nexus content hooks `off`/`on` (the headline comparison) | `NEXUS_HOOKS=on` |
 | `NEXUS_AUDIT_BODIES` | `on` = the audit stores the full request+response **bodies** (the real prompt + completion) into `traffic_event_payload`, not just metadata (timestamp/model/tokens/latency/status). Bodies cost more (≈50 KB/request to copy+store), so `off` is the light default — turn `on` for the maximal "lossless even with full payloads" proof. | `NEXUS_AUDIT_BODIES=on` |
 | `NEXUS_PREFILTER` | nexus lever-#1 raw-body prefilter `on`/`off`/unset | `NEXUS_PREFILTER=on` |
 
-### `STAGES` — this is the concurrency / load control
+### `PROFILE` — the prompt-size tier (run all of them)
+
+Prompt SIZE decides what you measure, so there are three size tiers, each in
+non-streaming (throughput) and streaming/SSE (TTFT) form. **Run them all** and report
+each separately — one size hides half the story (a big body makes every gateway
+JSON-parse-bound and masks routing-core differences; a tiny body exposes them). Sizes
+follow the published benchmark shapes so the numbers are comparable to other gateways'
+public results.
+
+| `PROFILE=` | in / out tokens | standard | what it measures |
+|------------|-----------------|----------|------------------|
+| `nonstream-128` / `stream-128` | 128 / 128 | NVIDIA, vLLM | **routing-core overhead** — fixed per-request cost; the real RPS ceiling (tens of thousands) |
+| `nonstream-550` / `stream-550` | 550 / 150 | LLMPerf, Anyscale | **realistic chat — the headline number** |
+| `nonstream` / `stream` | ~12.5k / 64 | long-context / RAG | **large-body path** (JSON-parse / forward bound) |
+
+(`nonstream-*` = non-SSE → reports RPS; `stream-*` = SSE → reports TTFT.)
+
+### `STAGES` — the concurrency / load control
 
 Comma-separated stages, run in sequence. Three shapes (mixable):
 
 | `STAGES` entry | meaning |
 |----------------|---------|
-| `200:60s` | **closed-loop**: 200 concurrent virtual users hammering for 60s (the *max-throughput* view) |
-| `@4000:60s` | **open-loop**: a fixed arrival rate of 4000 req/s for 60s (the *honest tail-latency vs offered load* view) |
-| `@1000-8000:60s` | **open-loop ramp**: arrival rate climbs 1000→8000 req/s (walks through the latency knee) |
+| `200:60s` | **closed-loop**: 200 concurrent virtual users (VUs) for 60s — the *max-throughput* view |
+| `@4000:60s` | **open-loop**: a fixed 4000 req/s arrival rate for 60s — the *honest tail-latency vs offered load* view |
+| `@1000-8000:60s` | **open-loop ramp**: arrival rate climbs 1000→8000 req/s (walks the latency knee) |
 
-The default `STAGES="50:25s,100:25s,150:25s,200:60s"` is a closed-loop step test
-(concurrency 50→200). To push harder: `STAGES="500:60s,1000:60s,2000:60s"`.
+**How to size the ramp.** Climb concurrency geometrically until the **gateway box CPU
+saturates** and RPS stops rising (the knee), then 1–2 points past it — going further is
+wasted queuing (latency balloons, RPS flat). The knee's concurrency depends on the tier
+(RPS = concurrency ÷ per-request latency, and latency differs ~100× across tiers), so
+the ladder is **tier-aware**, not one-size-fits-all:
+
+| tier | closed-loop ramp | why |
+|------|------------------|-----|
+| `*-128`, `*-550` (small / mid) | `50:30s,100:30s,200:30s,400:30s,800:60s,1200:60s,1600:60s` | low latency → knee is high; may not saturate even at 1600 VU → finish with the open-loop sweep below |
+| `nonstream` / `stream` (~12.5k) | `50:30s,100:30s,200:60s,400:60s,800:60s` | high latency → knee is low (~200–400 VU ≈ saturation); 2000 VU here is pure queuing, wasted minutes |
+
+**Open-loop sweep** — the right way to find the small-tier ceiling and honest tails;
+extend the rates until `error_rate` climbs or the run goes INVALID:
+```bash
+STAGES="@5000:60s,@10000:60s,@20000:60s,@40000:60s,@60000:60s" PROFILE=nonstream-128 scripts/bench/bench.sh
+```
+
+**Per-stage duration:** **30s** for sub-knee climbing stages (long enough to reach
+steady state + a stable throughput read); **60s** at/near/past the knee and for every
+open-loop stage (stable p99/p99.9 — coordinated-omission correction needs a window).
+Warmup (15s) is already baked into the profile. Don't drop below 30s (noisy tails) or
+pile on >8 stages per run — geometric placement beats a linear every-200 ladder: same
+resolution near the knee, far less wall-clock.
 
 ### The headline comparison — nexus hooks off vs on
 
@@ -378,7 +417,7 @@ Read by `./deploy.sh`. Anything you leave unset, `deploy.sh` asks for interactiv
 | `AUX_TYPE` | `c6i.4xlarge` | instance type for mock + loadtest boxes |
 | `VOLUME_GIB` | `120` | root disk size |
 | `VOLUME_IOPS` | `12000` | root disk IOPS (gp3; `>= 4x` the throughput MB/s) |
-| `VOLUME_THROUGHPUT` | `1000` | root disk throughput MB/s (gp3, 125-2000). The stress test writes heavily (audit + jetstream + spill + WAL); the volume is sized so it's never the bottleneck. Real cap is the **instance EBS bandwidth** (~593 MiB/s sustained / ~1250 burst on `c6i.4xlarge`) — for more sustained write, bump `GATEWAY_TYPE`, not this |
+| `VOLUME_THROUGHPUT` | `1000` | root disk throughput MB/s (gp3, 125-2000), applied **online post-launch** by `scripts/set-ebs-throughput.sh` (deploy.sh runs it — EC2::Instance can't set gp3 Throughput inline). The volume is sized so it's never the bottleneck; the real cap is the **instance EBS bandwidth** (~593 MiB/s sustained / ~1250 burst on `c6i.4xlarge`) — for more sustained write, bump `GATEWAY_TYPE`, not this |
 | `DEPLOY_MOCK/NEXUS/BIFROST/LOADTEST` | `true` | which boxes to build |
 | `DEPLOY_LITELLM/KONG/PORTKEY/TENSORZERO` | `false` | the other gateways (set `true` to include) |
 | `BENCH_SSH_PUBLIC_KEYS` | (empty) | your `ssh-…` pubkey(s), `;`-separated → passwordless login on every box |
@@ -392,8 +431,8 @@ Read by every `scripts/bench/*.sh`. Set inline (`STAGES=… GATEWAYS=… ./bench
 | variable | default | what it controls |
 |----------|---------|------------------|
 | `GATEWAYS` | `nexus bifrost` | which gateways to drive (space-separated) |
-| `STAGES` | `50:25s,100:25s,150:25s,200:60s` | **load/concurrency** — closed `N:dur`, open `@rate:dur`, ramp `@from-to:dur` |
-| `PROFILE` | `nonstream` | request shape (`nonstream` / `stream`; files in `profiles/`) |
+| `STAGES` | `50:30s,100:30s,200:30s,400:30s,800:60s` | **load/concurrency** — closed `N:dur`, open `@rate:dur`, ramp `@from-to:dur`. Tier-aware ladder + per-stage timing → §5 |
+| `PROFILE` | `nonstream-550` | request shape / prompt-size tier — 6 tiers, run them all → §5 |
 | `RUN_ID` | timestamp | label for this run's output dir + compare |
 | `NEXUS_HOOKS` | `off` | nexus content hooks `off`/`on` |
 | `NEXUS_AUDIT_BODIES` | `off` | nexus full request/response body capture `off`/`on` |
