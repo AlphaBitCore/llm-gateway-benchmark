@@ -70,10 +70,13 @@ nexus_audit_frame_max_bytes: 262144
 nexus_upstream_max_idle_conns: 10000
 nexus_upstream_max_idle_conns_per_host: 5000
 # NATS NEXUS_EVENTS jetstream cap (env NEXUS_EVENTS_MAX_BYTES — the current binary's key;
-# the older NEXUS_STREAM_MAX_BYTES alias still works but this matches the live perf box).
-# The store lives on /var/lib/nats (a real disk — the nats unit runs with -sd, NOT the
-# /tmp tmpfs default), so this can be large without eating RAM; keep it under data-disk free.
-nexus_events_max_bytes: "8GB"
+# the older NEXUS_STREAM_MAX_BYTES alias still works). Bounds the audit backlog held by
+# nats: although the stream's message data is on /var/lib/nats disk, nats-server keeps a
+# per-message in-RAM index, so the backlog DOES grow nats's Go heap — at ~40k RPS bodies-on
+# an 8GB cap let nats's anon-RSS reach ~17GiB and the kernel OOM-killed it (gateway 16.6GiB
+# + nats 17GiB > 30GiB box). 4GB caps the backlog so nats stays ~9GiB; overflow spills to
+# the on-disk spool (loss_mode=spill) instead of ballooning RAM. Keep under data-disk free.
+nexus_events_max_bytes: "4GB"
 # Hub disk-write path: COPY->staging->INSERT…SELECT ON CONFLICT (tighter WAL, less
 # server CPU) with a large drain batch it amortizes over. Needs inline_*_body as BYTEA
 # (the seed schema provides it); any COPY error falls back to per-item pgx.Batch.
