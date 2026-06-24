@@ -1,0 +1,44 @@
+{
+  "_comment": "Perf tier 1/3 — PURE ROUTING-OVERHEAD point. 128 input / 128 output tokens, the synthetic 128:128 shape used by NVIDIA TensorRT-LLM and vLLM benchmarks. At this size the JSON parse/marshal + body-forward cost is negligible, so the bottleneck is the gateway's fixed per-request overhead (auth/VK, quota, routing, audit enqueue) — this is where fast gateways pull apart and you find the routing-core RPS ceiling (tens of thousands, not the body-bound ~8k of the long-context tier). Sized prompts on a MOCK upstream, cache bypassed (cache_mode bust + gateway cache off). Closed-loop ramp; if RPS is still climbing at concurrency 800, switch to an open-loop sweep (--stages '@20000:60s,@40000:60s,...') to find the true knee. Pass -vk and optionally -target/-model on the CLI. Companion tiers: perf-550-nonstream.json (realistic chat), perf-hotpath-nonstream.json (~12.5k long-context).",
+  "defaults": {
+    "protocol": "openai-chat",
+    "target": "http://localhost:3050/v1/chat/completions",
+    "headers": {
+      "Authorization": "Bearer REPLACE_WITH_VK"
+    },
+    "model": "mock-gpt-4o-mini",
+    "max_tokens": 128
+  },
+  "stages": [
+    { "concurrency": 50,  "duration": "30s" },
+    { "concurrency": 100, "duration": "30s" },
+    { "concurrency": 200, "duration": "30s" },
+    { "concurrency": 400, "duration": "30s" },
+    { "concurrency": 600, "duration": "30s" },
+    { "concurrency": 800, "duration": "30s" }
+  ],
+  "warmup": "15s",
+  "cache_mode": "bust",
+  "correlation": {
+    "uuid_in_prompt": true,
+    "header": "x-request-id"
+  },
+  "thresholds": {
+    "ttft_p95_ms": 0,
+    "p95_ms": 0,
+    "error_rate": 0.02
+  },
+  "scenarios": [
+    {
+      "name": "overhead-128-nonstream",
+      "weight": 100,
+      "turns": 1,
+      "stream": false,
+      "max_tokens": 128,
+      "content": {
+        "mode": "sized",
+        "approx_input_tokens": 128
+      }
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "_comment": "Perf tier 2/3 — STREAMING (SSE) variant of perf-550-nonstream.json. 550 input / 150 output tokens, the realistic-chat standard (LLMPerf / Anyscale). Streaming surfaces TTFT (time-to-first-token), the headline SSE metric. Balanced operating point: body handling is real but the gateway's fixed overhead still matters. Sized prompts on a MOCK upstream, cache bypassed. Pass -vk and optionally -target/-model on the CLI. Companion tiers: perf-128-stream.json (pure overhead), perf-hotpath-stream.json (~12.5k long-context).",
+  "defaults": {
+    "protocol": "openai-chat",
+    "target": "http://localhost:3050/v1/chat/completions",
+    "headers": {
+      "Authorization": "Bearer REPLACE_WITH_VK"
+    },
+    "model": "mock-gpt-4o-mini",
+    "max_tokens": 150
+  },
+  "stages": [
+    { "concurrency": 50,  "duration": "30s" },
+    { "concurrency": 100, "duration": "30s" },
+    { "concurrency": 200, "duration": "30s" },
+    { "concurrency": 400, "duration": "30s" },
+    { "concurrency": 600, "duration": "30s" },
+    { "concurrency": 800, "duration": "30s" }
+  ],
+  "warmup": "15s",
+  "cache_mode": "bust",
+  "correlation": {
+    "uuid_in_prompt": true,
+    "header": "x-request-id"
+  },
+  "thresholds": {
+    "ttft_p95_ms": 0,
+    "p95_ms": 0,
+    "error_rate": 0.02
+  },
+  "scenarios": [
+    {
+      "name": "chat-550-stream",
+      "weight": 100,
+      "turns": 1,
+      "stream": true,
+      "max_tokens": 150,
+      "content": {
+        "mode": "sized",
+        "approx_input_tokens": 550
+      }
+    }
+  ]
+}
