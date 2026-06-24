@@ -348,6 +348,24 @@ nexus has two cost dimensions no other gateway has, and they're the headline com
 `-hooks<h>-bodies<b>`, so any pair is a clean diff:
 ```bash
 GATEWAY=nexus scripts/bench/run-tiers.sh        # full matrix (trim with HOOKS=off / BODIES=off)
+
+# RECOMMENDED for a high-RPS nexus run (detached) — start each cycle from a truly empty
+# state and don't burn ~5 min/cycle on an audit drain that can't finish at 40k RPS:
+nohup env GATEWAY=nexus DEEP_CLEAN=1 SKIP_VERIFY_AUDIT=1 SKIP_NEXUS_DRAIN=1 \
+  scripts/bench/run-tiers.sh > ~/nexus-tiers.log 2>&1 &
+#   DEEP_CLEAN=1        before each cycle: stop ai-gateway+hub, `nats stream purge`
+#                       NEXUS_EVENTS, wipe the spill spool, TRUNCATE with both down — so a
+#                       run never starts on the previous cycle's audit backlog (a plain
+#                       TRUNCATE alone doesn't stick; the consumer + spill-recovery re-fill it).
+#   SKIP_VERIFY_AUDIT=1 skip the post-run audit-completeness gate. Lossless is unprovable at
+#                       ~40k RPS (the pipeline only catches up slowly) so the gate just costs
+#                       ~5 min/cycle for a foregone INCOMPLETE — report throughput/latency only.
+#   SKIP_NEXUS_DRAIN=1  skip cooldown's nexus audit-drain wait (redundant once DEEP_CLEAN
+#                       guarantees a zero-start; otherwise it waits out the same slow drain).
+# (Verifying lossless audit needs a SUSTAINABLE rate instead — a low tier / rate-capped
+# open-loop where the pipeline keeps up; see §7. Also: GOMEMLIMIT must be set on the gw — see
+# the nexus Ansible role — or the SSE/12k tiers OOM-freeze it.)
+
 # hooks off vs on at the 550 chat tier, bodies held off:
 COMPARE="nexus-550-nonstream-hooksoff-bodiesoff nexus-550-nonstream-hookson-bodiesoff" scripts/bench/report.sh
 # bodies off vs on, hooks held off:
