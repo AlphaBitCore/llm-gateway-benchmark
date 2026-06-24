@@ -232,6 +232,24 @@ tail -f ~/bifrost-tiers.log      # Ctrl-C just stops tailing; the run keeps goin
 ```
 (or use `tmux`/`screen` if installed). Reports still land in `results/<gw>-<tier>/`.
 
+> **Stopping a run early — kill BOTH the orchestrator AND the remote generator.** The
+> orchestration (`run-tiers.sh`/`bench.sh`) runs on the control box, but the actual
+> `loadtest` generator runs on the **loadtest box** (launched over a detached SSH). So
+> `pkill -f scripts/bench/` on the control box stops the orchestrator but **leaves the
+> generator hammering the gateway** — and a second run launched on top then double-loads
+> the gateway (corrupts results, can OOM/freeze it). Always also kill the generator on
+> the loadtest box and confirm the gateway has no in-flight connections:
+> ```bash
+> # on the control box:
+> pkill -f 'scripts/bench/'
+> # then the generator on the loadtest box (resolve its IP from ansible/inventory.ini):
+> ssh <loadtest-ip> "pkill -9 -f /usr/local/bin/loadtest"
+> # verify the load actually stopped (gateway's listen port should drain to 0):
+> ssh <gateway-ip> "ss -tan | awk '\$1==\"ESTAB\" && \$4 ~ /:3050\$/{c++} END{print c+0}'"   # -> 0
+> # and confirm exactly one (or zero) run-tiers remains:
+> ssh <control-ip> "pgrep -af run-tiers"
+> ```
+
 #### The manual way — one cycle, full control
 
 ```bash
