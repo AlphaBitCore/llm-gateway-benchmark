@@ -1,0 +1,14 @@
+---
+# Collections the rig actually uses, pinned to versions compatible with the ansible-core
+# that ships on Amazon Linux 2023 (2.15.x). The control box / any operator installs these
+# with:  ansible-galaxy collection install -r ansible/requirements.yml
+#
+# NOTE: do NOT install the latest collections on AL2023 — community.general 12 / ansible.posix
+# 2.x / community.postgresql 4.x require a newer ansible-core than 2.15 and will warn (and the
+# removed community.general.yaml callback would error). The rig uses no community.general
+# modules; YAML output now comes from the built-in `callback_result_format = yaml`.
+collections:
+  - name: ansible.posix          # authorized_key, synchronize, sysctl
+    version: ">=1.5.0,<2.0.0"
+  - name: community.postgresql   # postgresql_db, postgresql_user
+    version: ">=3.0.0,<4.0.0"
