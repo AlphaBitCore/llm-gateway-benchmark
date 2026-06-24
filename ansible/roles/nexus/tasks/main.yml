@@ -289,7 +289,8 @@
     mode: "0644"
     content: |
       [Service]
-      Environment=GOMEMLIMIT={{ nexus_gomemlimit }}
+      # computed from the box's RAM (ansible_memtotal_mb) so it auto-scales with the instance
+      Environment=GOMEMLIMIT={{ nexus_gomemlimit | default((ansible_memtotal_mb * nexus_gomemlimit_pct // 100) ~ 'MiB', true) }}
   notify:
     - reload systemd
     - restart nexus services
