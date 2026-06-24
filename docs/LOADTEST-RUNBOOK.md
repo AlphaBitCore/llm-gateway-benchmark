@@ -377,7 +377,8 @@ Read by `./deploy.sh`. Anything you leave unset, `deploy.sh` asks for interactiv
 | `GATEWAY_TYPE` | `c6i.4xlarge` | instance type for gateway boxes |
 | `AUX_TYPE` | `c6i.4xlarge` | instance type for mock + loadtest boxes |
 | `VOLUME_GIB` | `120` | root disk size |
-| `VOLUME_IOPS` | `6000` | root disk IOPS |
+| `VOLUME_IOPS` | `12000` | root disk IOPS (gp3; `>= 4x` the throughput MB/s) |
+| `VOLUME_THROUGHPUT` | `1000` | root disk throughput MB/s (gp3, 125-2000). The stress test writes heavily (audit + jetstream + spill + WAL); the volume is sized so it's never the bottleneck. Real cap is the **instance EBS bandwidth** (~593 MiB/s sustained / ~1250 burst on `c6i.4xlarge`) — for more sustained write, bump `GATEWAY_TYPE`, not this |
 | `DEPLOY_MOCK/NEXUS/BIFROST/LOADTEST` | `true` | which boxes to build |
 | `DEPLOY_LITELLM/KONG/PORTKEY/TENSORZERO` | `false` | the other gateways (set `true` to include) |
 | `BENCH_SSH_PUBLIC_KEYS` | (empty) | your `ssh-…` pubkey(s), `;`-separated → passwordless login on every box |

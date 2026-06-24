@@ -42,7 +42,8 @@ ACCESS_CIDR="${ACCESS_CIDR:-0.0.0.0/0}"   # gateway/UI/mock/metrics ports (publi
 GATEWAY_TYPE="${GATEWAY_TYPE:-c6i.4xlarge}"
 AUX_TYPE="${AUX_TYPE:-c6i.4xlarge}"
 VOLUME_GIB="${VOLUME_GIB:-120}"
-VOLUME_IOPS="${VOLUME_IOPS:-6000}"
+VOLUME_IOPS="${VOLUME_IOPS:-12000}"             # gp3 IOPS (>= 4x throughput MB/s)
+VOLUME_THROUGHPUT="${VOLUME_THROUGHPUT:-1000}"  # gp3 MB/s; real cap is instance EBS bw (~593 sustained on c6i.4xlarge)
 DEPLOY_MOCK="${DEPLOY_MOCK:-true}"
 DEPLOY_NEXUS="${DEPLOY_NEXUS:-true}"
 DEPLOY_BIFROST="${DEPLOY_BIFROST:-true}"
@@ -383,7 +384,7 @@ printf "  %-14s %s\n" region "$REGION"          stack "$STACK" \
                        "SSH from" "$ADMIN_CIDR" \
                        "ports from" "$ACCESS_CIDR" \
                        "gateway type" "$GATEWAY_TYPE" "aux type" "$AUX_TYPE" \
-                       "root volume" "${VOLUME_GIB}GiB gp3 / ${VOLUME_IOPS} IOPS" \
+                       "root volume" "${VOLUME_GIB}GiB gp3 / ${VOLUME_IOPS} IOPS / ${VOLUME_THROUGHPUT} MB/s" \
                        boxes "${boxes# }"
 echo
 ask "deploy this?" || die "aborted."
@@ -397,7 +398,7 @@ aws cloudformation deploy --region "$REGION" --stack-name "$STACK" \
     "ProjectName=$STACK" "KeyName=$KEY_NAME" "VpcId=$VPC_ID" "SubnetId=$SUBNET_ID" \
     "SecurityGroupId=$SECURITY_GROUP_ID" \
     "AdminCidr=$ADMIN_CIDR" "AccessCidr=$ACCESS_CIDR" "GatewayInstanceType=$GATEWAY_TYPE" "AuxInstanceType=$AUX_TYPE" \
-    "VolumeSizeGiB=$VOLUME_GIB" "VolumeIops=$VOLUME_IOPS" \
+    "VolumeSizeGiB=$VOLUME_GIB" "VolumeIops=$VOLUME_IOPS" "VolumeThroughput=$VOLUME_THROUGHPUT" \
     "DeployMock=$DEPLOY_MOCK" "DeployNexus=$DEPLOY_NEXUS" "DeployBifrost=$DEPLOY_BIFROST" \
     "DeployLoadtest=$DEPLOY_LOADTEST" "DeployLitellm=$DEPLOY_LITELLM" "DeployKong=$DEPLOY_KONG" \
     "DeployPortkey=$DEPLOY_PORTKEY" "DeployTensorzero=$DEPLOY_TENSORZERO"
