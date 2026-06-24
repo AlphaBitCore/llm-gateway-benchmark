@@ -218,7 +218,19 @@ scripts/bench/run-all.sh                     # every deployed gateway (auto-disc
 `run-tiers.sh` runs a full cycle for each tier (128 / 550 / 12.5k × non-SSE/SSE) under its
 own `RUN_ID`, so `results/<gw>-<tier>/report.md` is a standalone per-tier report. Add
 `OPENLOOP_128=1` to chase the small-tier ceiling, `REGEN_INVENTORY=1` to refresh the box
-IPs from CloudFormation first (after a stop/start). No IPs are hardcoded.
+IPs from CloudFormation first (after a stop/start). No IPs are hardcoded. It runs
+unattended (auto-yes on the per-cycle clean/preflight confirm; `BENCH_ASSUME_YES=0` to be
+prompted).
+
+**Long runs — detach so a dropped SSH doesn't kill it.** A full suite is many minutes
+(nexus's matrix, hours). Launch it in the background and tail the log, so closing your
+laptop / losing wifi doesn't SIGHUP it midway:
+```bash
+nohup env GATEWAY=bifrost scripts/bench/run-tiers.sh > ~/bifrost-tiers.log 2>&1 &
+tail -f ~/bifrost-tiers.log      # Ctrl-C just stops tailing; the run keeps going
+# reconnect later:  tail -f ~/bifrost-tiers.log   (or: pgrep -af run-tiers)
+```
+(or use `tmux`/`screen` if installed). Reports still land in `results/<gw>-<tier>/`.
 
 #### The manual way — one cycle, full control
 

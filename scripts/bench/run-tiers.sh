@@ -24,6 +24,13 @@ BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$BENCH_DIR/../.." && pwd)"
 
 GW="${GATEWAY:-${1:-bifrost}}"
+
+# Unattended by default: run-tiers drives many full cycles back-to-back, so don't block on
+# each cycle's clean/preflight confirmation (set BENCH_ASSUME_YES=0 to be prompted). For a
+# long run, launch it DETACHED so a dropped SSH doesn't SIGHUP-kill it midway:
+#   nohup env GATEWAY=<gw> scripts/bench/run-tiers.sh > ~/<gw>-tiers.log 2>&1 &   # then: tail -f
+export BENCH_ASSUME_YES="${BENCH_ASSUME_YES:-1}"
+
 # Per-gateway dimensions ("_" sentinel = don't set that env / no axis). nexus gets both.
 if [ "$GW" = "nexus" ]; then
   HOOKS="${HOOKS:-off on}"; BODIES="${BODIES:-off on}"
