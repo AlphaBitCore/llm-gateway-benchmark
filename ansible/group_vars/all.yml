@@ -42,6 +42,10 @@ ports:
 # --- Nexus matcher tuning ---
 # On a dedicated gateway box, GOMAXPROCS = real cores, so `auto` is correct there.
 nexus_cgo_scan_limit: "auto"
+# Go soft memory limit for the ai-gateway (drop-in). GC tightens before this so the gw
+# never OOMs at high SSE concurrency / ~50KB bodies. ~20G on a 32G c6i.4xlarge leaves
+# room for PG/Redis/NATS/hub/control-plane + OS. Matches the production AMI first-boot.
+nexus_gomemlimit: "20GiB"
 nexus_audit_loss_mode: "spill"     # default: spill to the bounded spool under backpressure
                                    # (spill-recovery replays it into NATS→PG; non-blocking).
                                    # Override to "block" for a 100%-durable no-drop run.

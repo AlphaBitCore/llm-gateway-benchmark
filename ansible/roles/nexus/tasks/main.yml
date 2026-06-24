@@ -273,6 +273,27 @@
     - { name: nexus-ai-gateway,    exec: "/usr/local/bin/nexus-ai-gateway" }
   notify: reload systemd
 
+# GOMEMLIMIT soft cap for the ai-gateway ONLY. At high SSE concurrency with ~50KB bodies
+# (the 12k tier, ×2 with audit bodies-on) the Go heap can grow until the OOM killer kills
+# the gateway — observed: gw RES → ~30G → OOM @ high-concurrency SSE → connections RST →
+# 0% ok. GOMEMLIMIT makes the GC tighten as the heap nears the limit so it NEVER OOMs
+# (trades a little CPU for hard safety). This is the production AMI first-boot setting; the
+# bench AMI lacks it, so set it here. ai-gateway only (not hub/control-plane) so the three
+# Go services don't oversubscribe the box's RAM.
+- name: ai-gateway systemd drop-in dir
+  ansible.builtin.file: { path: /etc/systemd/system/nexus-ai-gateway.service.d, state: directory, mode: "0755" }
+
+- name: GOMEMLIMIT drop-in for ai-gateway (GC tightens before OOM instead of being killed)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/nexus-ai-gateway.service.d/gomemlimit.conf
+    mode: "0644"
+    content: |
+      [Service]
+      Environment=GOMEMLIMIT={{ nexus_gomemlimit }}
+  notify:
+    - reload systemd
+    - restart nexus services
+
 # (/etc/nexus + secrets.env are created earlier — before the seed — since the
 # bootstrap seed needs ADMIN_KEY_HMAC_SECRET/CREDENTIAL_ENCRYPTION_KEY to match the
 # services. They are idempotent (creates:), so re-provisions keep the same keys.)
