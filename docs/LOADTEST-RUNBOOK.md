@@ -191,8 +191,23 @@ inventory. Pick one:
 - **Your laptop** — works too, but every SSH crosses the internet (public IPs).
 - **The loadtest box itself** — the suite is also copied to `/opt/perf/scripts/bench/`.
 
-One-time on that machine: `cp scripts/bench/bench.env.example scripts/bench/bench.env`
-(your run settings; gitignored).
+**Create the control box (reproducible — lands in the rig's subnet/SG, discovered from
+CloudFormation, nothing hardcoded):**
+```bash
+scripts/spin-control-box.sh           # reads STACK/REGION/KEY_NAME from deploy.env; idempotent
+```
+It boots with git + ansible-core. Then, one-time ON the control box (the script prints these):
+```bash
+# bring the rig's private key over (used to SSH the gateway boxes):
+scp -i ~/.ssh/<key>.pem ~/.ssh/<key>.pem ec2-user@<control-public-ip>:~/.ssh/   # then chmod 600
+git clone <repo-url> llm-gateway-benchmark && cd llm-gateway-benchmark
+ansible-galaxy collection install -r ansible/requirements.yml   # AL2023-compatible, pinned
+aws configure                                                   # creds to read the stack
+scripts/gen-inventory.sh <stack> ~/.ssh/<key>.pem <region>      # auto-writes private IPs in-VPC
+cd ansible && ansible all -m ping -o                            # verify connectivity
+```
+`bench.env` is auto-created from the example on first run (edit it only to change
+credentials; it's gitignored).
 
 #### The easy way — one command, a report per tier
 
