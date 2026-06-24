@@ -276,15 +276,19 @@
       # --- per-service public URLs + ports (ai-gateway default port is 8080 → force 3050) ---
       NEXUS_HUB_PUBLIC_URL=http://localhost:3060
       NEXUS_HUB_PORT=3060
-      # CP + cp-ui are reached via nginx over HTTPS at the box's public IP, so the
-      # OAuth issuer + public URL must be that same https origin (the SPA is strictly
-      # same-origin; HTTPS is required so WebCrypto/PKCE works — see the cert task).
-      CONTROL_PLANE_PUBLIC_URL=https://{{ inventory_hostname }}/
+      # CP + cp-ui are reached via nginx over HTTPS from your BROWSER, so the OAuth issuer
+      # + public URL must be the box's PUBLIC-IP origin (the SPA is strictly same-origin;
+      # HTTPS is required so WebCrypto/PKCE works — see the cert task). Use public_ip (set
+      # by gen-inventory), NOT inventory_hostname: the latter is the ANSIBLE ssh target,
+      # which is the PRIVATE IP when driven from an in-VPC control box — using it would
+      # register the OAuth redirect_uri on a private IP and reject browser logins from the
+      # public IP. Falls back to inventory_hostname when there is no public IP.
+      CONTROL_PLANE_PUBLIC_URL=https://{{ public_ip | default(inventory_hostname, true) }}/
       CONTROL_PLANE_PORT=3001
       # gateway API stays plain HTTP on :3050 (VK auth; load tests hit it directly)
-      AI_GATEWAY_PUBLIC_URL=http://{{ inventory_hostname }}:{{ ports.nexus }}
+      AI_GATEWAY_PUBLIC_URL=http://{{ public_ip | default(inventory_hostname, true) }}:{{ ports.nexus }}
       AI_GATEWAY_PORT={{ ports.nexus }}
-      AUTH_SERVER_ISSUER=https://{{ inventory_hostname }}/
+      AUTH_SERVER_ISSUER=https://{{ public_ip | default(inventory_hostname, true) }}/
       # --- inter-service URLs ---
       NEXUS_HUB_URL=http://localhost:3060
       AI_GATEWAY_URL=http://localhost:{{ ports.nexus }}

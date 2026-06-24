@@ -44,10 +44,12 @@ fi
 # --- inventory.ini ---
 {
   for role in mock nexus bifrost litellm kong portkey tensorzero loadtest; do
-    host_ip=$(field "$role" "$IP_COL"); priv=$(field "$role" 3)
+    host_ip=$(field "$role" "$IP_COL"); priv=$(field "$role" 3); pub=$(field "$role" 2)
     [ -n "$host_ip" ] || continue
     echo "[$role]"
-    echo "$host_ip private_ip=$priv"
+    # ansible_host = host_ip (private on a control box). Carry BOTH IPs as host vars:
+    # private_ip for in-VPC service URLs, public_ip for browser-facing URLs (nexus OAuth).
+    echo "$host_ip private_ip=$priv public_ip=$pub"
     echo
   done
   echo "[all:vars]"
