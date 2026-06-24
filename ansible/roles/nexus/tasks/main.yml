@@ -350,6 +350,25 @@
 - name: Wait for control-plane API
   ansible.builtin.wait_for: { port: 3001, host: 127.0.0.1, timeout: 120 }
 
+# The cp-ui OAuth client ships (seed) with ONLY localhost redirect URIs, so a browser
+# reaching the box by IP gets "redirect_uri not registered". The seed's "*" port wildcard
+# matches loopback only (RFC 8252), so a real host must be added explicitly. Register this
+# box's HTTPS origins straight in the DB — public IP for your browser, private IP for
+# in-VPC. Idempotent: the @> guard makes it a no-op once both are present.
+- name: Register this box's HTTPS origin(s) as cp-ui OAuth redirect URIs
+  community.postgresql.postgresql_query:
+    db: "{{ pg_bench_db }}"
+    login_host: 127.0.0.1
+    login_user: "{{ pg_bench_user }}"
+    login_password: "{{ pg_bench_password }}"
+    query: >-
+      UPDATE "OAuthClient"
+         SET "redirectUris" = ARRAY(SELECT DISTINCT unnest("redirectUris" || ARRAY[%(pub)s, %(priv)s]))
+       WHERE id = 'cp-ui' AND NOT ("redirectUris" @> ARRAY[%(pub)s, %(priv)s])
+    named_args:
+      pub: "https://{{ public_ip | default(inventory_hostname, true) }}/auth/callback"
+      priv: "https://{{ private_ip | default(inventory_hostname, true) }}/auth/callback"
+
 # --- Register the mock as a provider/model + mint a virtual key (data via admin API) ---
 # nexus-configure.sh logs in with the seeded admin via the repo's OAuth helper
 # (tests/lib/auth.sh) and creates provider -> mock, the model, and a personal VK
