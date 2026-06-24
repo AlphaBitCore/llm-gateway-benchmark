@@ -52,6 +52,14 @@ Results land in `results/<run-id>/report.md` (per-stage RPS, ok%, p50/p95/p99) p
 runs the seeded packs — the compliance cost. Audit durability is fixed at 100%
 (`block`) by Ansible for fairness.
 
+> **Vectorscan validity gate (automatic).** Before benchmarking nexus, `setup.sh`
+> sends a PII probe and fails the run unless the content comes back **redacted** — a
+> nexus binary linked against a `FAT_RUNTIME=ON` libhs silently disables `hs_scan`
+> (no error), so content scanning never runs and a hooks-ON number would be
+> artificially fast and **invalid**. If it fails, rebuild the binary with
+> `FAT_RUNTIME=OFF` and re-sync `artifacts/`. Override with `VERIFY_NEXUS_SCAN=0`
+> only if you know your build is correct.
+
 ```bash
 RUN_ID=off NEXUS_HOOKS=off scripts/bench/bench.sh
 RUN_ID=on  NEXUS_HOOKS=on  scripts/bench/bench.sh
