@@ -245,7 +245,7 @@
       [Install]
       WantedBy=multi-user.target
   loop:
-    - { name: nats,                exec: "/usr/local/bin/nats-server -js" }
+    - { name: nats,                exec: "/usr/local/bin/nats-server -js -sd /var/lib/nats" }
     - { name: nexus-hub,           exec: "/usr/local/bin/nexus-hub" }
     - { name: nexus-control-plane, exec: "/usr/local/bin/nexus-control-plane" }
     - { name: nexus-ai-gateway,    exec: "/usr/local/bin/nexus-ai-gateway" }
@@ -257,8 +257,11 @@
 - name: pprof output dir (kill -USR1 writes CPU profiles here)
   ansible.builtin.file: { path: /var/log/nexus-pprof, state: directory, mode: "0755" }
 
-- name: audit spool dir (ai-gateway bounded on-disk overflow; needs disk headroom)
-  ansible.builtin.file: { path: "{{ nexus_audit_spool_dir }}", state: directory, mode: "0755" }
+- name: audit spool dir + NATS jetstream store dir (on the real data disk, NOT /tmp tmpfs)
+  ansible.builtin.file: { path: "{{ item }}", state: directory, mode: "0755" }
+  loop:
+    - "{{ nexus_audit_spool_dir }}"
+    - /var/lib/nats   # nats unit runs with -sd /var/lib/nats so jetstream isn't on tmpfs/RAM
 
 - name: nexus env (shared by hub/control-plane/ai-gateway; each reads the vars it needs)
   ansible.builtin.copy:
@@ -289,16 +292,23 @@
       # --- benchmark tuning ---
       NEXUS_CGO_SCAN_LIMIT={{ nexus_cgo_scan_limit }}
       AI_GATEWAY_AUDIT_LOSS_MODE={{ nexus_audit_loss_mode }}
-      # Audit pipeline: s2 codec (fast Snappy-family) + compression for the
-      # lossless-audit benchmark; spool dir is the ai-gateway's bounded on-disk
-      # overflow (spill-recovery replays it back into NATS→PG).
+      # Audit pipeline (perf + no-loss): s2 body codec; lazy request-canonical
+      # (~29% clean-path CPU); a large in-heap queue + a bounded on-disk spill spool
+      # the recovery sweeper replays into NATS→PG. Matches the perf-session env.
       AI_GATEWAY_AUDIT_CODEC={{ nexus_audit_codec }}
-      AI_GATEWAY_AUDIT_COMPRESS={{ nexus_audit_compress }}
+      AI_GATEWAY_AUDIT_MAX_QUEUED_RECORDS={{ nexus_audit_max_queued_records }}
       AI_GATEWAY_AUDIT_SPOOL_DIR={{ nexus_audit_spool_dir }}
-      # Bound the NATS NEXUS_EVENTS file store so a long saturation run can't fill
-      # the data disk (the 2026-06-24 disk-fill wedge): at the cap DiscardNew rejects
-      # publishes and the gateway spills to its bounded spool instead. Keep < free disk.
+      AI_GATEWAY_AUDIT_SPOOL_MAX_TOTAL_MB={{ nexus_audit_spool_max_total_mb }}
+      NEXUS_LAZY_CANONICAL={{ nexus_lazy_canonical }}
+      # NATS NEXUS_EVENTS jetstream cap. The store is on /var/lib/nats (real disk — the
+      # nats unit runs with -sd, NOT the /tmp tmpfs default that would cap it at RAM and
+      # crash-loop the hub at a large MaxBytes). Keep under the data-disk free space.
       NEXUS_STREAM_MAX_BYTES={{ nexus_stream_max_bytes }}
+      # Hub disk-write path: COPY→staging→INSERT…SELECT ON CONFLICT (tighter WAL, less
+      # server CPU) + a large drain batch it amortizes over — the rig's standard, best
+      # config (any COPY error fails safe to per-item pgx.Batch).
+      NEXUS_HUB_CONSUMER_BATCH_SIZE={{ nexus_hub_consumer_batch_size }}
+      NEXUS_HUB_TRAFFIC_COPY={{ nexus_hub_traffic_copy }}
       # pprof: armed but zero-overhead at idle; a capture only happens on `kill -USR1
       # <pid>`, writing a CPU profile (CPU_SECONDS long) into PPROF_DIR. monitor.sh uses it.
       NEXUS_PPROF_ENABLED=true

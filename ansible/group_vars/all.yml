@@ -45,14 +45,24 @@ nexus_cgo_scan_limit: "auto"
 nexus_audit_loss_mode: "spill"     # default: spill to the bounded spool under backpressure
                                    # (spill-recovery replays it into NATS→PG; non-blocking).
                                    # Override to "block" for a 100%-durable no-drop run.
-# Audit pipeline tuning (ai-gateway). s2 = fast Snappy-family codec; compress on; the
-# spool dir is the bounded on-disk overflow (spill-recovery replays it into NATS→PG).
+# Audit pipeline tuning (ai-gateway) — matches the perf-session env (see the nexus
+# repo handoff ec2-rig-changes-for-ansible §0C). s2 = fast Snappy-family body codec;
+# lazy request-canonical saves ~29% clean-path CPU; a large in-heap queue + a bounded
+# on-disk spill spool (recovery sweeper replays it into NATS→PG) give no-loss audit.
 nexus_audit_codec: "s2"
-nexus_audit_compress: "1"
-nexus_audit_spool_dir: "/var/lib/nexus-audit-spool"
-# NATS NEXUS_EVENTS stream cap — bound the JetStream file store so a long saturation
-# run can't fill the data disk (the 2026-06-24 wedge). Keep well under free disk.
+nexus_audit_max_queued_records: 100000
+nexus_audit_spool_dir: "/var/lib/nexus/audit-spool"
+nexus_audit_spool_max_total_mb: 51200    # 50 GiB on-disk spill buffer
+nexus_lazy_canonical: "1"
+# NATS NEXUS_EVENTS jetstream cap. The store lives on /var/lib/nats (a real disk — the
+# nats unit runs with -sd, NOT the /tmp tmpfs default), so this can be large without
+# eating RAM; still keep it under the data-disk free space.
 nexus_stream_max_bytes: "8GB"
+# Hub disk-write path: COPY->staging->INSERT…SELECT ON CONFLICT (tighter WAL, less
+# server CPU) with a large drain batch it amortizes over. Needs inline_*_body as BYTEA
+# (the seed schema provides it); any COPY error falls back to per-item pgx.Batch.
+nexus_hub_traffic_copy: "1"
+nexus_hub_consumer_batch_size: 500
 # Inter-service shared secrets (INTERNAL_SERVICE_TOKEN, CREDENTIAL_ENCRYPTION_KEY,
 # etc.) are generated on the box once into /etc/nexus/secrets.env (openssl rand -hex
 # 32) — never committed. See the nexus role. The gateway entropy-checks the master
