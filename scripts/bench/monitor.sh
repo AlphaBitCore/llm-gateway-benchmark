@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # monitor.sh — sample server-side resource use on each selected gateway box for
 # the duration of a run (the loadtest tool already records client-side RPS +
-# latency; this captures the CPU/load picture the gateway actually paid). Writes
-# a per-gateway CSV locally and, for nexus, a best-effort CPU pprof.
+# latency; this captures the full resource picture the gateway actually paid:
+# CPU, loadavg, memory, disk usage + disk IO, network, and inbound connection
+# depth). Writes a per-gateway CSV locally and, for nexus, a best-effort CPU
+# pprof. The per-tick sampling runs from remote-sample.sh (pushed to each box).
 #
 # Start it just before run.sh (e.g. in another terminal, or background it):
 #   MON_SECONDS=200 scripts/bench/monitor.sh &
@@ -17,28 +19,29 @@ INTERVAL="${MON_INTERVAL:-5}"
 mondir="$ROOT/${LOCAL_OUT:-results}/$RUN/monitor"
 mkdir -p "$mondir"
 
-# remote one-shot: cpu%busy over 1s + 1-min loadavg + nproc, as "busy load nproc"
-remote_sample='a=($(awk "/^cpu /{print \$2,\$3,\$4,\$5,\$6,\$7,\$8}" /proc/stat)); \
-t1=$((a[0]+a[1]+a[2]+a[3]+a[4]+a[5]+a[6])); idle1=${a[3]}; sleep 1; \
-b=($(awk "/^cpu /{print \$2,\$3,\$4,\$5,\$6,\$7,\$8}" /proc/stat)); \
-t2=$((b[0]+b[1]+b[2]+b[3]+b[4]+b[5]+b[6])); idle2=${b[3]}; \
-dt=$((t2-t1)); di=$((idle2-idle1)); busy=$(( dt>0 ? (100*(dt-di))/dt : 0 )); \
-load=$(awk "{print \$1}" /proc/loadavg); echo "$busy $load $(nproc)"'
-
 inf "monitor run-id $RUN  ${SECONDS_TOTAL}s @ ${INTERVAL}s  → $mondir"
-for gw in $GATEWAYS; do echo "epoch,cpu_busy_pct,loadavg1,nproc" > "$mondir/$gw.csv"; done
+hdr="epoch,cpu_busy_pct,loadavg1,nproc,mem_used_pct,disk_used_pct,disk_rd_kbps,disk_wr_kbps,net_rx_kbps,net_tx_kbps,established_conns"
+# push the sampler to each box once, then sample each tick by running it remotely.
+for gw in $GATEWAYS; do
+  echo "$hdr" > "$mondir/$gw.csv"
+  push "$gw" "$BENCH_DIR/remote-sample.sh" /tmp/bench-sample.sh >/dev/null 2>&1 \
+    || warn "could not push sampler to $gw — its CSV will be empty"
+done
 
 # nexus CPU profile (file-based pprof, armed via NEXUS_PPROF_* in nexus.env): trigger
 # a kill -USR1 capture ~12s in (past warmup, into steady load); pulled after sampling.
+# Signal the systemd MainPID directly (NOT pgrep -f, which can match a stale build
+# process or the grep itself and miss the real service PID).
 if echo "$GATEWAYS" | grep -qw nexus; then
-  ( sleep 12; on nexus 'sudo kill -USR1 $(pgrep -f /usr/local/bin/nexus-ai-gateway | head -1) 2>/dev/null' >/dev/null 2>&1 ) &
+  ( sleep 12; on nexus 'pid=$(systemctl show -p MainPID --value nexus-ai-gateway); [ "${pid:-0}" -gt 0 ] && sudo kill -USR1 "$pid"' >/dev/null 2>&1 ) &
 fi
 
 end=$(( $(date +%s) + SECONDS_TOTAL ))
 while [ "$(date +%s)" -lt "$end" ]; do
   for gw in $GATEWAYS; do
-    s="$(on "$gw" "$remote_sample" 2>/dev/null || echo '. . .')"
-    echo "$(date +%s),$(echo "$s" | awk '{print $1","$2","$3}')" >> "$mondir/$gw.csv"
+    port="$(gw_port "$gw")"; port="${port:-0}"
+    s="$(on "$gw" "bash /tmp/bench-sample.sh $port" 2>/dev/null || echo '. . . . . . . . . .')"
+    echo "$(date +%s) $s" | tr -s ' ' ',' >> "$mondir/$gw.csv"
   done
   sleep "$INTERVAL"
 done

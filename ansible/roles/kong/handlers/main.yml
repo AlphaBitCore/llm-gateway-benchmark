@@ -1,4 +1,3 @@
 ---
 - name: restart kong
-  ansible.builtin.command: kong reload -c /etc/kong/kong.conf
-  changed_when: true
+  ansible.builtin.systemd: { name: kong, state: reloaded }

@@ -1,17 +1,14 @@
 ---
 # Load generator box: the team's optimized Go loadtest (pre-generated sized prompts
 # + zero-copy body — validated NOT the bottleneck, sustained 8805 RPS clean) shipped
-# as a prebuilt binary from artifacts/, plus k6. Targets each gateway's PRIVATE IP
-# (same subnet, low latency). The scripts/bench/ suite drives it and ships its own
-# request profiles, so the private nexus repo is NOT synced here.
-
-- name: Install k6
-  ansible.builtin.shell: |
-    test -x /usr/local/bin/k6 && exit 0
-    cd /tmp
-    curl -fsSL "https://github.com/grafana/k6/releases/download/{{ k6_version }}/k6-{{ k6_version }}-linux-amd64.tar.gz" -o k6.tgz
-    tar xzf k6.tgz && install -m0755 k6-{{ k6_version }}-linux-amd64/k6 /usr/local/bin/k6
-  args: { creates: /usr/local/bin/k6 }
+# as a prebuilt binary from artifacts/. It is the ONLY load tool — it does the
+# LLM-specific things off-the-shelf tools don't (SSE TTFT/ITL/token accounting,
+# multi-protocol bodies, traffic_event DB cross-check) and now also open-loop
+# constant-arrival-rate + coordinated-omission-corrected tails (the one industry-
+# standard layer, folded into our own tool rather than shelling out to k6/vegeta).
+# Targets each gateway's PRIVATE IP (same subnet, low latency). The scripts/bench/
+# suite drives it and ships its own request profiles, so the private nexus repo is
+# NOT synced here.
 
 - name: Install prebuilt loadtest generator (from artifacts/)
   ansible.builtin.copy:

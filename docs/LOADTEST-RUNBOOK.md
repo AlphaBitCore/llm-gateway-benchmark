@@ -13,7 +13,7 @@ other on every port over the **private** subnet):
 | mock | shared OpenAI-compatible upstream | `:3062` | `http://<mock-priv>:3062` |
 | nexus | Nexus gateway (+ cp-ui, CP, Hub, PG/Redis/NATS) | `:3050` (gateway), `:443` (cp-ui) | `http://<nexus-priv>:3050` |
 | bifrost | Bifrost gateway | `:8080` | `http://<bifrost-priv>:8080` |
-| loadtest | k6 + the Go `loadtest` generator | — | drives the others |
+| loadtest | the Go `loadtest` generator (the only load tool) | — | drives the others |
 
 All gateways forward to the **shared mock**, which returns `id == chatcmpl-llm-mock`
 — that string is the smoke signal that routing works end to end.
@@ -48,7 +48,8 @@ Each round therefore starts on a clean, cold box. Tune via `COOLDOWN_SECONDS` /
 `COOLDOWN_CPU_PCT` in `bench.env`.
 
 Results land in `results/<run-id>/report.md` (per-stage RPS, ok%, p50/p95/p99) plus
-`monitor/` (CPU%/loadavg per box, and a nexus CPU pprof if available).
+`monitor/` (per-box resource CSV — CPU%, loadavg, memory%, disk usage%, disk read/write
+KB/s, network RX/TX KB/s, inbound connection count — and a nexus CPU pprof if available).
 
 ### The headline comparison — nexus hooks off vs on
 
@@ -92,7 +93,8 @@ COMPARE="off on" scripts/bench/report.sh      # nexus off-vs-on delta table
 ### Profiling a bottleneck (optional, when a number looks wrong)
 
 - **Gateway side (CPU/heap/GC):** while load is at peak, on the nexus box
-  `sudo kill -USR1 $(pgrep -f nexus-ai-gateway)` → a CPU profile lands in
+  `sudo kill -USR1 $(systemctl show -p MainPID --value nexus-ai-gateway)` → a CPU
+  profile lands in
   `/var/log/nexus-pprof/` (armed via `NEXUS_PPROF_*` in `nexus.env`, zero overhead
   until triggered). `monitor.sh` does this automatically and pulls the profile into
   `results/<run>/monitor/`.

@@ -11,7 +11,7 @@ for the quickstart.
 - A **multi-box** matrix: each gateway (Nexus, Bifrost, LiteLLM, Kong, Portkey,
   TensorZero) runs **isolated on its own EC2 box**, all in one subnet, all forwarding
   to a single **shared mock provider** (`id == chatcmpl-llm-mock`). Plus a load-
-  generator box (Go `loadtest` + k6).
+  generator box running the project's own Go `loadtest` (the only load tool).
 - **Host-native, no containers** — every service is a package/binary + systemd unit
   (or `kong start`). Datastores (PostgreSQL/Redis/NATS) are host-native too.
 - **On-demand** — `./deploy.sh` brings it up, `./down.sh` tears it down. Nothing
@@ -73,7 +73,7 @@ Each gateway role ends with a smoke check asserting it reaches the shared mock.
 
 AWS (CloudFormation, EC2 Amazon Linux 2023, IAM); Ansible (`ansible.posix`,
 `community.postgresql`); host-native PostgreSQL + Redis + NATS; the six gateways in
-Go / Python / Lua / Node / Rust; Go `loadtest` + k6 as the generators. Control machine
+Go / Python / Lua / Node / Rust; the project's own Go `loadtest` as the only generator. Control machine
 needs the AWS CLI, an EC2 key pair, and `ansible-core`.
 
 ## Conventions

@@ -23,13 +23,31 @@ clean_gw() {
       trunc+="DO \$\$ BEGIN IF to_regclass('public.$t') IS NOT NULL THEN EXECUTE 'TRUNCATE TABLE public.\"$t\" CASCADE'; END IF; END \$\$;"
       verify+="DO \$\$ DECLARE n bigint; BEGIN IF to_regclass('public.$t') IS NOT NULL THEN EXECUTE 'SELECT count(*) FROM public.\"$t\"' INTO n; IF n > 0 THEN RAISE EXCEPTION '$t still has % rows after clean', n; END IF; END IF; END \$\$;"
     done
-    on "$gw" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -v ON_ERROR_STOP=1 -c \"$trunc\" -c \"$verify\"" \
+    # Send the SQL over ssh as STDIN to `psql -f -`, NOT as a -c argument. The
+    # plpgsql DO blocks use $$ dollar-quoting; passed on the command line, the
+    # remote shell would expand $$ to its own PID (→ "syntax error near 4165").
+    # As piped stdin the remote shell never parses the SQL body, so $$ survives.
+    local host; host="$(inv_pub "$gw")"
+    printf '%s\n%s\n' "$trunc" "$verify" \
+      | ssh "${SSH_OPTS[@]}" "$SSH_USER@$host" \
+          "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -v ON_ERROR_STOP=1 -f -" \
       && ok "  PG truncated + verified empty ($tables)" \
       || die "clean FAILED on $gw — traffic data may remain; a benchmark on dirty data is invalid"
   fi
   # Redis is host-native on each gateway box; pure cache → safe to flush. Verify empty.
-  local dbsize; dbsize="$(on "$gw" 'redis-cli flushall >/dev/null 2>&1; redis-cli dbsize 2>/dev/null' 2>/dev/null || echo '?')"
-  [ "$dbsize" = "0" ] && ok "  Redis flushed (dbsize 0)" || warn "  Redis flush unverified (dbsize=$dbsize) on $gw"
+  # The CLI name varies by distro/package (AL2023 ships redis6 → `redis6-cli`, some
+  # use valkey), so resolve whichever exists rather than hardcoding `redis-cli` —
+  # a missing binary would silently skip the flush and leave a STALE cache that
+  # poisons the next run (cache hits inflate a gateway's numbers). NOCLI = no redis
+  # on that box (e.g. a gateway that doesn't use one) → informational, not a failure.
+  local dbsize
+  dbsize="$(on "$gw" 'c=$(command -v redis-cli || command -v redis6-cli || command -v valkey-cli); \
+    [ -n "$c" ] && { "$c" flushall >/dev/null 2>&1; "$c" dbsize 2>/dev/null; } || echo NOCLI' 2>/dev/null || echo '?')"
+  case "$dbsize" in
+    0)     ok "  Redis flushed (dbsize 0)" ;;
+    NOCLI) inf "  no redis CLI on $gw (gateway has no local cache) — skipped" ;;
+    *)     warn "  Redis flush unverified (dbsize=$dbsize) on $gw" ;;
+  esac
 }
 
 for gw in $GATEWAYS; do clean_gw "$gw"; done

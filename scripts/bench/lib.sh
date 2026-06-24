@@ -67,7 +67,11 @@ cfg() { local v="${1}_${2}"; echo "${!v:-${3:-}}"; }
 # the model / port / request-path each gateway expects (from bench.env)
 gw_model() { cfg MODEL "$1" "${MOCK_MODEL:-mock-gpt-4o}"; }
 gw_port()  { cfg PORT  "$1"; }
-gw_path()  { cfg PATH_ "$1" "/v1/chat/completions"; }
+# cfg joins prefix+'_'+gw, so the prefix is bare "PATH" → looks up PATH_<gw>
+# (matching bench.env). A trailing-underscore prefix would yield PATH__<gw> and
+# silently fall back to the default path — wrong for gateways like TensorZero
+# whose path is /openai/v1/chat/completions.
+gw_path()  { cfg PATH "$1" "/v1/chat/completions"; }
 
 # resolve the auth bearer for a gateway. "auto" on nexus → mint/read the VK on
 # the box; otherwise the literal value (the mock upstream ignores the key, but

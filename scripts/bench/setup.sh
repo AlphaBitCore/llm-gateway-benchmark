@@ -66,9 +66,33 @@ setup_nexus_hooks() {
   ok "nexus hooks set to $want (hub→cp→gw restarted)"
 }
 
+# Lever #1 — the raw-body prefilter (env NEXUS_HOOK_PREFILTER, default ON in the
+# service). On hooks-ON, before the expensive gjson content extraction the gateway
+# scans the raw body with an anchor-stripped superset of every content hook's
+# rules; if nothing can match it skips extraction (content hooks abstain). This is
+# the optimization under test, so we isolate it as a hooks-ON sub-dimension. Toggle
+# via a systemd drop-in so it is committed + repeatable (no manual box edit). The
+# drop-in is applied BEFORE setup_nexus_hooks' hub→cp→gw restart, so that restart
+# picks up the new env — no extra restart. NEXUS_PREFILTER: on=1 | off=0 | unset →
+# remove the drop-in (restore the service default, which is ON).
+PREFILTER_DROPIN="/etc/systemd/system/nexus-ai-gateway.service.d/prefilter.conf"
+setup_nexus_prefilter() {
+  local want="${NEXUS_PREFILTER:-}"
+  case "$want" in
+    on|1)  inf "nexus prefilter → ON (NEXUS_HOOK_PREFILTER=1, lever #1 enabled)"
+           on nexus "sudo mkdir -p $(dirname "$PREFILTER_DROPIN") && printf '[Service]\nEnvironment=NEXUS_HOOK_PREFILTER=1\n' | sudo tee $PREFILTER_DROPIN >/dev/null && sudo systemctl daemon-reload" ;;
+    off|0) inf "nexus prefilter → OFF (NEXUS_HOOK_PREFILTER=0, baseline gjson path)"
+           on nexus "sudo mkdir -p $(dirname "$PREFILTER_DROPIN") && printf '[Service]\nEnvironment=NEXUS_HOOK_PREFILTER=0\n' | sudo tee $PREFILTER_DROPIN >/dev/null && sudo systemctl daemon-reload" ;;
+    '')    inf "nexus prefilter → service default (NEXUS_PREFILTER unset; removing any drop-in)"
+           on nexus "sudo rm -f $PREFILTER_DROPIN && sudo systemctl daemon-reload" ;;
+    *)     die "NEXUS_PREFILTER must be on|off|unset (got '$want')" ;;
+  esac
+}
+
 for gw in $GATEWAYS; do
   case "$gw" in
     nexus)
+      setup_nexus_prefilter
       setup_nexus_hooks "${NEXUS_HOOKS:-off}"
       # The scan gate asserts redaction — only meaningful with hooks ON (hooks-off
       # is intentionally no-scan, so it would not redact).

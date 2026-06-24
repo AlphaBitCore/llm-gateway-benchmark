@@ -60,19 +60,48 @@
   changed_when: false
   failed_when: false
 
-- name: Start Kong
-  ansible.builtin.command: kong start -c /etc/kong/kong.conf
-  register: kong_start
-  changed_when: "'already running' not in (kong_start.stderr | default(''))"
-  failed_when: kong_start.rc != 0 and 'already running' not in (kong_start.stderr | default(''))
+# Kong is supervised by systemd so it survives a reboot. An EC2 stop/start is a
+# full boot — a one-off `kong start` would NOT come back (and the box would silently
+# fail the next benchmark). `kong start` forks the nginx master and writes its PID
+# under the prefix, so Type=forking + PIDFile lets systemd track it; ExecReload/Stop
+# use the kong CLI. The route/plugin config lives in PostgreSQL, so only the process
+# needs to auto-start. ExecStartPre=-kong stop clears any stray non-systemd instance
+# (the leading '-' ignores its failure when nothing is running).
+- name: Kong systemd unit (survives reboot)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/kong.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Kong AI Gateway
+      After=network-online.target postgresql.service
+      Wants=network-online.target
+      [Service]
+      Type=forking
+      ExecStartPre=-/usr/local/bin/kong stop
+      ExecStart=/usr/local/bin/kong start -c /etc/kong/kong.conf
+      ExecReload=/usr/local/bin/kong reload -c /etc/kong/kong.conf
+      ExecStop=/usr/local/bin/kong stop
+      PIDFile=/usr/local/kong/pids/nginx.pid
+      LimitNOFILE=1048576
+      Restart=on-failure
+      RestartSec=5
+      [Install]
+      WantedBy=multi-user.target
+  register: kong_unit
 
-# If kong was already running and kong.conf changed (e.g. the plugins line), a
-# plain `kong start` is a no-op, so reload to apply the new config BEFORE the
-# Admin API route/plugin tasks (else ai-proxy is rejected as "not enabled").
+- name: Enable + start Kong via systemd (auto-starts on boot)
+  ansible.builtin.systemd:
+    name: kong
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# If kong.conf changed (e.g. the plugins line) reload to apply it BEFORE the Admin
+# API route/plugin tasks (else ai-proxy is rejected as "plugin not enabled").
 - name: Reload Kong to apply kong.conf changes
-  ansible.builtin.command: kong reload -c /etc/kong/kong.conf
-  when: kong_conf is changed and 'already running' in (kong_start.stderr | default(''))
-  changed_when: true
+  ansible.builtin.systemd: { name: kong, state: reloaded }
+  when: kong_conf is changed and kong_unit is not changed
 
 - name: Wait for Kong admin
   ansible.builtin.wait_for: { port: "{{ ports.kong_admin }}", host: 127.0.0.1, timeout: 60 }

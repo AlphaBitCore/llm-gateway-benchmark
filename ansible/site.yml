@@ -63,7 +63,7 @@
     - { role: datastore,  tags: [tensorzero] }
     - { role: tensorzero, tags: [tensorzero] }
 
-- name: Load generator (k6 + tools/loadtest)
+- name: Load generator (tools/loadtest)
   hosts: loadtest
   become: true
   roles:
