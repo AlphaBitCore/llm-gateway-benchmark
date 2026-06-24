@@ -55,6 +55,12 @@ push() {
 # load bench.env (config + credentials). Required before most scripts.
 load_env() {
   local envf="${BENCH_ENV:-$BENCH_DIR/bench.env}"
+  # Auto-create from the example on first run (the defaults work against the mock; edit it
+  # only to change credentials/VKs). gitignored, so this never commits secrets.
+  if [ ! -f "$envf" ] && [ -f "$BENCH_DIR/bench.env.example" ]; then
+    cp "$BENCH_DIR/bench.env.example" "$envf"
+    warn "no bench.env — created it from bench.env.example (defaults; edit to set credentials)"
+  fi
   [ -f "$envf" ] || die "config not found: $envf  (copy bench.env.example → bench.env)"
   # shellcheck disable=SC1090
   set -a; . "$envf"; set +a
