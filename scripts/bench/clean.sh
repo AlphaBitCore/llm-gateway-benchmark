@@ -8,23 +8,45 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_env
 
+# --- deep clean recipes (used when DEEP_CLEAN=1) ----------------------------
+# A running gateway keeps flushing its in-memory log buffer into PG right after a plain
+# TRUNCATE, so the clean never sticks ("still has N rows after clean"). Deep clean stops
+# the gateway's services (dropping the in-mem buffer) and purges any DURABLE backlog, so
+# the TRUNCATE starts from — and stays at — zero, then restarts the services. Applied to
+# EVERY gateway so the comparison stays fair (none starts dirtier than another). Per gw
+# (override in bench.env):
+#   DEEP_CLEAN_STOP_<gw>   space-separated systemd services to stop before / start
+#                          (reverse order) after the truncate — dropping the in-mem buffer.
+#   DEEP_CLEAN_PURGE_<gw>  optional shell run on the box to drop a DURABLE backlog.
+# nexus is the only one with a durable backlog: its async audit (gw -> in-heap queue ->
+# NATS JetStream NEXUS_EVENTS -> hub -> PG, plus an on-disk spill spool the recovery
+# sweeper replays) survives a plain TRUNCATE and even deleting the JetStream store dir
+# (nats restores it on restart), so we `nats stream purge` it + wipe the spill spool
+# (needs the `nats` CLI from the nexus Ansible role; NEXUS_AUTH is left intact). The rest
+# buffer only in-process, so stopping the service is enough.
+# NOTE: only nexus is verified on a live box; the rest are best-effort (service name from
+# their role + the in-process-buffer assumption) — re-verify when those boxes are deployed.
+: "${DEEP_CLEAN_STOP_nexus:=nexus-ai-gateway nexus-hub}"
+: "${DEEP_CLEAN_PURGE_nexus:=/usr/local/bin/nats stream purge NEXUS_EVENTS --force && sudo rm -rf /var/lib/nexus/audit-spool/ai-gateway}"
+: "${DEEP_CLEAN_STOP_bifrost:=bifrost}"
+: "${DEEP_CLEAN_STOP_litellm:=litellm}"
+: "${DEEP_CLEAN_STOP_kong:=kong}"
+: "${DEEP_CLEAN_STOP_portkey:=portkey}"
+: "${DEEP_CLEAN_STOP_tensorzero:=tensorzero}"
+
 clean_gw() {
   local gw="$1"
   inf "clean: $gw"
-  # nexus deep clean (NEXUS_DEEP_CLEAN=1). nexus's audit is async: events go
-  # gw -> in-heap queue -> NATS JetStream (NEXUS_EVENTS) -> hub -> PG, plus an on-disk
-  # spill spool the recovery sweeper REPLAYS. At ~40k RPS the pipeline can't keep up, so
-  # a run ends with millions of events still queued; a plain TRUNCATE never sticks (the
-  # consumer + spill-recovery re-fill traffic_event right after — deleting the JetStream
-  # store dir does NOT help, nats restores it on restart). To start each run from a truly
-  # empty state: stop the producer (ai-gateway, which also drops the in-heap queue) +
-  # consumer (hub), `nats stream purge` the NEXUS_EVENTS backlog, wipe the spill spool,
-  # then TRUNCATE below with both down. NEXUS_AUTH (auth/JWKS) is deliberately left intact.
-  if [ "$gw" = "nexus" ] && [ "${NEXUS_DEEP_CLEAN:-0}" = "1" ]; then
-    inf "  nexus deep clean: stop ai-gateway+hub, purge NEXUS_EVENTS + spill spool"
-    on nexus 'sudo systemctl stop nexus-ai-gateway nexus-hub; /usr/local/bin/nats stream purge NEXUS_EVENTS --force && sudo rm -rf /var/lib/nexus/audit-spool/ai-gateway' \
-      && ok "  NATS NEXUS_EVENTS + spill spool purged (producer+consumer stopped for truncate)" \
-      || die "nexus deep clean (purge) failed — backlog may remain"
+  # Deep clean (DEEP_CLEAN=1): stop this gateway's services + purge any durable backlog
+  # so the TRUNCATE below starts from zero and nothing re-fills it. Recipes defined above.
+  local dc_stop dc_purge
+  dc_stop="$(cfg DEEP_CLEAN_STOP "$gw")"
+  dc_purge="$(cfg DEEP_CLEAN_PURGE "$gw")"
+  if [ "${DEEP_CLEAN:-0}" = "1" ] && [ -n "$dc_stop$dc_purge" ]; then
+    inf "  deep clean: stop [${dc_stop:-none}]${dc_purge:+ + purge durable backlog}"
+    on "$gw" "${dc_stop:+sudo systemctl stop $dc_stop; }${dc_purge:+$dc_purge}" \
+      && ok "  deep clean: services stopped${dc_purge:+ + backlog purged}" \
+      || die "deep clean failed on $gw — backlog may remain"
   fi
   local tables; tables="$(cfg CLEAN_TABLES "$gw")"
   if [ -n "$tables" ]; then
@@ -60,13 +82,14 @@ clean_gw() {
     [ "$cleaned" = 1 ] && ok "  PG truncated + verified empty ($tables)" \
       || die "clean FAILED on $gw after $tries tries — traffic data may remain; a benchmark on dirty data is invalid"
   fi
-  # nexus deep clean: bring the producer+consumer back up now that PG/NATS/spill are all
-  # empty, so the cycle's restart/health/run proceed normally.
-  if [ "$gw" = "nexus" ] && [ "${NEXUS_DEEP_CLEAN:-0}" = "1" ]; then
-    inf "  nexus deep clean: restart ai-gateway+hub (fresh empty NEXUS_EVENTS + spill)"
-    on nexus 'sudo systemctl start nexus-hub nexus-ai-gateway' \
-      && ok "  nexus ai-gateway+hub back up" \
-      || die "nexus services failed to restart after deep clean"
+  # Deep clean: restart the stopped services (reverse stop order) now that the tables +
+  # backlog are empty, so the cycle's restart/health/run proceed from a clean baseline.
+  if [ "${DEEP_CLEAN:-0}" = "1" ] && [ -n "$dc_stop" ]; then
+    local dc_start="" s; for s in $dc_stop; do dc_start="$s${dc_start:+ }$dc_start"; done
+    inf "  deep clean: restart [$dc_start]"
+    on "$gw" "sudo systemctl start $dc_start" \
+      && ok "  deep clean: $gw services back up" \
+      || die "$gw services failed to restart after deep clean"
   fi
   # Redis is host-native on each gateway box; pure cache → safe to flush. Verify empty.
   # The CLI name varies by distro/package (AL2023 ships redis6 → `redis6-cli`, some

@@ -421,6 +421,28 @@ PGPASSWORD=benchpass psql -h localhost -U bench -d gatewaybench -c "SELECT count
 ```
 (`clean.sh` truncates this before each run, so the count is that run's.)
 
+> **Audit completeness vs. high RPS — read this before trusting an INCOMPLETE.** No
+> gateway lands its per-request log in real time at tens-of-thousands of RPS — the async
+> pipeline (queue → store) is *designed* to absorb the burst and catch up afterwards, and
+> at ~40k RPS it catches up only slowly (the backlog drains long after the load stops). So
+> "captured == sent" is **not a meaningful discriminator at the high tiers** — everyone is
+> INCOMPLETE there. Two consequences for how we run:
+> - **To actually verify a lossless claim, test where the pipeline can keep up**: a low-RPS
+>   tier (or open-loop capped at a sustainable rate). The honest durability metric is the
+>   *highest sustained rate at which the backlog stays bounded*, not a 40k-RPS pass/fail.
+>   Above that, durability is just each gateway's stated guarantee (block/no-drop vs spill
+>   vs best-effort) — there's no end-to-end way to prove it at that load.
+> - **At the high tiers, skip the check**: `SKIP_VERIFY_AUDIT=1` makes `verify-audit.sh` a
+>   no-op (the drain wait would otherwise cost ~5 min/run for a foregone INCOMPLETE). Report
+>   throughput/latency only, and say so.
+>
+> Because that backlog also outlives the run, a plain TRUNCATE between runs doesn't stick
+> (the gateway keeps flushing into the table right after). **`DEEP_CLEAN=1`** fixes that for
+> **every** gateway fairly: `clean.sh` stops the gateway's services (dropping the in-memory
+> buffer), purges any durable backlog (nexus: `nats stream purge` the NEXUS_EVENTS stream +
+> wipe the spill spool — deleting the JetStream store dir does *not* work, nats restores it
+> on restart), TRUNCATEs with services down, then restarts — so each run starts verified-empty.
+
 ---
 
 ## 8. Save money — stop / start / tear down
