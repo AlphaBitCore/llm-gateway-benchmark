@@ -36,7 +36,7 @@ in the numbered sections below.
 | **Check the targets are healthy** | `scripts/bench/health.sh` | every selected gateway must route to the mock (`chatcmpl-llm-mock`) → §5 |
 | **Check how much audit data was lost** | `scripts/bench/verify-audit.sh` | per gateway: captured rows vs requests sent → **LOSSLESS / INCOMPLETE N%** → §7 |
 | **Nexus: hooks ON vs OFF** | `NEXUS_HOOKS=on scripts/bench/bench.sh` / `NEXUS_HOOKS=off …` | the headline comparison (content scanning on/off) → §5 |
-| **Nexus: capture full bodies** | `NEXUS_AUDIT_BODIES=on scripts/bench/bench.sh` | lossless-audit-with-bodies run → §5, §7 |
+| **Nexus: capture full bodies** | `NEXUS_AUDIT_BODIES=on scripts/bench/bench.sh` | audit stores the full prompt + completion **text** (not just metadata) — the heaviest lossless-audit case → §5, §7 |
 | **Clean a gateway's data** (fresh start) | `scripts/bench/clean.sh` | TRUNCATE its traffic tables + flush Redis (verified empty) — `bench.sh` does this each cycle → §5 |
 | **See every tunable parameter** | — | §10 (deploy.env · bench.env · profile · loadtest CLI · group_vars) |
 
@@ -206,7 +206,7 @@ Set these inline (they win over `bench.env`) or edit `bench.env`:
 | `STAGES` | **the load / concurrency** (see below) | `STAGES="200:60s"` |
 | `PROFILE` | request shape: `nonstream` or `stream` | `PROFILE=stream` |
 | `NEXUS_HOOKS` | nexus content hooks `off`/`on` (the headline comparison) | `NEXUS_HOOKS=on` |
-| `NEXUS_AUDIT_BODIES` | nexus full request+response body capture `off`/`on` | `NEXUS_AUDIT_BODIES=on` |
+| `NEXUS_AUDIT_BODIES` | `on` = the audit stores the full request+response **bodies** (the real prompt + completion) into `traffic_event_payload`, not just metadata (timestamp/model/tokens/latency/status). Bodies cost more (≈50 KB/request to copy+store), so `off` is the light default — turn `on` for the maximal "lossless even with full payloads" proof. | `NEXUS_AUDIT_BODIES=on` |
 | `NEXUS_PREFILTER` | nexus lever-#1 raw-body prefilter `on`/`off`/unset | `NEXUS_PREFILTER=on` |
 
 ### `STAGES` — this is the concurrency / load control
