@@ -19,6 +19,33 @@
     dest: /usr/local/bin/loadtest
     mode: "0755"
 
-# Driving the load is the scripts/bench/ suite's job (run from the control machine
-# over SSH): it reads the inventory, pushes a request profile, and runs loadtest with
-# the right --target/--model/--vk/--stages per gateway. See docs/LOADTEST-RUNBOOK.md.
+# Give the loadtest box passwordless SSH to EVERY rig box, so the orchestration
+# (clean/setup/restart/health) can run FROM the loadtest box, not only the operator
+# workstation. Every box trusts the stack key pair (its public half is in each
+# ec2-user's authorized_keys) and SgSelfIngress allows intra-SG :22 — so installing
+# the stack PRIVATE key here is sufficient; no per-box authorize step is needed.
+- name: Stack SSH private key on the loadtest box (inter-box access)
+  ansible.builtin.copy:
+    src: "{{ ansible_ssh_private_key_file }}"
+    dest: /home/ec2-user/.ssh/id_rsa
+    owner: ec2-user
+    group: ec2-user
+    mode: "0600"
+
+- name: SSH client config — reach rig private IPs without a host-key prompt
+  ansible.builtin.copy:
+    dest: /home/ec2-user/.ssh/config
+    owner: ec2-user
+    group: ec2-user
+    mode: "0600"
+    content: |
+      Host {{ (vpc_cidr | default('172.31.0.0/16')).split('/')[0].split('.')[0:2] | join('.') }}.* *.compute.internal
+        User ec2-user
+        IdentityFile ~/.ssh/id_rsa
+        StrictHostKeyChecking no
+        UserKnownHostsFile /dev/null
+
+# Driving the load is the scripts/bench/ suite's job. It can run from the control
+# machine OR from the loadtest box (both can now SSH to every box); it reads the
+# inventory, pushes a request profile, and runs loadtest with the right
+# --target/--model/--vk/--stages per gateway. See docs/LOADTEST-RUNBOOK.md.

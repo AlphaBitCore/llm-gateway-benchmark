@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # setup.sh — apply the per-run experiment knobs before a benchmark, then verify
 # nexus content-scanning is actually firing. Knob: nexus hooks (NEXUS_HOOKS=off|on)
-# toggles whether the seeded compliance rule packs are active, then reloads the
-# gateway. A committed, repeatable operation — not a manual edit.
+# toggles the 5 built-in content hooks via HookConfig.enabled, then restarts the
+# nexus services. A committed, repeatable operation — not a manual edit.
 #
-# off → rule_pack_install.enabled=false for all installs → no pipeline is built
-#       (the clean hot path). on → enabled=true (the seeded packs run).
+# off → HookConfig.enabled=false for the 5 built-in hooks → BuildPipeline returns
+#       nil → zero hooks run (the report's "bare gateway" hot path).
+# on  → HookConfig.enabled=true → the built-in content hooks scan every request.
 #
-# MANDATORY GATE (VERIFY_NEXUS_SCAN=1, default): before benchmarking nexus, a PII
-# probe confirms Vectorscan/redaction actually fires. A nexus binary linked against
-# a FAT_RUNTIME=ON libhs silently disables hs_scan (no error/log) → content scanning
-# never runs → any hooks-ON number would be invalid (artificially fast). The gate
-# fails the run if PII passes through unredacted. Override only if you KNOW your
-# build is correct (VERIFY_NEXUS_SCAN=0) or your hooks intentionally don't redact.
+# MANDATORY GATE (VERIFY_NEXUS_SCAN=1, default; runs only when hooks=ON): a PII probe
+# confirms Vectorscan/redaction actually fires. A nexus binary linked against a
+# FAT_RUNTIME=ON libhs silently disables hs_scan (no error/log) → content scanning
+# never runs → a hooks-ON number would be invalid (artificially fast). The gate fails
+# the run if PII passes through unredacted. Override with VERIFY_NEXUS_SCAN=0 only if
+# you KNOW your build is correct.
 #
 #   scripts/bench/setup.sh
 set -euo pipefail
@@ -45,23 +46,35 @@ verify_nexus_scan() {
   fi
 }
 
+# The report's "hooks-OFF bare gateway" = the 5 BUILT-IN content hooks disabled via
+# HookConfig.enabled=false (BuildPipeline then returns nil → zero hooks run, incl the
+# built-ins → true no-scan hot path). This is NOT rule_pack_install (an additive
+# overlay layer that does not gate the built-ins) and NOT bypassHooks (the heavier
+# emergency-passthrough mechanism). HookConfig is loaded via the config dispatch, so
+# the change requires a restart in order: hub → cp → gw.
+NEXUS_HOOKS_SQL_IN="'pii-scanner','keyword-blocker','request-content-safety','pii-outbound-scanner','response-content-safety'"
 setup_nexus_hooks() {
   local want="$1"   # off|on
   local enabled; [ "$want" = "on" ] && enabled="true" || enabled="false"
-  inf "nexus hooks → $want (rule_pack_install.enabled=$enabled)"
+  inf "nexus hooks → $want (HookConfig.enabled=$enabled for the 5 built-in hooks)"
   on nexus "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -v ON_ERROR_STOP=1 \
-    -c \"UPDATE rule_pack_install SET enabled=$enabled;\" \
-    -tAc \"SELECT count(*) FILTER (WHERE enabled), count(*) FROM rule_pack_install;\""
-  # Reload the gateway so the hook pipeline is rebuilt from the new install set.
-  on nexus 'sudo systemctl restart nexus-ai-gateway'
-  on nexus 'for i in $(seq 1 40); do curl -fsS -o /dev/null http://127.0.0.1:3050/healthz 2>/dev/null && break; sleep 1; done; true'
-  ok "nexus hooks set to $want and gateway reloaded"
+    -c \"UPDATE \\\"HookConfig\\\" SET enabled=$enabled WHERE name IN ($NEXUS_HOOKS_SQL_IN);\" \
+    -tAc \"SELECT count(*) FILTER (WHERE enabled), count(*) FROM \\\"HookConfig\\\" WHERE name IN ($NEXUS_HOOKS_SQL_IN);\""
+  inf "  restart hub → cp → gw to reload HookConfig"
+  for svc in nexus-hub nexus-control-plane nexus-ai-gateway; do on nexus "sudo systemctl restart $svc"; done
+  on nexus 'for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3050/healthz 2>/dev/null && break; sleep 1; done; true'
+  ok "nexus hooks set to $want (hub→cp→gw restarted)"
 }
 
 for gw in $GATEWAYS; do
   case "$gw" in
-    nexus) setup_nexus_hooks "${NEXUS_HOOKS:-off}"; verify_nexus_scan ;;
-    *)     inf "setup: $gw — no per-run knobs (audit/compat fixed by Ansible)" ;;
+    nexus)
+      setup_nexus_hooks "${NEXUS_HOOKS:-off}"
+      # The scan gate asserts redaction — only meaningful with hooks ON (hooks-off
+      # is intentionally no-scan, so it would not redact).
+      if [ "${NEXUS_HOOKS:-off}" = "on" ]; then verify_nexus_scan
+      else inf "nexus scan verify: skipped (hooks-off = no scanning by design)"; fi ;;
+    *) inf "setup: $gw — no per-run knobs (audit/compat fixed by Ansible)" ;;
   esac
 done
 ok "setup complete"

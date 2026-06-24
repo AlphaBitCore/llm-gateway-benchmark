@@ -20,6 +20,7 @@ inf "=== benchmark cycle $RUN_ID  (hooks=${NEXUS_HOOKS:-off}, profile=$PROFILE) 
 bash "$HERE/clean.sh"
 bash "$HERE/setup.sh"
 bash "$HERE/restart.sh"
+bash "$HERE/health.sh"   # gate: every selected gateway must route to the mock first
 
 # monitor in the background for the duration of the run, then run the load.
 MON_SECONDS="${MON_SECONDS:-220}" bash "$HERE/monitor.sh" &

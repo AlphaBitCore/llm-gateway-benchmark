@@ -48,9 +48,11 @@ Results land in `results/<run-id>/report.md` (per-stage RPS, ok%, p50/p95/p99) p
 
 ### The headline comparison — nexus hooks off vs on
 
-`hooks-off` is the clean hot path (no compliance rule packs active). `hooks-on`
-runs the seeded packs — the compliance cost. Audit durability is fixed at 100%
-(`block`) by Ansible for fairness.
+`hooks-off` is the true bare gateway — the 5 built-in content hooks are disabled
+(`HookConfig.enabled=false` → no scan pipeline runs at all). `hooks-on` enables them
+so every request is content-scanned — the compliance cost. (This is `HookConfig`,
+not `rule_pack_install`, which is only an additive overlay and doesn't gate the
+built-ins.) Audit durability is fixed at 100% (`block`) by Ansible for fairness.
 
 > **Vectorscan validity gate (automatic).** Before benchmarking nexus, `setup.sh`
 > sends a PII probe and fails the run unless the content comes back **redacted** — a
