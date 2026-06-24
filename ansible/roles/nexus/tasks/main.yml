@@ -309,11 +309,22 @@
       # config (any COPY error fails safe to per-item pgx.Batch).
       NEXUS_HUB_CONSUMER_BATCH_SIZE={{ nexus_hub_consumer_batch_size }}
       NEXUS_HUB_TRAFFIC_COPY={{ nexus_hub_traffic_copy }}
+      # Hot-path write-behind (T1b): accumulate quota-usage + credential success-stats
+      # in-process, flush to Redis every 250ms → the per-request path stays Redis-free.
+      # Soft quota (overshoot <= one flush) + ~1s stale quota reads; circuit transitions
+      # stay synchronous; final flush on shutdown loses nothing.
+      NEXUS_QUOTA_WRITE_BEHIND={{ nexus_quota_write_behind }}
+      NEXUS_CREDSTATS_WRITE_BEHIND={{ nexus_credstats_write_behind }}
+      # NEXUS_HUB_AUDIT_DRAIN_DUTY_CYCLE is deliberately UNSET: on this single-box rig the
+      # default fixed throttle yields memory-bw/PG to the gateway core path (+~22% gateway
+      # RPS, no loss, core-rich box). =1 = full-speed/off (dedicated-Hub only); =0 =
+      # adaptive (small/CPU-bound box). Default (unset) is the best single-box setting —
+      # the live itech box's =1 is suboptimal here, do not copy it.
       # pprof: armed but zero-overhead at idle; a capture only happens on `kill -USR1
       # <pid>`, writing a CPU profile (CPU_SECONDS long) into PPROF_DIR. monitor.sh uses it.
       NEXUS_PPROF_ENABLED=true
       NEXUS_PPROF_DIR=/var/log/nexus-pprof
-      NEXUS_PPROF_CPU_SECONDS=30
+      NEXUS_PPROF_CPU_SECONDS={{ nexus_pprof_cpu_seconds }}
   notify:
     - reload systemd
     - restart nexus services   # EnvironmentFile change needs a real restart to take effect

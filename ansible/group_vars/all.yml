@@ -63,6 +63,21 @@ nexus_stream_max_bytes: "8GB"
 # (the seed schema provides it); any COPY error falls back to per-item pgx.Batch.
 nexus_hub_traffic_copy: "1"
 nexus_hub_consumer_batch_size: 500
+# Hot-path write-behind (T1b): accumulate quota-usage + credential success-stats
+# in-process and flush to Redis every 250ms, keeping the per-request path Redis-free.
+# Tradeoff: SOFT quota (overshoot bounded to one 250ms flush) + ~1s stale quota reads;
+# credstats lag ~250ms (circuit-breaker transitions stay synchronous); final flush on
+# shutdown loses nothing. Worth it for the benchmark hot path.
+nexus_quota_write_behind: "1"
+nexus_credstats_write_behind: "1"
+# pprof CPU-profile length (seconds) captured on SIGUSR1; monitor.sh triggers it.
+nexus_pprof_cpu_seconds: 30
+# NOTE: NEXUS_HUB_AUDIT_DRAIN_DUTY_CYCLE is deliberately LEFT UNSET. On this single-box
+# rig (Hub colocated with the gateway) the DEFAULT fixed throttle yields memory-bandwidth
+# /PG to the gateway core path — measured +~22% gateway RPS (200 VU ~5150->6290, no loss)
+# on a core-rich box, where the adaptive (=0) CPU probe can't see memory-bw contention.
+# =1 = OFF/full-speed drain (only right for a DEDICATED Hub box). The live itech box runs
+# =1, which is SUBOPTIMAL here — do NOT copy it; the default (unset) is the best setting.
 # Inter-service shared secrets (INTERNAL_SERVICE_TOKEN, CREDENTIAL_ENCRYPTION_KEY,
 # etc.) are generated on the box once into /etc/nexus/secrets.env (openssl rand -hex
 # 32) — never committed. See the nexus role. The gateway entropy-checks the master

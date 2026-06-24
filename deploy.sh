@@ -33,6 +33,7 @@ REGION="${REGION:-us-east-1}"
 STACK="${STACK:-gw-bench}"
 NET_STACK="${NET_STACK:-${STACK}-net}"
 KEY_NAME="${KEY_NAME:-llm-bench-key}"
+KEY_FILE_EXPLICIT="${KEY_FILE:+1}"   # set iff the operator pinned KEY_FILE (deploy.env/env)
 KEY_FILE="${KEY_FILE:-$HOME/.ssh/${KEY_NAME}.pem}"
 VPC_ID="${VPC_ID:-}"
 SUBNET_ID="${SUBNET_ID:-}"
@@ -203,6 +204,10 @@ else
     ok "created key pair '$KEY_NAME' → $KEY_FILE"
   else
     KEY_NAME="$sel"; ok "using existing key pair '$KEY_NAME'"
+    # KEY_FILE was derived from the INITIAL KEY_NAME; re-point it at the selected pair
+    # (unless the operator pinned KEY_FILE) so a stale ~/.ssh/<old-name>.pem isn't reused
+    # — that mismatch silently launches the stack with one key but SSHes with another.
+    [ -n "$KEY_FILE_EXPLICIT" ] || KEY_FILE="$HOME/.ssh/${KEY_NAME}.pem"
   fi
 fi
 
@@ -224,6 +229,23 @@ if [ ! -f "$KEY_FILE" ]; then
   done
 fi
 ok "private key: $KEY_FILE"
+
+# Cross-check the local .pem actually matches the AWS key pair, so a wrong key can't
+# silently launch the stack and then fail Ansible/SSH (Permission denied) later. AWS-
+# created RSA key pairs use a SHA1-of-PKCS8-DER fingerprint (40 hex / colon-grouped);
+# that's what we can verify here. If the AWS fingerprint isn't that form (ed25519 or an
+# imported key), we skip rather than risk a false abort.
+key_fp_aws="$(aws_ ec2 describe-key-pairs --key-names "$KEY_NAME" \
+  --query 'KeyPairs[0].KeyFingerprint' --output text 2>/dev/null | tr -d ':')"
+if [ "${#key_fp_aws}" = 40 ]; then
+  key_fp_local="$(openssl pkcs8 -in "$KEY_FILE" -nocrypt -topk8 -outform DER 2>/dev/null \
+    | openssl sha1 2>/dev/null | sed 's/.*[ =]//')"
+  if [ -n "$key_fp_local" ] && [ "$key_fp_local" != "$key_fp_aws" ]; then
+    warn "local key $KEY_FILE does NOT match AWS key pair '$KEY_NAME' (fingerprint mismatch)"
+    warn "  → Ansible/SSH would fail with 'Permission denied'. Point KEY_FILE at the .pem for '$KEY_NAME'."
+    ask "deploy anyway?" || die "aborted — set KEY_FILE to the .pem matching key pair '$KEY_NAME'."
+  fi
+fi
 
 # ---------- 2. VPC + subnet ----------
 verify_subnet_in_vpc() { # <subnet> <vpc>
