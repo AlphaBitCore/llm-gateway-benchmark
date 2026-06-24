@@ -9,6 +9,13 @@ Parameters:
   KeyName:     { Type: AWS::EC2::KeyPair::KeyName, Description: SSH key pair }
   VpcId:       { Type: AWS::EC2::VPC::Id, Description: existing VPC to deploy into }
   SubnetId:    { Type: AWS::EC2::Subnet::Id, Description: existing public subnet (routes 0.0.0.0/0 to an IGW) }
+  SecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >
+      Existing security group to attach to every box. Blank (default) = the stack
+      creates one with exactly the SSH + gateway/mock/metrics ports it needs. Only
+      set this to reuse an SG you KNOW already opens those ports + intra-SG traffic.
   AdminCidr:
     Type: String
     Default: 0.0.0.0/0
@@ -37,6 +44,7 @@ Parameters:
   DeployTensorzero: { Type: String, Default: "false", AllowedValues: ["true","false"] }
 
 Conditions:
+  cCreateSg:   !Equals [!Ref SecurityGroupId, ""]
   cMock:       !Equals [!Ref DeployMock, "true"]
   cNexus:      !Equals [!Ref DeployNexus, "true"]
   cBifrost:    !Equals [!Ref DeployBifrost, "true"]
@@ -49,6 +57,7 @@ Conditions:
 Resources:
   Sg:
     Type: AWS::EC2::SecurityGroup
+    Condition: cCreateSg
     Properties:
       GroupDescription: !Sub "${ProjectName} - SSH + gateway/mock ports"
       VpcId: !Ref VpcId
@@ -69,6 +78,7 @@ Resources:
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-sg" }]
   SgSelfIngress:
     Type: AWS::EC2::SecurityGroupIngress
+    Condition: cCreateSg
     Properties: { GroupId: !Ref Sg, IpProtocol: "-1", SourceSecurityGroupId: !Ref Sg, Description: intra-SG }
 
   Role:
@@ -90,7 +100,7 @@ Resources:
       ImageId: !Ref LatestAmiId
       KeyName: !Ref KeyName
       IamInstanceProfile: !Ref InstanceProfile
-      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!Ref Sg] }]
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
       BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-mock" }, { Key: Role, Value: mock }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho mock > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
@@ -103,7 +113,7 @@ Resources:
       ImageId: !Ref LatestAmiId
       KeyName: !Ref KeyName
       IamInstanceProfile: !Ref InstanceProfile
-      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!Ref Sg] }]
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
       BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-nexus" }, { Key: Role, Value: nexus }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho nexus > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
@@ -116,7 +126,7 @@ Resources:
       ImageId: !Ref LatestAmiId
       KeyName: !Ref KeyName
       IamInstanceProfile: !Ref InstanceProfile
-      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!Ref Sg] }]
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
       BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-bifrost" }, { Key: Role, Value: bifrost }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho bifrost > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
@@ -129,7 +139,7 @@ Resources:
       ImageId: !Ref LatestAmiId
       KeyName: !Ref KeyName
       IamInstanceProfile: !Ref InstanceProfile
-      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!Ref Sg] }]
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
       BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-litellm" }, { Key: Role, Value: litellm }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho litellm > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
@@ -142,7 +152,7 @@ Resources:
       ImageId: !Ref LatestAmiId
       KeyName: !Ref KeyName
       IamInstanceProfile: !Ref InstanceProfile
-      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!Ref Sg] }]
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
       BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-kong" }, { Key: Role, Value: kong }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho kong > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
@@ -155,7 +165,7 @@ Resources:
       ImageId: !Ref LatestAmiId
       KeyName: !Ref KeyName
       IamInstanceProfile: !Ref InstanceProfile
-      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!Ref Sg] }]
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
       BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-portkey" }, { Key: Role, Value: portkey }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho portkey > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
@@ -168,7 +178,7 @@ Resources:
       ImageId: !Ref LatestAmiId
       KeyName: !Ref KeyName
       IamInstanceProfile: !Ref InstanceProfile
-      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!Ref Sg] }]
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
       BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-tensorzero" }, { Key: Role, Value: tensorzero }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho tensorzero > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
@@ -181,7 +191,7 @@ Resources:
       ImageId: !Ref LatestAmiId
       KeyName: !Ref KeyName
       IamInstanceProfile: !Ref InstanceProfile
-      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!Ref Sg] }]
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
       BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-loadtest" }, { Key: Role, Value: loadtest }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho loadtest > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }

@@ -23,8 +23,9 @@ for the quickstart.
 cloudformation/   perf-matrix-stack.yaml (8 boxes, SG, IAM) · network-stack · validate-stack
 ansible/          site.yml + group_vars + roles/: common · datastore · mock · loadtest
                   · 6 gateway roles (nexus/bifrost/litellm/kong/portkey/tensorzero)
-scripts/          deploy.sh · down.sh · gen-inventory.sh · box.sh · nexus-configure.sh
-scripts/bench/    load-test orchestration suite (clean/setup/restart/run/monitor/report)
+deploy.sh · down.sh   (repo root: bring up / tear down)
+scripts/          gen-inventory.sh · box.sh · boxes.sh · nexus-configure.sh · nexus-auth.sh
+scripts/bench/    load-test orchestration suite (clean/setup/restart/health/cooldown/run/monitor/verify-audit/report)
 artifacts/        prebuilt linux/amd64 binaries + cp-ui zip + prisma db-migrate (committed)
 docs/             LOADTEST-RUNBOOK.md (how to run + read results)
 ```

@@ -3,12 +3,13 @@
 # then write the virtual key to a file for the load generator. Run on the nexus box
 # after the control-plane (:3001) and ai-gateway (:3050) are up.
 #
-# Auth is the real OAuth2 + PKCE flow; we reuse the repo's tested helper
-# (tests/lib/auth.sh: cp_login / cp_token). Everything created here is DATA
-# (provider/model/VK) — no code or schema changes.
+# Auth is the real OAuth2 + PKCE flow; we reuse the tested helper (cp_login /
+# cp_token) which ships next to this script as the vendored nexus-auth.sh — no
+# source-repo checkout needed. Everything created here is DATA (provider/model/VK)
+# — no code or schema changes.
 #
 # Env:
-#   NEXUS_REPO   path to the synced nexus repo (has tests/lib/auth.sh; default /opt/nexus)
+#   AUTH_LIB     path to the OAuth helper (default: nexus-auth.sh beside this script)
 #   CP_URL       control-plane base (default http://127.0.0.1:3001)
 #   GW_URL       ai-gateway base    (default http://127.0.0.1:3050)
 #   BASE_URL     mock base url (e.g. http://<mock-private-ip>:3062)        [required]
@@ -17,7 +18,8 @@
 #   VK_OUT       where to write the plaintext VK (default /etc/nexus/bench-vk)
 set -euo pipefail
 
-NEXUS_REPO="${NEXUS_REPO:-/opt/nexus}"
+HELPER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AUTH_LIB="${AUTH_LIB:-$HELPER_DIR/nexus-auth.sh}"
 CP_URL="${CP_URL:-http://127.0.0.1:3001}"
 GW_URL="${GW_URL:-http://127.0.0.1:3050}"
 BASE_URL="${BASE_URL:?mock BASE_URL required}"
@@ -37,7 +39,7 @@ export NEXUS_OAUTH_REDIRECT_URI="${NEXUS_OAUTH_REDIRECT_URI:-http://127.0.0.1:30
 export NEXUS_TOKEN_CACHE="${NEXUS_TOKEN_CACHE:-/tmp/nexus_token_bench}"
 
 # shellcheck source=/dev/null
-. "$NEXUS_REPO/tests/lib/auth.sh"
+. "$AUTH_LIB"
 cp_login
 TOKEN="$(cp_token)"
 auth=(-H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json')

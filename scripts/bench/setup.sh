@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # setup.sh — apply the per-run experiment knobs before a benchmark, then verify
-# nexus content-scanning is actually firing. Knob: nexus hooks (NEXUS_HOOKS=off|on)
-# toggles the 5 built-in content hooks via HookConfig.enabled, then restarts the
-# nexus services. A committed, repeatable operation — not a manual edit.
+# nexus content-scanning is actually firing. Knobs (all committed + repeatable, no
+# manual box edits): NEXUS_HOOKS=off|on (the 5 built-in content hooks via
+# HookConfig.enabled), NEXUS_AUDIT_BODIES=off|on (ai-gateway full request/response
+# body capture via system_metadata payload_capture.config), NEXUS_PREFILTER=on|off (lever #1 raw-body
+# prefilter). All three land before the single hub→cp→gw restart.
 #
 # off → HookConfig.enabled=false for the 5 built-in hooks → BuildPipeline returns
 #       nil → zero hooks run (the report's "bare gateway" hot path).
@@ -89,10 +91,31 @@ setup_nexus_prefilter() {
   esac
 }
 
+# Audit body capture (env NEXUS_AUDIT_BODIES=on|off, default off). The ai-gateway's
+# audit captures FULL request+response bodies into traffic_event_payload — the
+# expensive, honest case the "beats Bifrost" claim rests on (vs metadata-only). This
+# is the ai-gateway PayloadCapture config in system_metadata["payload_capture.config"]
+# (storeRequestBody/storeResponseBody), NOT interception_domain (that's the compliance
+# /agent path, unrelated to the gateway under test). Applied BEFORE setup_nexus_hooks,
+# so that step's hub→cp→gw restart re-reads it at boot — no extra restart.
+setup_nexus_bodies() {
+  local want="${NEXUS_AUDIT_BODIES:-off}" b
+  [ "$want" = "on" ] && b=true || b=false
+  inf "nexus audit bodies → $want (ai-gateway payload_capture storeRequest/ResponseBody=$b)"
+  local host; host="$(inv_pub nexus)"
+  # SQL via stdin to `psql -f -` (the jsonb value has double quotes; piping it avoids
+  # the remote shell mangling them). maxInlineBodyBytes 262144 = the 256 KiB default.
+  printf '%s\n' "INSERT INTO system_metadata (key, value, updated_at) VALUES ('payload_capture.config', '{\"storeRequestBody\":$b,\"storeResponseBody\":$b,\"maxInlineBodyBytes\":262144}'::jsonb, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();" \
+    | ssh "${SSH_OPTS[@]}" "$SSH_USER@$host" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -v ON_ERROR_STOP=1 -f -" \
+    && ok "  payload_capture.config set (store bodies=$b)" \
+    || die "failed to set ai-gateway payload_capture.config on nexus"
+}
+
 for gw in $GATEWAYS; do
   case "$gw" in
     nexus)
       setup_nexus_prefilter
+      setup_nexus_bodies
       setup_nexus_hooks "${NEXUS_HOOKS:-off}"
       # The scan gate asserts redaction — only meaningful with hooks ON (hooks-off
       # is intentionally no-scan, so it would not redact).

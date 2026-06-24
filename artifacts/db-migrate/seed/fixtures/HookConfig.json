@@ -62,7 +62,7 @@
     "priority": 10,
     "timeoutMs": 3000,
     "failBehavior": "fail-closed",
-    "enabled": true,
+    "enabled": false,
     "applicableIngress": [
       "ALL"
     ],
@@ -191,7 +191,7 @@
     "priority": 7,
     "timeoutMs": 3000,
     "failBehavior": "fail-open",
-    "enabled": true,
+    "enabled": false,
     "applicableIngress": [
       "AI_GATEWAY",
       "COMPLIANCE_PROXY"
@@ -222,7 +222,7 @@
     "priority": 5,
     "timeoutMs": 2000,
     "failBehavior": "fail-open",
-    "enabled": true,
+    "enabled": false,
     "applicableIngress": [
       "ALL"
     ],
@@ -267,7 +267,7 @@
     "priority": 1,
     "timeoutMs": 500,
     "failBehavior": "fail-open",
-    "enabled": true,
+    "enabled": false,
     "applicableIngress": [
       "ALL"
     ],
@@ -335,7 +335,7 @@
     "priority": 12,
     "timeoutMs": 3000,
     "failBehavior": "fail-closed",
-    "enabled": true,
+    "enabled": false,
     "applicableIngress": [
       "AI_GATEWAY",
       "COMPLIANCE_PROXY"
@@ -454,7 +454,7 @@
     "priority": 7,
     "timeoutMs": 3000,
     "failBehavior": "fail-open",
-    "enabled": true,
+    "enabled": false,
     "applicableIngress": [
       "ALL"
     ],
@@ -496,7 +496,7 @@
     "priority": 20,
     "timeoutMs": 1000,
     "failBehavior": "fail-open",
-    "enabled": true,
+    "enabled": false,
     "applicableIngress": [
       "ALL"
     ],

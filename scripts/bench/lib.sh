@@ -61,6 +61,48 @@ load_env() {
   : "${GATEWAYS:?GATEWAYS not set in bench.env}"
 }
 
+# confirm <question> : y/N. Auto-yes when BENCH_ASSUME_YES=1 (so bench.sh can confirm
+# ONCE up front and run the sub-scripts non-interactively).
+confirm() {
+  [ "${BENCH_ASSUME_YES:-0}" = "1" ] && return 0
+  local a; read -r -p "$(c '1;33' '?') $1 [y/N] " a </dev/tty || true
+  [[ "$a" =~ ^[Yy]$ ]]
+}
+
+# preflight : establish + SHOW which AWS account/region these inventory targets live
+# in, and cross-check that the inventory's hosts actually belong to it — so a stale or
+# wrong inventory.ini can't silently send a destructive op (clean.sh TRUNCATE) at the
+# wrong environment. AWS profile/region come from deploy.env (or the shell). Read-only.
+preflight() {
+  [ -f "$ROOT/deploy.env" ] && { set -a; . "$ROOT/deploy.env"; set +a; }
+  [ -n "${AWS_PROFILE:-}" ] && export AWS_PROFILE
+  local region="${REGION:-${AWS_REGION:-us-east-1}}"
+  local acct; acct="$(aws --region "$region" sts get-caller-identity --query Account --output text 2>/dev/null || echo '?')"
+  inf "AWS context — profile=${AWS_PROFILE:-default}  region=$region  account=$acct"
+  # Can we query EC2 from HERE? The bench boxes' instance role is SSM-only (no
+  # ec2:DescribeInstances), so the ownership cross-check only runs where it's allowed
+  # (e.g. the control machine). Elsewhere we just show the targets — no false alarm.
+  local can_verify=0
+  aws --region "$region" ec2 describe-instances --max-items 1 >/dev/null 2>&1 && can_verify=1
+  local r priv line="" miss=0
+  for r in $GATEWAYS; do
+    priv="$(inv_priv "$r")"; [ -n "$priv" ] || { warn "  $r: no private_ip in inventory"; miss=1; continue; }
+    line="$line  $r=$(inv_pub "$r")($priv)"
+    if [ "$can_verify" = 1 ]; then
+      aws --region "$region" ec2 describe-instances \
+        --filters "Name=private-ip-address,Values=$priv" "Name=instance-state-name,Values=running,stopping,stopped,pending" \
+        --query 'Reservations[].Instances[].InstanceId' --output text 2>/dev/null | grep -q . \
+        || { warn "  target $r ($priv) NOT found in account $acct / $region"; miss=1; }
+    fi
+  done
+  inf "targets (inventory.ini):$line"
+  if [ "$can_verify" = 0 ]; then
+    inf "  (ownership cross-check skipped — no ec2:DescribeInstances in this context)"
+  elif [ "$miss" != 0 ]; then
+    warn "↑ some targets don't belong to $acct/$region — STALE or WRONG inventory? (re-run gen-inventory.sh against the right stack)"
+  fi
+}
+
 # indirection helper: cfg <PREFIX> <gateway> [default]  -> $PREFIX_<gateway>
 cfg() { local v="${1}_${2}"; echo "${!v:-${3:-}}"; }
 

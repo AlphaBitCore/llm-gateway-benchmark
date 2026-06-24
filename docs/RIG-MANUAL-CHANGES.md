@@ -16,11 +16,12 @@ Legend: ✅ already in `ansible/roles/nexus` (verified) · ⚠️ NEW (needs cod
   ```
   `-lstdc++ -lm` is mandatory: `libhs.a` is static C++ and `#cgo pkg-config: libhs`
   only emits `-lhs`. Build host needs go 1.26+, gcc/g++, libhs (+pkg-config),
-  libstdc++. **Whenever the nexus repo gets new commits, rebuild these artifacts
-  (or pin `nexus_repo_src` to the artifacts' commit) — binaries ↔ rsync'd schema
-  must match or audit insert fails.**
+  libstdc++. **Whenever the nexus repo gets new commits, rebuild these artifacts AND
+  re-sync the `artifacts/db-migrate` asset — the binaries ↔ the `artifacts/db-migrate`
+  Prisma schema must match or audit insert fails. (Asset-only: no repo rsync.)**
 - ✅ Runtime dep `libstdc++` installed by the role; hub binary installed as
-  `/usr/local/bin/nexus-nexus-hub` (double-nexus, systemd ExecStart).
+  `/usr/local/bin/nexus-hub` (renamed from the old double-nexus
+  `nexus-nexus-hub`; the off-rig build must emit the artifact as `nexus-hub`).
 
 ## DB / config / TLS (all ✅ in the role, recorded for completeness)
 - ✅ `traffic_event.ingress_format` column — created by `prisma db push` from the

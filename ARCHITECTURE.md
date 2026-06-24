@@ -11,7 +11,7 @@ and torn down when idle** (not an always-on environment).
                     AWS account · 1 VPC · 1 public subnet (low-latency LAN)
    ┌───────────────────────────────────────────────────────────────────────┐
    │                                                                         │
-   │   [ loadtest box (k6) ] ──drives──►  each gateway's public port         │
+   │   [ loadtest box (Go loadtest) ] ──drives──►  each gateway's public port │
    │                                                                         │
    │   ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌──────┐ ┌─────────┐ ┌──────────┐ │
    │   │ Nexus   │ │ Bifrost │ │ LiteLLM │ │ Kong │ │ Portkey │ │TensorZero│ │

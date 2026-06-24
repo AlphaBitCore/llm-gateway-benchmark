@@ -3,10 +3,11 @@
 # cp-ui-dist.zip). Services on this box: ai-gateway(:3050) + hub + control-plane
 # + cp-ui via nginx + PG/Redis/NATS. NO compliance-proxy, NO agent (not needed for bench).
 #
-# Binaries + cp-ui are copied (no on-box compile). The repo is still rsync'd for the
-# DB tooling (tools/db-migrate prisma schema + seed) and the OAuth login helper
-# (tests/lib/auth.sh) the configure step uses. The provider is pointed at the mock
-# via the admin API. Binaries are the vectorscan build — see the build recipe.
+# ASSET-ONLY: nothing is checked out from the nexus source repo. Go binaries + cp-ui
+# come from artifacts/; the Prisma DB tooling ships as the self-contained
+# artifacts/db-migrate asset; the OAuth login helper is vendored as
+# scripts/nexus-auth.sh. The provider is pointed at the mock via the admin API.
+# Binaries are the vectorscan build — see the build recipe.
 
 - name: Deps — nginx, Node 22 (prisma/seed), libstdc++ (run vectorscan bins), unzip (cp-ui)
   ansible.builtin.dnf:
@@ -40,29 +41,61 @@
     tar xzf nats.tgz --strip-components=1 -C /usr/local/bin --wildcards '*/nats-server'
   args: { creates: /usr/local/bin/nats-server }
 
-- name: Sync nexus repo from control machine
-  ansible.posix.synchronize:
-    src: "{{ nexus_repo_src }}/"
-    dest: /opt/nexus/
-    delete: false
-    rsync_opts: ["--exclude=.git", "--exclude=node_modules", "--exclude=worktrees"]
+# Asset-only deploy: the DB tooling (Prisma schema + seed) ships as a self-contained
+# asset in artifacts/db-migrate, and the OAuth login helper is vendored as
+# scripts/nexus-auth.sh. So NO source-repo checkout / full-repo rsync is needed —
+# we copy just those two assets onto the box. (cp-ui is unzipped from its asset below.)
+- name: Copy DB-migrate tooling (asset → /opt/perf/db-migrate)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../artifacts/db-migrate/"
+    dest: /opt/perf/db-migrate/
+    mode: preserve
+
+- name: cp-ui install dir (unarchive dest below; was created by the old repo sync)
+  ansible.builtin.file:
+    path: /opt/nexus/packages/control-plane-ui
+    state: directory
+    mode: "0755"
 
 # --- Install prebuilt Go services (vectorscan build; see artifacts/ + the build
 # recipe). On-box build was dropped: it needs CGO_LDFLAGS="-lstdc++ -lm" + the full
 # Vectorscan toolchain, and a missing flag silently falls back to a non-vectorscan
-# binary. The hub binary MUST be named nexus-nexus-hub (its systemd ExecStart). ---
+# binary. The hub binary is installed as nexus-hub (matches its systemd unit). ---
 - name: Install prebuilt nexus Go binaries
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../artifacts/linux-amd64/{{ item }}"
     dest: "/usr/local/bin/{{ item }}"
     mode: "0755"
-  loop: [nexus-ai-gateway, nexus-control-plane, nexus-nexus-hub]
+  loop: [nexus-ai-gateway, nexus-control-plane, nexus-hub]
   notify: restart nexus services
+
+# The shared secrets must exist BEFORE the seed: the bootstrap seed hashes the
+# system-assistant VK with ADMIN_KEY_HMAC_SECRET (and encrypts with
+# CREDENTIAL_ENCRYPTION_KEY), and those MUST be the same values the running
+# control-plane/ai-gateway verify with — so secrets.env is generated here, once,
+# and consumed both by the seed (below) and the systemd EnvironmentFile (later).
+- name: Config dir for nexus.env + bench virtual key + secrets
+  ansible.builtin.file: { path: /etc/nexus, state: directory, mode: "0755" }
+
+- name: Generate nexus shared secrets (once)
+  ansible.builtin.shell: |
+    umask 077
+    {
+      echo "INTERNAL_SERVICE_TOKEN=$(openssl rand -hex 32)"
+      echo "CREDENTIAL_ENCRYPTION_KEY=$(openssl rand -hex 32)"
+      echo "HUB_CONFIG_TOKEN=$(openssl rand -hex 32)"
+      echo "ADMIN_KEY_HMAC_SECRET=$(openssl rand -hex 32)"
+      echo "COMPLIANCE_PROXY_API_TOKEN=$(openssl rand -hex 32)"
+      echo "AI_GATEWAY_API_TOKEN=$(openssl rand -hex 32)"
+    } > /etc/nexus/secrets.env
+    chmod 0640 /etc/nexus/secrets.env
+  args: { creates: /etc/nexus/secrets.env }
 
 - name: Apply DB schema + reference seed (Prisma)
   ansible.builtin.shell: |
-    cd /opt/nexus/tools/db-migrate
-    npm ci
+    cd /opt/perf/db-migrate
+    npm install --no-audit --no-fund
+    set -a; . /etc/nexus/secrets.env; set +a   # ADMIN_KEY_HMAC_SECRET + CREDENTIAL_ENCRYPTION_KEY for the bootstrap seed
     DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run db:push
     DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run seed:prod
   changed_when: true
@@ -213,33 +246,19 @@
       WantedBy=multi-user.target
   loop:
     - { name: nats,                exec: "/usr/local/bin/nats-server -js" }
-    - { name: nexus-hub,           exec: "/usr/local/bin/nexus-nexus-hub" }
+    - { name: nexus-hub,           exec: "/usr/local/bin/nexus-hub" }
     - { name: nexus-control-plane, exec: "/usr/local/bin/nexus-control-plane" }
     - { name: nexus-ai-gateway,    exec: "/usr/local/bin/nexus-ai-gateway" }
   notify: reload systemd
 
-- name: Config dir for nexus.env + bench virtual key
-  ansible.builtin.file: { path: /etc/nexus, state: directory, mode: "0755" }
-
+# (/etc/nexus + secrets.env are created earlier — before the seed — since the
+# bootstrap seed needs ADMIN_KEY_HMAC_SECRET/CREDENTIAL_ENCRYPTION_KEY to match the
+# services. They are idempotent (creates:), so re-provisions keep the same keys.)
 - name: pprof output dir (kill -USR1 writes CPU profiles here)
   ansible.builtin.file: { path: /var/log/nexus-pprof, state: directory, mode: "0755" }
 
-# Generate the inter-service shared secrets ONCE (random, high-entropy — the gateway
-# rejects degenerate keys). Persisted so re-provisions keep the same keys (encrypted
-# data in PG stays decryptable). Never committed to the repo.
-- name: Generate nexus shared secrets (once)
-  ansible.builtin.shell: |
-    umask 077
-    {
-      echo "INTERNAL_SERVICE_TOKEN=$(openssl rand -hex 32)"
-      echo "CREDENTIAL_ENCRYPTION_KEY=$(openssl rand -hex 32)"
-      echo "HUB_CONFIG_TOKEN=$(openssl rand -hex 32)"
-      echo "ADMIN_KEY_HMAC_SECRET=$(openssl rand -hex 32)"
-      echo "COMPLIANCE_PROXY_API_TOKEN=$(openssl rand -hex 32)"
-      echo "AI_GATEWAY_API_TOKEN=$(openssl rand -hex 32)"
-    } > /etc/nexus/secrets.env
-    chmod 0640 /etc/nexus/secrets.env
-  args: { creates: /etc/nexus/secrets.env }
+- name: audit spool dir (ai-gateway bounded on-disk overflow; needs disk headroom)
+  ansible.builtin.file: { path: "{{ nexus_audit_spool_dir }}", state: directory, mode: "0755" }
 
 - name: nexus env (shared by hub/control-plane/ai-gateway; each reads the vars it needs)
   ansible.builtin.copy:
@@ -270,6 +289,16 @@
       # --- benchmark tuning ---
       NEXUS_CGO_SCAN_LIMIT={{ nexus_cgo_scan_limit }}
       AI_GATEWAY_AUDIT_LOSS_MODE={{ nexus_audit_loss_mode }}
+      # Audit pipeline: s2 codec (fast Snappy-family) + compression for the
+      # lossless-audit benchmark; spool dir is the ai-gateway's bounded on-disk
+      # overflow (spill-recovery replays it back into NATS→PG).
+      AI_GATEWAY_AUDIT_CODEC={{ nexus_audit_codec }}
+      AI_GATEWAY_AUDIT_COMPRESS={{ nexus_audit_compress }}
+      AI_GATEWAY_AUDIT_SPOOL_DIR={{ nexus_audit_spool_dir }}
+      # Bound the NATS NEXUS_EVENTS file store so a long saturation run can't fill
+      # the data disk (the 2026-06-24 disk-fill wedge): at the cap DiscardNew rejects
+      # publishes and the gateway spills to its bounded spool instead. Keep < free disk.
+      NEXUS_STREAM_MAX_BYTES={{ nexus_stream_max_bytes }}
       # pprof: armed but zero-overhead at idle; a capture only happens on `kill -USR1
       # <pid>`, writing a CPU profile (CPU_SECONDS long) into PPROF_DIR. monitor.sh uses it.
       NEXUS_PPROF_ENABLED=true
@@ -303,15 +332,18 @@
 - name: Scripts dir
   ansible.builtin.file: { path: /opt/perf/scripts, state: directory, mode: "0755" }
 
-- name: Install the configure script
+- name: Install the configure script + its vendored OAuth helper
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../scripts/nexus-configure.sh"
-    dest: /opt/perf/scripts/nexus-configure.sh
+    src: "{{ playbook_dir }}/../scripts/{{ item }}"
+    dest: "/opt/perf/scripts/{{ item }}"
     mode: "0755"
+  loop:
+    - nexus-configure.sh
+    - nexus-auth.sh   # nexus-configure.sh sources this from its own dir
 
 - name: Configure provider + model + virtual key
   ansible.builtin.shell: |
-    NEXUS_REPO=/opt/nexus BASE_URL="{{ mock_base_url }}" MODEL="{{ mock_model }}" \
+    BASE_URL="{{ mock_base_url }}" MODEL="{{ mock_model }}" \
       bash /opt/perf/scripts/nexus-configure.sh
   register: nexus_cfg
   changed_when: true

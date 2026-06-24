@@ -50,5 +50,11 @@ clean_gw() {
   esac
 }
 
+# Safety gate: show WHICH account/region/boxes this is about to wipe + cross-check the
+# inventory really belongs to that account, then confirm — clean.sh TRUNCATEs, so a
+# wrong/stale inventory must not silently destroy the wrong environment's data.
+preflight
+confirm "TRUNCATE traffic tables + flush Redis on [$GATEWAYS] above?" || die "aborted — nothing changed."
+
 for gw in $GATEWAYS; do clean_gw "$gw"; done
 ok "clean complete for: $GATEWAYS"

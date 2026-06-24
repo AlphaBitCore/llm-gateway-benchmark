@@ -1,134 +1,457 @@
-# Load-test runbook
+# LLM Gateway Benchmark Rig — full runbook
 
-Self-contained guide to drive the benchmark rig and produce a report. You do not
-need any context from the session that built this — everything is here.
+A start-to-finish guide for someone who has **never used this before**. It walks you
+through: build the cloud environment → install the software → run a stress test →
+read the results → check the audit data → shut things down to save money. Copy-paste
+the commands; every prompt is explained.
 
-## What is deployed (itech-aws `gw-bench`)
+The rig benchmarks several LLM gateways **head-to-head**: each gateway runs on its own
+EC2 box, all forwarding to one shared mock upstream, with a dedicated load-generator
+box. You bring it up on demand and tear it down when done.
 
-Four host-native boxes in one VPC subnet, one security group (all boxes reach each
-other on every port over the **private** subnet):
+---
 
-| box | role | public port(s) | private endpoint the gateways/loadtest use |
-|-----|------|----------------|--------------------------------------------|
-| mock | shared OpenAI-compatible upstream | `:3062` | `http://<mock-priv>:3062` |
-| nexus | Nexus gateway (+ cp-ui, CP, Hub, PG/Redis/NATS) | `:3050` (gateway), `:443` (cp-ui) | `http://<nexus-priv>:3050` |
-| bifrost | Bifrost gateway | `:8080` | `http://<bifrost-priv>:8080` |
-| loadtest | the Go `loadtest` generator (the only load tool) | — | drives the others |
+## Quick answers — every task is one command
 
-All gateways forward to the **shared mock**, which returns `id == chatcmpl-llm-mock`
-— that string is the smoke signal that routing works end to end.
+Two blocks. Each row is a task → the **one script** that does it. Details for each are
+in the numbered sections below.
 
-Public IPs + private IPs are in `ansible/inventory.ini` (generated from the stack
-by `scripts/gen-inventory.sh <stack> <key.pem> <region>`).
+### Block 1 — Environment lifecycle (build / stop / destroy)
 
-## Accessing the Nexus admin UI (cp-ui)
+| I want to… | run this | what it does |
+|------------|----------|--------------|
+| **Build the whole environment** (boxes **and** software, one shot) | `PROVISION=1 ./deploy.sh` | interactive bring-up (pick account/region/key/VPC/SG) **then** auto-runs Ansible. (Or `./deploy.sh` then `cd ansible && ansible-playbook -i inventory.ini site.yml`.) → §1–3 |
+| **Stop one or more machines** (save cost) | `scripts/boxes.sh` | menu: pick account/region → list boxes → select one/many → **stop**. (Scriptable: `scripts/box.sh stop nexus bifrost`.) → §8 |
+| **Start stopped machines** | `scripts/box.sh start nexus` | then `scripts/gen-inventory.sh gw-bench ~/.ssh/<key>.pem us-east-1` (public IPs changed) → §8 |
+| **Destroy the entire environment** | `./down.sh` | deletes the whole CloudFormation stack (all boxes) → §8 |
 
-- Open **`https://<nexus-public-ip>/`** (HTTPS, not HTTP).
-- The cert is **self-signed** → the browser shows a warning. Click *Advanced →
-  Proceed*. This is expected for a benchmark rig; HTTPS is required because the
-  login flow uses WebCrypto (`crypto.subtle`), which browsers only expose in a
-  secure context (HTTPS or localhost). Plain HTTP at a public IP cannot log in.
-- Login: **`admin@nexus.ai`** / **`nexus-demo`** (seeded).
-- The gateway API on `:3050` stays plain HTTP and is unaffected (load tests use it
-  directly with a virtual key).
+### Block 2 — Stress testing
 
-## Running a benchmark
+| I want to… | run this | what it does |
+|------------|----------|--------------|
+| **Run a stress test** (one full cycle) | `scripts/bench/bench.sh` | clean → setup → restart → health → cooldown → run → verify-audit → report → §5 |
+| **Test specific gateway(s)** | `GATEWAYS="nexus bifrost" scripts/bench/bench.sh` | any of nexus/bifrost/litellm/kong/portkey/tensorzero (space-separated) → §5 |
+| **Set the concurrency / load** | `STAGES="200:60s" scripts/bench/bench.sh` | closed `N:dur` · open `@rate:dur` · ramp `@from-to:dur` → §5 |
+| **Read the report** | `cat results/<run>/report.md`  ·  A/B diff: `COMPARE="off on" scripts/bench/report.sh` | per-stage RPS/ok%/p99/TTFT + validity gate → §6 |
+| **Check the targets are healthy** | `scripts/bench/health.sh` | every selected gateway must route to the mock (`chatcmpl-llm-mock`) → §5 |
+| **Check how much audit data was lost** | `scripts/bench/verify-audit.sh` | per gateway: captured rows vs requests sent → **LOSSLESS / INCOMPLETE N%** → §7 |
+| **Nexus: hooks ON vs OFF** | `NEXUS_HOOKS=on scripts/bench/bench.sh` / `NEXUS_HOOKS=off …` | the headline comparison (content scanning on/off) → §5 |
+| **Nexus: capture full bodies** | `NEXUS_AUDIT_BODIES=on scripts/bench/bench.sh` | lossless-audit-with-bodies run → §5, §7 |
+| **Clean a gateway's data** (fresh start) | `scripts/bench/clean.sh` | TRUNCATE its traffic tables + flush Redis (verified empty) — `bench.sh` does this each cycle → §5 |
+| **See every tunable parameter** | — | §10 (deploy.env · bench.env · profile · loadtest CLI · group_vars) |
+
+> Per-gateway special config: only **nexus** has run-time knobs (`NEXUS_HOOKS`,
+> `NEXUS_AUDIT_BODIES`, `NEXUS_PREFILTER` — applied by `setup.sh`). The other gateways
+> run vanilla; you just name them in `GATEWAYS`.
+
+---
+
+## 0. Before you start (one-time, on your laptop)
+
+You need, on your **control machine** (your laptop):
+
+1. **AWS CLI**, logged in to the account you want to deploy into. Check:
+   ```bash
+   aws configure list-profiles      # shows your profiles
+   aws sts get-caller-identity      # shows the account your default profile points at
+   ```
+   If you use a named profile for this account, note its name — `deploy.sh` will let
+   you pick it from a menu.
+2. **Ansible**:
+   ```bash
+   ansible-galaxy collection install ansible.posix community.postgresql
+   ```
+3. **This repo**, cloned. All commands below run from its root.
+
+You do **not** need to pre-create an SSH key, VPC, subnet, or security group —
+`deploy.sh` lists what exists and offers to create what's missing.
+
+---
+
+## 1. Configure (optional but recommended)
 
 ```bash
-cp scripts/bench/bench.env.example scripts/bench/bench.env   # edit knobs (gitignored)
-scripts/bench/bench.sh                                        # full cycle
+cp deploy.env.example deploy.env      # gitignored; your local settings
+```
+Open `deploy.env` and set **`AWS_PROFILE`** to the profile for your target account
+(everything else has sane defaults you can leave alone). If you skip this, `deploy.sh`
+will simply ask you interactively.
+
+`deploy.env` also has `BENCH_SSH_PUBLIC_KEYS` — paste your `~/.ssh/*.pub` there to get
+passwordless `ssh ec2-user@<box>` on every box (otherwise use `-i <the .pem>`).
+
+---
+
+## 2. Build the cloud environment
+
+```bash
+./deploy.sh
+```
+It is fully interactive and **checks everything before creating anything**. You'll be
+asked, in order (just press Enter to take the marked *(current)* default unless you
+know otherwise):
+
+| Prompt | What it means / what to pick |
+|--------|------------------------------|
+| **AWS profile** | Which account to deploy into. Pick yours. |
+| **AWS region** | Where to deploy. `us-east-1` default. |
+| **`deploy into account <id>?`** | Safety gate — confirm it's the right account. |
+| (vCPU quota check) | Confirms your account can fit the boxes; warns if not. |
+| **EC2 key pair** | The SSH key for the boxes. Pick an existing one (those with a local `.pem ✓` are ready to use) or **create a new one** (it's saved to `~/.ssh/<name>.pem` and the path is printed). |
+| **VPC** | Pick your default VPC, or **create a dedicated one** (a small CloudFormation network stack). |
+| **Subnet** | Pick a public one, or create a new public subnet. |
+| **Security group** | **Create a new one** (recommended — it opens exactly the ports the rig needs) or reuse an existing SG (it tells you which required ports are missing). |
+| **`deploy this?`** | Final confirmation — shows the full plan (account, region, boxes, sizes). |
+
+When it finishes it prints the box public IPs and writes `ansible/inventory.ini`
+(the list of boxes Ansible + the benchmark use).
+
+**Which boxes get built** is the matrix. The default is `mock nexus bifrost loadtest`.
+To include all gateways, set these in `deploy.env` (or your shell) before `deploy.sh`:
+```bash
+DEPLOY_LITELLM=true DEPLOY_KONG=true DEPLOY_PORTKEY=true DEPLOY_TENSORZERO=true
 ```
 
-`bench.sh` runs, in order: **clean** (truncate the per-gateway traffic tables + flush
-Redis, then *verify* empty — fails if any data remains) → **setup** (nexus hooks
-on/off) → **restart** (cold gateway processes) → **health** (every gateway must route
-to the mock) → **cooldown** (settle + poll CPU until the box is idle, so the previous
-round's heat doesn't bleed in) → **run** + **monitor** (server-side CPU) → **report**.
-Each round therefore starts on a clean, cold box. Tune via `COOLDOWN_SECONDS` /
-`COOLDOWN_CPU_PCT` in `bench.env`.
+---
 
-Results land in `results/<run-id>/report.md` (per-stage RPS, ok%, p50/p95/p99) plus
-`monitor/` (per-box resource CSV — CPU%, loadavg, memory%, disk usage%, disk read/write
-KB/s, network RX/TX KB/s, inbound connection count — and a nexus CPU pprof if available).
+## 3. Install the software on the boxes
+
+```bash
+cd ansible && ansible-playbook -i inventory.ini site.yml
+```
+This installs and configures every box (host-native, no containers): kernel tuning,
+PostgreSQL/Redis where needed, each gateway, and the load generator. It is
+**idempotent** — safe to re-run. It takes several minutes (the gateways download/build
+their bits).
+
+**Success looks like** `PLAY RECAP` with `failed=0` for every box, and each gateway's
+`Smoke ... ok` line (it confirms the gateway reaches the mock and gets
+`chatcmpl-llm-mock` back). The `Could not match supplied host pattern: litellm/kong/...`
+lines are **normal** for gateways you didn't deploy — they're skipped, not failed.
+
+To re-apply just one box/role later:
+```bash
+ansible-playbook -i inventory.ini site.yml --tags <role> --limit <role>   # e.g. --tags nexus --limit nexus
+```
+
+---
+
+## 4. The boxes (what each one is)
+
+All gateways forward to the **shared mock**, which always answers with
+`id == chatcmpl-llm-mock` — that string is the end-to-end "routing works" signal.
+Every gateway is driven at the SAME underlying model so the comparison is apples-to-apples;
+only the model-id string each gateway expects differs.
+
+| box | what it is | language | gateway port | model id clients send |
+|-----|-----------|----------|--------------|-----------------------|
+| **mock** | shared OpenAI-compatible upstream every gateway calls | Go | `:3062` | `mock-gpt-4o` |
+| **nexus** | the gateway under test: ai-gateway + Hub + control-plane + cp-ui (nginx) + PG/Redis/NATS. Full audit pipeline, content hooks, virtual keys. | Go | `:3050` (API), `:443` (admin UI) | `mock-gpt-4o` (needs a virtual key) |
+| **bifrost** | comparison gateway | Go | `:8080` | `mock-provider/mock-gpt-4o` (no auth) |
+| **litellm** | comparison gateway | Python | `:4000` | `mock-gpt-4o` |
+| **kong** | comparison gateway (AI Gateway plugin) | Lua/OpenResty | `:8000` (`:8001` admin) | `mock-gpt-4o` |
+| **portkey** | comparison gateway | Node | `:8787` | `mock-gpt-4o` |
+| **tensorzero** | comparison gateway | Rust | `:3000` | `tensorzero::model_name::mock-gpt-4o` |
+| **loadtest** | the load generator (the project's own Go `loadtest` — the only load tool) + the benchmark scripts | Go | — | drives all the others over the private subnet |
+
+The benchmark scripts know each gateway's port / path / model / auth automatically
+(from `scripts/bench/bench.env`), so you just name gateways — you don't type ports.
+
+### The Nexus admin UI
+
+- Open **`https://<nexus-public-ip>/`** (HTTPS, not HTTP).
+- The cert is self-signed → click *Advanced → Proceed*. (HTTPS is required: the login
+  uses browser WebCrypto, which only works over HTTPS/localhost.)
+- Login: **`admin@nexus.ai`** / **`nexus-demo`**.
+- The gateway API on `:3050` is plain HTTP and is what the load test hits (with a
+  virtual key, handled for you).
+
+---
+
+## 5. Run a stress test
+
+You can run from the **loadtest box** (recommended — it's in the same subnet, so no
+internet hop) or from your laptop. The benchmark suite lives at
+`/opt/perf/scripts/bench/` on the loadtest box and at `scripts/bench/` in this repo.
+
+```bash
+# on the loadtest box:  ssh ec2-user@<loadtest-public-ip>
+cd /opt/perf/scripts/bench
+cp bench.env.example bench.env        # first time only; your run settings (gitignored)
+GATEWAYS=nexus ./bench.sh             # one full cycle against nexus
+```
+
+`./bench.sh` runs a complete, repeatable cycle and **confirms the target account/boxes
+before touching anything**:
+
+```
+preflight (show account + target boxes) → confirm
+  → clean    (wipe last round's data, verified empty)
+  → setup    (apply the per-run knobs: hooks / bodies / prefilter)
+  → restart  (cold gateway processes)
+  → health   (every gateway must route to the mock — gate)
+  → cooldown (wait until the box is idle so the last round doesn't bleed in)
+  → run      (the actual load) + monitor (server CPU/mem/disk/net)
+  → verify-audit (per gateway: did its audit/log capture every request? — see §7)
+  → report   (the numbers)
+```
+
+### Choosing what to test
+
+Set these inline (they win over `bench.env`) or edit `bench.env`:
+
+| knob | what it does | example |
+|------|-------------|---------|
+| `GATEWAYS` | which gateways to drive | `GATEWAYS="nexus bifrost litellm kong portkey tensorzero"` |
+| `STAGES` | **the load / concurrency** (see below) | `STAGES="200:60s"` |
+| `PROFILE` | request shape: `nonstream` or `stream` | `PROFILE=stream` |
+| `NEXUS_HOOKS` | nexus content hooks `off`/`on` (the headline comparison) | `NEXUS_HOOKS=on` |
+| `NEXUS_AUDIT_BODIES` | nexus full request+response body capture `off`/`on` | `NEXUS_AUDIT_BODIES=on` |
+| `NEXUS_PREFILTER` | nexus lever-#1 raw-body prefilter `on`/`off`/unset | `NEXUS_PREFILTER=on` |
+
+### `STAGES` — this is the concurrency / load control
+
+Comma-separated stages, run in sequence. Three shapes (mixable):
+
+| `STAGES` entry | meaning |
+|----------------|---------|
+| `200:60s` | **closed-loop**: 200 concurrent virtual users hammering for 60s (the *max-throughput* view) |
+| `@4000:60s` | **open-loop**: a fixed arrival rate of 4000 req/s for 60s (the *honest tail-latency vs offered load* view) |
+| `@1000-8000:60s` | **open-loop ramp**: arrival rate climbs 1000→8000 req/s (walks through the latency knee) |
+
+The default `STAGES="50:25s,100:25s,150:25s,200:60s"` is a closed-loop step test
+(concurrency 50→200). To push harder: `STAGES="500:60s,1000:60s,2000:60s"`.
 
 ### The headline comparison — nexus hooks off vs on
 
-`hooks-off` is the true bare gateway — the 5 built-in content hooks are disabled
-(`HookConfig.enabled=false` → no scan pipeline runs at all). `hooks-on` enables them
-so every request is content-scanned — the compliance cost. (This is `HookConfig`,
-not `rule_pack_install`, which is only an additive overlay and doesn't gate the
-built-ins.) Audit durability is fixed at 100% (`block`) by Ansible for fairness.
-
-> **Vectorscan validity gate (automatic).** Before benchmarking nexus, `setup.sh`
-> sends a PII probe and fails the run unless the content comes back **redacted** — a
-> nexus binary linked against a `FAT_RUNTIME=ON` libhs silently disables `hs_scan`
-> (no error), so content scanning never runs and a hooks-ON number would be
-> artificially fast and **invalid**. If it fails, rebuild the binary with
-> `FAT_RUNTIME=OFF` and re-sync `artifacts/`. Override with `VERIFY_NEXUS_SCAN=0`
-> only if you know your build is correct.
-
+`hooks-off` = the bare gateway (no content scanning). `hooks-on` = every request is
+content-scanned (the compliance cost). Run both and diff:
 ```bash
 RUN_ID=off NEXUS_HOOKS=off scripts/bench/bench.sh
 RUN_ID=on  NEXUS_HOOKS=on  scripts/bench/bench.sh
-COMPARE="off on" scripts/bench/report.sh      # nexus off-vs-on delta table
+COMPARE="off on" scripts/bench/report.sh        # off-vs-on delta table
+```
+> A **Vectorscan validity gate** runs automatically on `hooks=on`: it sends a PII probe
+> and fails the run unless the response comes back redacted (a mis-built nexus binary
+> can silently disable scanning, which would make hooks-on look artificially fast). If
+> it fails, the nexus binary asset needs rebuilding `FAT_RUNTIME=OFF` — escalate.
+
+---
+
+## 6. Read the results
+
+The cycle prints a report and saves files under `results/<run-id>/` on your control
+machine (pulled from the loadtest box's `/var/log/perf-bench/<run-id>/`):
+
+| file | what it is |
+|------|-----------|
+| `report.md` | the human summary (per-stage RPS, ok%, p50/p95/p99, TTFT) |
+| `<gw>/summary-*.json` | machine-readable totals (used by `-compare`) |
+| `<gw>/report-*.csv`, `*.prom` | spreadsheet / Prometheus feeds |
+| `<gw>/results-*.jsonl` | one line per request (latency breakdown, tokens, status) |
+| `monitor/` | per-box CPU/mem/disk/net during the run + a nexus CPU profile |
+
+**How to read it (important):**
+
+1. **Generator health is a validity gate — check it FIRST.** `report.md` shows each
+   gateway as **OK** or **INVALID**. INVALID means the *load generator* (not the
+   gateway) ran out of FDs/ports or dropped records — those numbers don't count.
+   Re-run; never report an INVALID run.
+2. **Compare gateways by TTFT, not absolute latency.** Every gateway calls the same
+   mock, so the mock's latency is a constant in every number. It cancels in the
+   gateway-to-gateway (or hooks-off-vs-on) **TTFT delta** — that delta is the
+   gateway's own overhead. Absolute p99 is dominated by the mock.
+3. **ITL (inter-token latency)** only matters for `PROFILE=stream`; it's 0 for nonstream.
+
+Run-to-run regression check (non-zero exit on a regression — usable as a CI gate):
+```bash
+loadtest -compare results/<old>/<gw>/summary-*.json,results/<new>/<gw>/summary-*.json
 ```
 
-### Reading the results (methodology)
+---
 
-1. **Check generator health FIRST — it's a validity gate.** Each gateway's
-   `summary-*.json` has a `generator_health` block; `report.md` surfaces it as a
-   per-gateway OK/INVALID verdict. **INVALID** (FD/port exhaustion, generator
-   errors, or dropped sink records) means the *load generator*, not the gateway,
-   was the bottleneck — those numbers don't count. Raise `ulimit -n` on the
-   loadtest box (the boxes already ship `nofile=1048576`) and re-run. Never report
-   an INVALID run.
-2. **Compare gateways by TTFT, not absolute latency.** Every gateway forwards to
-   the *same shared mock*, so the mock's upstream latency is a constant present in
-   every gateway's number. It cancels in the gateway-to-gateway (or hooks-off vs
-   hooks-on) **TTFT delta** — that delta is the gateway's own overhead. Absolute
-   p50/p95/p99 are dominated by the mock and are not a fair cross-gateway metric.
-3. **ITL (inter-token latency)** is only meaningful for the streaming profile
-   (`PROFILE=stream`); for `nonstream` it is 0.
+## 7. Check the audit data (is the gateway lossless?)
 
-### Profiling a bottleneck (optional, when a number looks wrong)
+A key claim is that Nexus's audit captures **every** request (and, with bodies-on, the
+full request/response payloads) even under load — without slowing down. The audit is
+**asynchronous** (gateway → NATS → Hub → PostgreSQL, plus an on-disk spool that a
+recovery sweeper replays), so you must let it **fully drain** before counting, or you'll
+undercount and think data was lost when it's just still flushing.
 
-- **Gateway side (CPU/heap/GC):** while load is at peak, on the nexus box
-  `sudo kill -USR1 $(systemctl show -p MainPID --value nexus-ai-gateway)` → a CPU
-  profile lands in
-  `/var/log/nexus-pprof/` (armed via `NEXUS_PPROF_*` in `nexus.env`, zero overhead
-  until triggered). `monitor.sh` does this automatically and pulls the profile into
-  `results/<run>/monitor/`.
-- **Generator side (prove the loadtest box isn't the bottleneck):** run the tool
-  with `LOADTEST_PPROF_ADDR=127.0.0.1:6066` and
-  `go tool pprof http://localhost:6066/debug/pprof/profile`.
-
-### Key knobs (`scripts/bench/bench.env`)
-
-- `GATEWAYS` — which deployed gateways to drive (default `"nexus bifrost"`)
-- `STAGES` — load stages `conc:duration,...` (default `50:25s,100:25s,150:25s,200:60s`)
-- `PROFILE` — request shape `nonstream` | `stream` (`scripts/bench/profiles/`; ~50KB sized prompt)
-- `NEXUS_HOOKS` — `off` | `on`
-- `AUTH_nexus=auto` reads the minted virtual key off the box (`/etc/nexus/bench-vk`)
-
-## Smoke check before a run (optional)
+`verify-audit.sh` does this for you, **for every gateway** (fair — each gateway's own
+log table is checked the same way), and runs automatically inside `bench.sh`:
 
 ```bash
-# every gateway must echo the shared-mock id
-curl -s http://<mock-priv>:3062/v1/chat/completions   -H 'content-type: application/json' \
-  -d '{"model":"mock-gpt-4o","messages":[{"role":"user","content":"ping"}],"max_tokens":8}' | jq .id
-# nexus needs the VK:
-VK=$(ssh -i <key.pem> ec2-user@<nexus-pub> 'sudo cat /etc/nexus/bench-vk')
-curl -s http://<nexus-pub>:3050/v1/chat/completions -H "authorization: Bearer $VK" \
-  -H 'content-type: application/json' \
-  -d '{"model":"mock-gpt-4o","messages":[{"role":"user","content":"ping"}],"max_tokens":8}' | jq .id
+RUN_ID=<the run id> scripts/bench/verify-audit.sh
 ```
-Both must return `"chatcmpl-llm-mock"`.
+For each gateway it: waits for the log table to stop growing (drain complete) → counts
+the captured rows → compares to the number of requests the generator actually sent.
 
-## Rules
+- **LOSSLESS — 100%**: every request was persisted. ✅
+- **INCOMPLETE — N%**: that gateway dropped request logs under load (not lossless).
 
-- **Never change a box by hand.** Every environment change goes through CloudFormation
-  (`cloudformation/`) or an Ansible role (`ansible/roles/`) and must be reproducible
-  by re-running. To fix or re-apply: `cd ansible && ansible-playbook -i inventory.ini
-  site.yml --limit <host> --tags <role>`. To change ports/SG: edit the template and
-  `aws cloudformation update-stack`.
-- bench.env holds the only run-local config + credentials; it is gitignored.
+With `NEXUS_AUDIT_BODIES=on` it also checks the request/response **bodies** landed
+(`traffic_event_payload`).
+
+To look manually (on the nexus box): `psql` is local —
+```bash
+PGPASSWORD=benchpass psql -h localhost -U bench -d gatewaybench -c "SELECT count(*) FROM traffic_event;"
+```
+(`clean.sh` truncates this before each run, so the count is that run's.)
+
+---
+
+## 8. Save money — stop / start / tear down
+
+Boxes cost money while running. You don't need them all up at once.
+
+```bash
+# interactive: pick an account/region, list the boxes, select one or more, stop/start/terminate
+scripts/boxes.sh
+
+# scriptable, by role (no menus):
+scripts/box.sh state                  # list every box: role / state / public IP
+scripts/box.sh stop nexus bifrost     # stop boxes (frees compute; disk kept; restart is fast)
+scripts/box.sh start nexus            # start them again
+
+# full teardown of everything (deletes the stack):
+./down.sh
+```
+
+> **stop vs terminate.** *Stop* frees the compute charge, keeps the disk, and you can
+> restart in seconds — use this between tests. *Terminate* deletes the box; because the
+> boxes are CloudFormation-managed, terminating one outside CFN drifts the stack, so for
+> a clean full teardown use `./down.sh`.
+
+**After stopping+starting a box its PUBLIC IP changes** → re-generate the inventory:
+```bash
+scripts/gen-inventory.sh gw-bench ~/.ssh/<your-key>.pem us-east-1
+```
+(Private IPs are kept, so gateway↔mock traffic is unaffected; only SSH/targets need the refresh.)
+
+---
+
+## 9. Troubleshooting
+
+| symptom | cause / fix |
+|---------|-------------|
+| `deploy.sh`: `unbound variable` | you're on an ancient bash — the scripts handle bash 3.2 (macOS); re-pull if you see this. |
+| ansible: `Could not match host pattern: kong/...` | normal — that gateway isn't deployed (`DEPLOY_*=false`). Not an error. |
+| smoke fails / not `chatcmpl-llm-mock` | the gateway can't reach the mock — check the mock box is up and the SG allows the port. |
+| nexus services not running | re-run `--tags nexus --limit nexus`; check `systemctl status nexus-ai-gateway nexus-hub nexus-control-plane nats` on the box (note: the unit is `nexus-hub`, the binary is `nexus-hub`). |
+| `verify-audit` shows INCOMPLETE | either the audit truly dropped under load, or it hadn't fully drained — re-run; it waits for drain. |
+| can't `ssh ec2-user@<box>` | use `-i ~/.ssh/<key>.pem`, or add your pubkey via `BENCH_SSH_PUBLIC_KEYS` in `deploy.env` and re-provision. |
+
+---
+
+## 10. Parameter reference (every knob + how to set it)
+
+Three layers, set in three places. Precedence everywhere: a value exported in your
+shell / on the command line WINS over the file default.
+
+### 10.1 Bring-up / provision — `deploy.env` (copy from `deploy.env.example`)
+
+Read by `./deploy.sh`. Anything you leave unset, `deploy.sh` asks for interactively.
+
+| variable | default | what it controls |
+|----------|---------|------------------|
+| `AWS_PROFILE` | (your default) | which AWS account to deploy into |
+| `REGION` | `us-east-1` | AWS region |
+| `STACK` | `gw-bench` | CloudFormation stack name |
+| `NET_STACK` | `${STACK}-net` | name of the optional "create a VPC" network stack |
+| `KEY_NAME` | `llm-bench-key` | EC2 key pair name |
+| `KEY_FILE` | `~/.ssh/${KEY_NAME}.pem` | local private key path |
+| `VPC_ID` | (pick/auto) | existing VPC; blank → choose/create at the prompt |
+| `SUBNET_ID` | (pick/auto) | existing public subnet; blank → choose/create |
+| `SECURITY_GROUP_ID` | (blank) | reuse an SG; blank → the stack creates one with the right ports |
+| `ADMIN_CIDR` | (your IP/32) | who may SSH (:22). Blank → auto-detect your IP |
+| `ACCESS_CIDR` | `0.0.0.0/0` | who may reach gateway/UI/mock ports |
+| `GATEWAY_TYPE` | `c6i.4xlarge` | instance type for gateway boxes |
+| `AUX_TYPE` | `c6i.4xlarge` | instance type for mock + loadtest boxes |
+| `VOLUME_GIB` | `120` | root disk size |
+| `VOLUME_IOPS` | `6000` | root disk IOPS |
+| `DEPLOY_MOCK/NEXUS/BIFROST/LOADTEST` | `true` | which boxes to build |
+| `DEPLOY_LITELLM/KONG/PORTKEY/TENSORZERO` | `false` | the other gateways (set `true` to include) |
+| `BENCH_SSH_PUBLIC_KEYS` | (empty) | your `ssh-…` pubkey(s), `;`-separated → passwordless login on every box |
+| `ASSUME_YES` | `0` | `1` = skip all confirmation prompts (CI) |
+| `PROVISION` | `0` | `1` = also run Ansible right after the boxes are up |
+
+### 10.2 Per-run — `scripts/bench/bench.env` (copy from `bench.env.example`)
+
+Read by every `scripts/bench/*.sh`. Set inline (`STAGES=… GATEWAYS=… ./bench.sh`) or edit the file.
+
+| variable | default | what it controls |
+|----------|---------|------------------|
+| `GATEWAYS` | `nexus bifrost` | which gateways to drive (space-separated) |
+| `STAGES` | `50:25s,100:25s,150:25s,200:60s` | **load/concurrency** — closed `N:dur`, open `@rate:dur`, ramp `@from-to:dur` |
+| `PROFILE` | `nonstream` | request shape (`nonstream` / `stream`; files in `profiles/`) |
+| `RUN_ID` | timestamp | label for this run's output dir + compare |
+| `NEXUS_HOOKS` | `off` | nexus content hooks `off`/`on` |
+| `NEXUS_AUDIT_BODIES` | `off` | nexus full request/response body capture `off`/`on` |
+| `NEXUS_PREFILTER` | (service default) | nexus lever-#1 prefilter `on`/`off`/unset |
+| `VERIFY_NEXUS_SCAN` | `1` | `0` = skip the Vectorscan PII gate (only if you trust the build) |
+| `COOLDOWN_SECONDS` | `45` | settle time before measuring |
+| `COOLDOWN_CPU_PCT` | `15` | box must be ≤ this CPU% before a run starts |
+| `COOLDOWN_CONN_MAX` | `2` | tolerated idle keep-alive sockets before a run |
+| `MON_SECONDS` | `220` | how long the server-side monitor samples |
+| `REMOTE_OUT` | `/var/log/perf-bench` | where results land on the loadtest box |
+| `LOCAL_OUT` | `results` | where `report.sh` pulls them locally |
+| `MOCK_MODEL` / `MOCK_PORT` | `mock-gpt-4o` / `3062` | the shared model id + mock port |
+| `PG_DB` / `PG_USER` / `PG_PASSWORD` | `gatewaybench`/`bench`/`benchpass` | datastore creds (local rig only) |
+| `PORT_<gw>` / `PATH_<gw>` / `MODEL_<gw>` | per gateway | how each gateway is addressed (rarely changed) |
+| `AUTH_<gw>` | `auto` (nexus) / `Bearer sk-bench` | per-gateway auth; nexus `auto` reads the minted VK off the box |
+| `CLEAN_TABLES_<gw>` | per gateway | tables `clean.sh` truncates before a run |
+| `AUDIT_TABLE_<gw>` | nexus=`traffic_event`, bifrost=`logs` | the log table `verify-audit.sh` counts (unset → skip that gateway) |
+
+### 10.3 Request shape — the profile JSON (`scripts/bench/profiles/*.json`)
+
+Fixes HOW each request looks (so every gateway is measured identically). `target` /
+`model` / auth header / `stages` are overridden per-run by `run.sh`; edit the rest to
+change the workload:
+
+| field | meaning |
+|-------|---------|
+| `defaults.max_tokens` | response size cap |
+| `warmup` | leading window excluded from steady-state stats (e.g. `"10s"`) |
+| `cache_mode` | `bust` = UUID-front cache-bust (the benchmark default) |
+| `reuse_body` | marshal the body once, reuse zero-copy (cache-OFF runs only — removes the per-request 50 KB marshal that caps generator RPS) |
+| `arrival` | open-loop inter-arrival: `uniform` (default) or `poisson` (bursty, harsher honest tails) |
+| `openloop_max_inflight` | cap on outstanding open-loop requests (default 50000) |
+| `live_interval` | print a rolling RPS/p50/p99 line every interval (e.g. `"10s"`; `"0"` off) |
+| `timeout` / `think_time` | per-request timeout / inter-turn pause |
+| `capture_error_body` | store non-200 bodies in the JSONL |
+| `thresholds` | `ttft_p95_ms` / `p95_ms` / `error_rate` SLOs + `abort_on_fail` (stop the sweep at the first breach) |
+| `scenarios[]` | `weight`, `turns`, `stream`, `max_tokens`, `content.{mode,approx_input_tokens}`, and `checks` (contains / token-range response assertions) |
+
+### 10.4 The generator binary — `loadtest` flags
+
+`run.sh` builds these for you; useful for an ad-hoc test:
+`--config <profile.json>` · `--target <url>` · `--model <id>` · `--vk <token>` ·
+`--stages '<spec>'` · `--out <dir>` · `--compare old.json,new.json` ·
+`--regress-pct <N>` (regression threshold for `-compare`).
+
+### 10.5 Provision-time tuning — `ansible/group_vars/all.yml` (advanced)
+
+Applied by Ansible; change here + re-provision (these are the gateway's internals,
+not per-run knobs):
+
+| variable | default | what it controls |
+|----------|---------|------------------|
+| `nexus_audit_loss_mode` | `spill` | audit backpressure: `spill` (to disk spool, non-blocking) / `block` (100% durable, no drops) / `drop` |
+| `nexus_audit_codec` | `s2` | audit payload codec |
+| `nexus_audit_compress` | `1` | compress audit payloads |
+| `nexus_audit_spool_dir` | `/var/lib/nexus-audit-spool` | on-disk overflow spool |
+| `nexus_stream_max_bytes` | `8GB` | NATS event-stream cap (wedge guard) |
+| `nexus_cgo_scan_limit` | `auto` | Vectorscan scan sizing |
+| `ports.<gw>` | per gateway | gateway listen ports (must match the SG) |
+| `pg_bench_db/user/password` | `gatewaybench`/`bench`/`benchpass` | standardized datastore creds |
+
+## Rules (do not break)
+
+- **Never change a box by hand.** Every change goes through CloudFormation
+  (`cloudformation/`) or an Ansible role (`ansible/roles/`) and must be reproducible by
+  re-running. Fix/re-apply with `ansible-playbook -i inventory.ini site.yml --limit
+  <host> --tags <role>`; change ports/SG by editing the template + `aws cloudformation
+  update-stack`.
+- **Secrets are never committed.** `deploy.env` and `scripts/bench/bench.env` hold your
+  local config/credentials and are gitignored — only the `*.example` files are committed.

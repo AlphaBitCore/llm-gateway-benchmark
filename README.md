@@ -15,15 +15,16 @@ CloudFormation (infra) + Ansible (host-native install) for a fair, reproducible,
 | kong | Kong AI Gateway (ai-proxy) | Lua | 8000 | PG |
 | portkey | Portkey | Node | 8787 | PG+Redis(idle) |
 | tensorzero | TensorZero (obs off) | Rust | 3000 | — (ClickHouse-native, disabled) |
-| loadtest | Go loadtest + k6 | — | — | — |
+| loadtest | Go loadtest (the only load tool) | — | — | — |
 
 ## Prerequisites (control machine)
 - AWS CLI configured; an EC2 key pair.
 - `ansible-core` + collections: `ansible-galaxy collection install ansible.posix community.postgresql`
 - Gateway/mock/loadtest binaries + cp-ui ship **prebuilt in `artifacts/`** — the roles
-  copy them, nothing compiles on-box. Only the Nexus maintainer additionally needs a
-  local Nexus source checkout (for its DB tooling), set via `nexus_repo_src` /
-  `NEXUS_REPO_SRC`.
+  copy them, nothing compiles on-box. Nexus's DB tooling (Prisma) ships as the
+  self-contained `artifacts/db-migrate` asset and the OAuth login helper is vendored
+  as `scripts/nexus-auth.sh`, so **no Nexus source checkout is needed** — the rig
+  deploys from assets only.
 
 ## 1. Deploy infra
 ```bash

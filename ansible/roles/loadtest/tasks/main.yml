@@ -43,6 +43,52 @@
         UserKnownHostsFile /dev/null
 
 # Driving the load is the scripts/bench/ suite's job. It can run from the control
-# machine OR from the loadtest box (both can now SSH to every box); it reads the
-# inventory, pushes a request profile, and runs loadtest with the right
-# --target/--model/--vk/--stages per gateway. See docs/LOADTEST-RUNBOOK.md.
+# machine OR from the loadtest box. To make the box self-sufficient, Ansible installs
+# the suite AND generates its two env inputs here (inventory + bench.env) — every
+# bench script `. lib.sh; load_env`, so both must be present. lib.sh derives
+# ROOT=/opt/perf (BENCH_DIR/../..), so the suite goes to /opt/perf/scripts/bench and
+# the inventory to /opt/perf/ansible/inventory.ini. See docs/LOADTEST-RUNBOOK.md.
+
+- name: Bench suite dirs (ec2-user-owned so the suite can run + write)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: ec2-user
+    group: ec2-user
+    mode: "0755"
+  loop:
+    - /opt/perf
+    - /opt/perf/scripts
+    - /opt/perf/ansible
+
+# rsync the suite, EXCLUDING the gitignored local bench.env (it holds real creds on
+# the control machine — never push it) and the local pulled-results dir.
+- name: Deploy the bench orchestration suite to the loadtest box
+  ansible.posix.synchronize:
+    src: "{{ playbook_dir }}/../scripts/bench/"
+    dest: /opt/perf/scripts/bench/
+    delete: true
+    rsync_opts:
+      - "--exclude=bench.env"
+      - "--exclude=results"
+
+# Box-local bench.env from the committed example (load_env requires it). force:no so
+# an operator's on-box edits survive a re-provision; delete bench.env on the box to reset.
+- name: Box-local bench.env (from the committed example)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../scripts/bench/bench.env.example"
+    dest: /opt/perf/scripts/bench/bench.env
+    owner: ec2-user
+    group: ec2-user
+    mode: "0644"
+    force: false
+
+# Box-local inventory (PRIVATE IPs) — regenerated every provision so a box recreate
+# auto-propagates new target IPs. lib.sh reads it as $ROOT/ansible/inventory.ini.
+- name: Box-local bench inventory (private IPs; regenerated each provision)
+  ansible.builtin.template:
+    src: bench-inventory.ini.j2
+    dest: /opt/perf/ansible/inventory.ini
+    owner: ec2-user
+    group: ec2-user
+    mode: "0644"
