@@ -29,6 +29,8 @@ in the numbered sections below.
 
 | I want to… | run this | what it does |
 |------------|----------|--------------|
+| **Test one gateway, all tiers** | `GATEWAY=bifrost scripts/bench/run-tiers.sh` | a full cycle per prompt-size tier (128/550/12.5k × non-SSE/SSE) → one `report.md` each → §5 |
+| **Test every deployed gateway** | `scripts/bench/run-all.sh` | run-tiers for each gateway found in the inventory → §5 |
 | **Run a stress test** (one full cycle) | `scripts/bench/bench.sh` | clean → setup → restart → health → cooldown → run → verify-audit → report → §5 |
 | **Test specific gateway(s)** | `GATEWAYS="nexus bifrost" scripts/bench/bench.sh` | any of nexus/bifrost/litellm/kong/portkey/tensorzero (space-separated) → §5 |
 | **Pick the prompt size** | `PROFILE=nonstream-550 scripts/bench/bench.sh` | 6 tiers — `nonstream-128`/`stream-128`, `nonstream-550`/`stream-550`, `nonstream`/`stream`; **run them all**, size decides the bottleneck → §5 |
@@ -171,18 +173,45 @@ The benchmark scripts know each gateway's port / path / model / auth automatical
 
 ## 5. Run a stress test
 
-You can run from the **loadtest box** (recommended — it's in the same subnet, so no
-internet hop) or from your laptop. The benchmark suite lives at
-`/opt/perf/scripts/bench/` on the loadtest box and at `scripts/bench/` in this repo.
+### Where you run it — and how it actually works
+
+The suite (`scripts/bench/`) is an **orchestrator**: you run it on ONE machine and it
+drives the others over SSH. It does NOT generate load itself — per run it SSHes to the
+**loadtest box** and runs the `loadtest` generator there (traffic originates in-subnet,
+right next to the gateways — no internet hop), SSHes to the **gateway box** to
+clean / set knobs / restart / health-check, then pulls the results back to wherever you
+launched it (`results/<run-id>/`).
+
+So you only need ONE machine that can SSH to the boxes and has this repo + a generated
+inventory. Pick one:
+
+- **A control box in the same VPC (recommended).** A small EC2 box holding the repo; it
+  reaches the gateways over the private network (immune to a slow home connection).
+  `gen-inventory` auto-writes private IPs there (override `BENCH_INV_IP=public|private`).
+- **Your laptop** — works too, but every SSH crosses the internet (public IPs).
+- **The loadtest box itself** — the suite is also copied to `/opt/perf/scripts/bench/`.
+
+One-time on that machine: `cp scripts/bench/bench.env.example scripts/bench/bench.env`
+(your run settings; gitignored).
+
+#### The easy way — one command, a report per tier
 
 ```bash
-# on the loadtest box:  ssh ec2-user@<loadtest-public-ip>
-cd /opt/perf/scripts/bench
-cp bench.env.example bench.env        # first time only; your run settings (gitignored)
-GATEWAYS=nexus ./bench.sh             # one full cycle against nexus
+GATEWAY=bifrost scripts/bench/run-tiers.sh   # one gateway, all 6 prompt-size tiers
+scripts/bench/run-all.sh                     # every deployed gateway (auto-discovered from inventory)
+```
+`run-tiers.sh` runs a full cycle for each tier (128 / 550 / 12.5k × non-SSE/SSE) under its
+own `RUN_ID`, so `results/<gw>-<tier>/report.md` is a standalone per-tier report. Add
+`OPENLOOP_128=1` to chase the small-tier ceiling, `REGEN_INVENTORY=1` to refresh the box
+IPs from CloudFormation first (after a stop/start). No IPs are hardcoded.
+
+#### The manual way — one cycle, full control
+
+```bash
+GATEWAYS=nexus PROFILE=nonstream-550 STAGES="200:60s" scripts/bench/bench.sh
 ```
 
-`./bench.sh` runs a complete, repeatable cycle and **confirms the target account/boxes
+`bench.sh` runs a complete, repeatable cycle and **confirms the target account/boxes
 before touching anything**:
 
 ```
