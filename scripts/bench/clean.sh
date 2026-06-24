@@ -13,19 +13,23 @@ clean_gw() {
   inf "clean: $gw"
   local tables; tables="$(cfg CLEAN_TABLES "$gw")"
   if [ -n "$tables" ]; then
-    # Build a guarded TRUNCATE: skip tables that don't exist (to_regclass IS NULL).
-    local sql="" t
+    # Build a guarded TRUNCATE (skip tables that don't exist) + a verify that RAISEs
+    # if any table still has rows after — so a failed clean fails the run loudly
+    # rather than silently benchmarking on dirty data.
+    local trunc="" verify="" t
     IFS=',' read -ra arr <<< "$tables"
     for t in "${arr[@]}"; do
       t="$(echo "$t" | tr -d ' ')"; [ -n "$t" ] || continue
-      sql+="DO \$\$ BEGIN IF to_regclass('public.$t') IS NOT NULL THEN EXECUTE 'TRUNCATE TABLE public.\"$t\" CASCADE'; RAISE NOTICE 'truncated %','$t'; END IF; END \$\$;"
+      trunc+="DO \$\$ BEGIN IF to_regclass('public.$t') IS NOT NULL THEN EXECUTE 'TRUNCATE TABLE public.\"$t\" CASCADE'; END IF; END \$\$;"
+      verify+="DO \$\$ DECLARE n bigint; BEGIN IF to_regclass('public.$t') IS NOT NULL THEN EXECUTE 'SELECT count(*) FROM public.\"$t\"' INTO n; IF n > 0 THEN RAISE EXCEPTION '$t still has % rows after clean', n; END IF; END IF; END \$\$;"
     done
-    on "$gw" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -v ON_ERROR_STOP=1 -c \"$sql\"" \
-      && ok "  PG tables truncated ($tables)" || warn "  PG truncate had issues on $gw"
+    on "$gw" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -v ON_ERROR_STOP=1 -c \"$trunc\" -c \"$verify\"" \
+      && ok "  PG truncated + verified empty ($tables)" \
+      || die "clean FAILED on $gw — traffic data may remain; a benchmark on dirty data is invalid"
   fi
-  # Redis is host-native on each gateway box; pure cache → safe to flush.
-  on "$gw" 'redis-cli flushall >/dev/null 2>&1 && echo flushed || true' >/dev/null \
-    && ok "  Redis flushed" || warn "  Redis flush skipped on $gw"
+  # Redis is host-native on each gateway box; pure cache → safe to flush. Verify empty.
+  local dbsize; dbsize="$(on "$gw" 'redis-cli flushall >/dev/null 2>&1; redis-cli dbsize 2>/dev/null' 2>/dev/null || echo '?')"
+  [ "$dbsize" = "0" ] && ok "  Redis flushed (dbsize 0)" || warn "  Redis flush unverified (dbsize=$dbsize) on $gw"
 }
 
 for gw in $GATEWAYS; do clean_gw "$gw"; done

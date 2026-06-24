@@ -39,9 +39,13 @@ cp scripts/bench/bench.env.example scripts/bench/bench.env   # edit knobs (gitig
 scripts/bench/bench.sh                                        # full cycle
 ```
 
-`bench.sh` runs, in order: **clean** (truncate traffic tables + flush Redis) →
-**setup** (apply nexus hooks on/off) → **restart** (cold gateway processes) →
-**run** (drive the load) + **monitor** (server-side CPU) → **report**.
+`bench.sh` runs, in order: **clean** (truncate the per-gateway traffic tables + flush
+Redis, then *verify* empty — fails if any data remains) → **setup** (nexus hooks
+on/off) → **restart** (cold gateway processes) → **health** (every gateway must route
+to the mock) → **cooldown** (settle + poll CPU until the box is idle, so the previous
+round's heat doesn't bleed in) → **run** + **monitor** (server-side CPU) → **report**.
+Each round therefore starts on a clean, cold box. Tune via `COOLDOWN_SECONDS` /
+`COOLDOWN_CPU_PCT` in `bench.env`.
 
 Results land in `results/<run-id>/report.md` (per-stage RPS, ok%, p50/p95/p99) plus
 `monitor/` (CPU%/loadavg per box, and a nexus CPU pprof if available).

@@ -17,10 +17,11 @@ HERE="$(dirname "${BASH_SOURCE[0]}")"
 export RUN_ID="${RUN_ID:-$(date +%Y%m%dT%H%M%SZ)}"
 inf "=== benchmark cycle $RUN_ID  (hooks=${NEXUS_HOOKS:-off}, profile=$PROFILE) ==="
 
-bash "$HERE/clean.sh"
+bash "$HERE/clean.sh"      # wipe last round's traffic data + flush caches (verified)
 bash "$HERE/setup.sh"
 bash "$HERE/restart.sh"
-bash "$HERE/health.sh"   # gate: every selected gateway must route to the mock first
+bash "$HERE/health.sh"     # gate: every selected gateway must route to the mock first
+bash "$HERE/cooldown.sh"   # ensure each box is truly idle/cool before measuring
 
 # monitor in the background for the duration of the run, then run the load.
 MON_SECONDS="${MON_SECONDS:-220}" bash "$HERE/monitor.sh" &
