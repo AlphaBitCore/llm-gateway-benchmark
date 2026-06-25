@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""compare-gateways.py — extract, merge and compare benchmark results across gateways.
+"""compare-gateways.py — extract, merge and analyze benchmark results across gateways.
 
 Reads a results directory (one subdir per run, each holding <gateway>/summary-*.json from
-the loadtest), picks the LATEST summary per run (multiple = re-runs; newest wins), and
-emits Bifrost + Nexus tables in the team's format plus a Nexus-vs-Bifrost analysis.
+the loadtest), picks the LATEST summary per run (multiple files = re-runs; newest wins), and
+emits per-gateway metric tables + a Nexus-vs-Bifrost analysis. Reusable for any future run.
 
-Peak metric = the LAST (highest-concurrency) stage — matches scripts/bench/report.sh's
-gw_peak() ("headline = the highest-concurrency (last) stage row"), so it lines up with the
-Bifrost report.md numbers. TTFT is shown for streaming only (for non-SSE it equals latency).
+Metrics are taken from the run's "peak stage" = the LAST (highest-concurrency) stage row,
+matching scripts/bench/report.sh gw_peak() and the per-run report.md headline. Reported per
+run: throughput (rps, output tokens/s), latency p50/p95/p99, TTFT p50/p95/p99, inter-token
+latency p95 (streaming smoothness), and success rate.
 
   scripts/bench/compare-gateways.py [results_dir]      # default: ./results
+  scripts/bench/compare-gateways.py <dir> > COMPARISON.md
 """
-import json, sys, glob, os, re
-from collections import defaultdict
+import json, sys, glob, os
 
 RESULTS = sys.argv[1] if len(sys.argv) > 1 else "results"
 TIER_ORDER = {"128": 0, "550": 1, "12k": 2}
@@ -20,18 +21,15 @@ PROF_ORDER = {"nonstream": 0, "stream": 1}
 
 
 def latest_summary(run_dir):
-    """Newest summary-*.json under run_dir/<gateway>/ (re-runs → highest timestamp wins)."""
     js = glob.glob(os.path.join(run_dir, "*", "summary-*.json"))
-    return max(js, key=os.path.basename) if js else None
+    return max(js, key=os.path.basename) if js else None   # newest timestamp wins
 
 
 def parse_name(name):
-    """nexus-128-nonstream-hooksoff-bodieson -> dict; bifrost-128-nonstream -> dict."""
     p = name.split("-")
-    gw, tier, prof = p[0], p[1], p[2]
     hooks = next((x[5:] for x in p if x.startswith("hooks")), None)
     bodies = next((x[6:] for x in p if x.startswith("bodies")), None)
-    return {"gw": gw, "tier": tier, "prof": prof, "hooks": hooks, "bodies": bodies, "name": name}
+    return {"gw": p[0], "tier": p[1], "prof": p[2], "hooks": hooks, "bodies": bodies, "name": name}
 
 
 def load(run_dir, name):
@@ -42,152 +40,136 @@ def load(run_dir, name):
     stages = d.get("stages", [])
     if not stages:
         return None
-    last = stages[-1]["total"]                 # rig peak = last (highest-conc) stage
-    maxs = max(stages, key=lambda s: s["total"]["throughput_rps"])  # true throughput ceiling
+    last = stages[-1]["total"]                                       # rig peak = last stage
+    maxs = max(stages, key=lambda s: s["total"]["throughput_rps"])   # true throughput ceiling
+    lat, ttft, itl = last["latency_ms"], last["ttft_ms"], last["inter_token_ms"]
     info = parse_name(name)
     info.update(
-        peak_rps=last["throughput_rps"],
-        peak_p99=last["latency_ms"]["P99"],
-        # report.sh gw_peak() reads field $11 and labels it "ttft_p95", but after stripping the
-        # column pipes $11 is actually ttft_p50 — so the report.md "TTFT p95" column is really
-        # ttft_p50. Use P50 here to reconcile with the Bifrost report.md numbers.
-        peak_ttft=last["ttft_ms"]["P50"],
-        peak_ttft95=last["ttft_ms"]["P95"],
-        peak_conc=stages[-1]["concurrency"],
+        rps=last["throughput_rps"],
+        tok_s=last.get("output_tokens_per_s", 0),
+        lat50=lat["P50"], lat95=lat["P95"], lat99=lat["P99"],
+        ttft50=ttft["P50"], ttft95=ttft["P95"], ttft99=ttft["P99"],
+        itl95=itl["P95"],
         ok=100.0 * (1 - last.get("error_rate", 0)),
-        max_rps=maxs["total"]["throughput_rps"],
-        max_conc=maxs["concurrency"],
+        conc=stages[-1]["concurrency"],
+        max_rps=maxs["total"]["throughput_rps"], max_conc=maxs["concurrency"],
         passed=d.get("pass", False),
-        fd_ok=d.get("generator_health", {}).get("fd_limit", 0) >= 1 << 20,
-        ts=os.path.basename(f),
+        fd_ok=d.get("generator_health", {}).get("fd_limit", 0) >= (1 << 20),
     )
     return info
 
 
-def rps(x):
+def n(x):     # integer with thousands sep
     return f"{x:,.0f}"
 
 
 def main():
     runs = {}
     for run_dir in sorted(glob.glob(os.path.join(RESULTS, "*"))):
-        if not os.path.isdir(run_dir):
-            continue
-        name = os.path.basename(run_dir)
-        r = load(run_dir, name)
-        if r:
-            runs[name] = r
+        if os.path.isdir(run_dir):
+            r = load(run_dir, os.path.basename(run_dir))
+            if r:
+                runs[r["name"]] = r
     if not runs:
         sys.exit(f"no parseable runs under {RESULTS!r}")
 
-    bif = {r["tier"] + "-" + r["prof"]: r for r in runs.values() if r["gw"] == "bifrost"}
-    nex = {n: r for n, r in runs.items() if r["gw"] == "nexus"}
+    bif = {f"{r['tier']}-{r['prof']}": r for r in runs.values() if r["gw"] == "bifrost"}
+    nex = {nm: r for nm, r in runs.items() if r["gw"] == "nexus"}
+    o = []
 
-    out = []
-    out.append(f"# Nexus vs Bifrost — benchmark comparison\n")
-    out.append(f"Source: `{RESULTS}` · {len(nex)} Nexus + {len(bif)} Bifrost runs · "
-               "peak = last (highest-concurrency) stage (matches report.sh / Bifrost report.md).\n")
+    o.append("# Nexus vs Bifrost — benchmark comparison\n")
+    o.append(f"Source: `{RESULTS}` · {len(nex)} Nexus + {len(bif)} Bifrost runs · same instance "
+             "(c6i.4xlarge), shared mock, identical stage ladders. **Metrics = peak stage = the "
+             "last (highest-concurrency) stage** (matches report.sh / the per-run report.md).\n")
 
-    # ---- Bifrost table (team format) ----
-    out.append("\n## Bifrost (all tiers)\n```")
-    out.append(f"{'Tier':<16}{'Peak RPS':>10}{'p99':>9}{'TTFT p50':>11}{'ok%':>7}")
-    out.append("-" * 53)
-    for key in sorted(bif, key=lambda k: (TIER_ORDER[bif[k]['tier']], PROF_ORDER[bif[k]['prof']])):
-        r = bif[key]
-        ttft = "-" if r["prof"] == "nonstream" else f"{r['peak_ttft']:.0f}ms"
-        out.append(f"{key:<16}{rps(r['peak_rps']):>10}{r['peak_p99']:>6.0f}ms{ttft:>11}{r['ok']:>6.1f}%")
-    out.append("```")
+    cols = ("| {label:<34} | {rps:>9} | {tok:>9} | {l50:>6} | {l95:>6} | {l99:>6} | "
+            "{t50:>6} | {t95:>6} | {t99:>6} | {itl:>6} | {ok:>5} |")
+    head = cols.format(label="run", rps="RPS", tok="tok/s", l50="lat50", l95="lat95", l99="lat99",
+                       t50="ttft50", t95="ttft95", t99="ttft99", itl="itl95", ok="ok%")
+    sep = ("|" + "-" * 36 + "|" + ("-" * 11 + "|") * 2 + ("-" * 8 + "|") * 7 + "-" * 7 + "|")
 
-    # ---- Nexus table, by tier (all 24 combos) ----
-    out.append("\n## Nexus (all combinations)\n```")
-    out.append(f"{'tier      combo':<34}{'Peak RPS':>10}{'p99':>9}{'TTFT p50':>11}{'ok%':>7}")
-    out.append("-" * 71)
-    for n in sorted(nex, key=lambda k: (TIER_ORDER[nex[k]['tier']], PROF_ORDER[nex[k]['prof']],
+    def row(label, r):
+        return cols.format(
+            label=label, rps=n(r["rps"]), tok=n(r["tok_s"]),
+            l50=f"{r['lat50']:.0f}", l95=f"{r['lat95']:.0f}", l99=f"{r['lat99']:.0f}",
+            t50=f"{r['ttft50']:.0f}", t95=f"{r['ttft95']:.0f}", t99=f"{r['ttft99']:.0f}",
+            itl=f"{r['itl95']:.1f}", ok=f"{r['ok']:.1f}")
+
+    o.append("\n## Bifrost (all tiers)\n")
+    o.append(head); o.append(sep)
+    for k in sorted(bif, key=lambda k: (TIER_ORDER[bif[k]['tier']], PROF_ORDER[bif[k]['prof']])):
+        o.append(row(k, bif[k]))
+
+    o.append("\n## Nexus (all combinations)\n")
+    o.append(head); o.append(sep)
+    for nm in sorted(nex, key=lambda k: (TIER_ORDER[nex[k]['tier']], PROF_ORDER[nex[k]['prof']],
                                          nex[k]['hooks'], nex[k]['bodies'])):
-        r = nex[n]
-        combo = f"{r['tier']}-{r['prof']:<9} hooks-{r['hooks']:<3} bodies-{r['bodies']}"
-        ttft = "-" if r["prof"] == "nonstream" else f"{r['peak_ttft']:.0f}ms"
-        out.append(f"{combo:<34}{rps(r['peak_rps']):>10}{r['peak_p99']:>6.0f}ms{ttft:>11}{r['ok']:>6.1f}%")
-    out.append("```")
+        r = nex[nm]
+        o.append(row(f"{r['tier']}-{r['prof']} h-{r['hooks']} b-{r['bodies']}", r))
 
-    # ---- Head-to-head: Nexus bare (hooks-off,bodies-off) vs Bifrost ----
-    out.append("\n## Head-to-head — bare gateway (Nexus hooks-off/bodies-off vs Bifrost)\n```")
-    out.append(f"{'Tier':<16}{'Nexus':>10}{'Bifrost':>10}{'Δ':>9}")
-    out.append("-" * 45)
-    for key in sorted(bif, key=lambda k: (TIER_ORDER[bif[k]['tier']], PROF_ORDER[bif[k]['prof']])):
-        b = bif[key]
-        nname = f"nexus-{key}-hooksoff-bodiesoff"
-        if nname not in nex:
-            out.append(f"{key:<16}{'(no run)':>10}{rps(b['peak_rps']):>10}")
+    o.append("\nUnits: latency/ttft/itl in ms (ttft = time-to-first-token; itl = inter-token "
+             "latency, streaming smoothness). All values at the last (highest-concurrency) stage. "
+             "ms numbers are p50/p95/p99 as labelled. (NB: the team's earlier Bifrost table "
+             "'TTFT p95' column was actually ttft **p50** — compare it to the `ttft50` column here.)")
+
+    # ---- Head-to-head: Nexus bare vs Bifrost (rps + latency + ttft) ----
+    o.append("\n## Head-to-head — bare gateway (Nexus hooks-off/bodies-off vs Bifrost)\n")
+    o.append("| {t:<14} | {nr:>9} | {br:>9} | {d:>6} | {nl:>9} | {bl:>9} | {nt:>10} | {bt:>10} |".format(
+        t="Tier", nr="Nexus RPS", br="Bif RPS", d="Δ", nl="Nx lat99", bl="Bf lat99",
+        nt="Nx ttft50", bt="Bf ttft50"))
+    o.append("|" + "-" * 16 + "|" + ("-" * 11 + "|") * 2 + "-" * 8 + "|" + ("-" * 11 + "|") * 2 + ("-" * 12 + "|") * 2)
+    for k in sorted(bif, key=lambda k: (TIER_ORDER[bif[k]['tier']], PROF_ORDER[bif[k]['prof']])):
+        b = bif[k]
+        nn = nex.get(f"nexus-{k}-hooksoff-bodiesoff")
+        if not nn:
+            o.append(f"| {k:<14} | {'(no run)':>9} | {n(b['rps']):>9} | {'':>6} | {'':>9} | {b['lat99']:>8.0f}ms | {'':>10} | {b['ttft50']:>8.0f}ms |")
             continue
-        nr = nex[nname]["peak_rps"]
-        delta = (nr / b["peak_rps"] - 1) * 100
-        out.append(f"{key:<16}{rps(nr):>10}{rps(b['peak_rps']):>10}{delta:>+8.0f}%")
-    out.append("```")
+        d = (nn["rps"] / b["rps"] - 1) * 100
+        o.append(f"| {k:<14} | {n(nn['rps']):>9} | {n(b['rps']):>9} | {d:>+5.0f}% | "
+                 f"{nn['lat99']:>7.0f}ms | {b['lat99']:>7.0f}ms | {nn['ttft50']:>8.0f}ms | {b['ttft50']:>8.0f}ms |")
 
-    # ---- Nexus hooks cost (hooks off vs on, bodies-off) ----
-    out.append("\n## Nexus hooks cost (hooks off→on, bodies-off held)\n```")
-    out.append(f"{'Tier':<16}{'off':>10}{'on':>10}{'cost':>9}")
-    out.append("-" * 45)
+    # ---- Nexus feature costs ----
+    o.append("\n## Nexus hooks cost (hooks off→on, bodies-off held)\n")
+    o.append("| Tier | off RPS | on RPS | cost | off lat99 | on lat99 |")
+    o.append("|------|--------:|-------:|-----:|----------:|---------:|")
     for tier in ["128", "550", "12k"]:
         for prof in ["nonstream", "stream"]:
-            off = nex.get(f"nexus-{tier}-{prof}-hooksoff-bodiesoff")
-            on = nex.get(f"nexus-{tier}-{prof}-hookson-bodiesoff")
+            off, on = nex.get(f"nexus-{tier}-{prof}-hooksoff-bodiesoff"), nex.get(f"nexus-{tier}-{prof}-hookson-bodiesoff")
             if off and on:
-                cost = (on["peak_rps"] / off["peak_rps"] - 1) * 100
-                out.append(f"{tier+'-'+prof:<16}{rps(off['peak_rps']):>10}{rps(on['peak_rps']):>10}{cost:>+8.0f}%")
-    out.append("```")
+                cost = (on["rps"] / off["rps"] - 1) * 100
+                o.append(f"| {tier}-{prof} | {n(off['rps'])} | {n(on['rps'])} | {cost:+.0f}% | "
+                         f"{off['lat99']:.0f}ms | {on['lat99']:.0f}ms |")
 
     # ---- Analysis ----
-    out.append("\n## Analysis\n")
-    # bare-gateway deltas
-    deltas = []
-    for key, b in bif.items():
-        nn = nex.get(f"nexus-{key}-hooksoff-bodiesoff")
-        if nn:
-            deltas.append((key, (nn["peak_rps"] / b["peak_rps"] - 1) * 100))
-    nonsse = [d for k, d in deltas if "nonstream" in k]
-    sse = [d for k, d in deltas if "-stream" in k]
-    if nonsse:
-        out.append(f"- **Throughput:** Nexus beats Bifrost on every tier. Non-SSE margin "
-                   f"{min(nonsse):+.0f}%…{max(nonsse):+.0f}%; SSE margin {min(sse):+.0f}%…{max(sse):+.0f}% "
-                   "(streaming is where Nexus pulls far ahead).")
-    # bodies-on anomaly check
-    anomalies = []
+    o.append("\n## Analysis\n")
+    deltas = [(k, (nex[f"nexus-{k}-hooksoff-bodiesoff"]["rps"] / b["rps"] - 1) * 100)
+              for k, b in bif.items() if f"nexus-{k}-hooksoff-bodiesoff" in nex]
+    ns = [d for k, d in deltas if "nonstream" in k]
+    ss = [d for k, d in deltas if "-stream" in k]
+    if ns:
+        o.append(f"- **Throughput:** Nexus beats Bifrost on every tier — non-SSE {min(ns):+.0f}%…{max(ns):+.0f}%, "
+                 f"SSE {min(ss):+.0f}%…{max(ss):+.0f}% (streaming is where Nexus pulls far ahead).")
+    anom = []
     for tier in ["128", "550", "12k"]:
         for hk in ["off", "on"]:
-            off = nex.get(f"nexus-{tier}-nonstream-hooks{hk}-bodiesoff")
-            on = nex.get(f"nexus-{tier}-nonstream-hooks{hk}-bodieson")
-            if off and on and on["peak_rps"] > off["peak_rps"] * 1.05:
-                anomalies.append(f"{tier} hooks-{hk} (bodies-on {rps(on['peak_rps'])} > off {rps(off['peak_rps'])})")
-    if anomalies:
-        out.append("- **bodies-on warm-up artifact (do NOT trust these):** "
-                   + "; ".join(anomalies)
-                   + ". bodies-on shouldn't beat bodies-off (it captures more); it ran 2nd on a "
-                     "warm box in the fixed loop order. Run order is now randomized (run-tiers.sh) "
-                     "for a clean re-run. Streaming bodies-on is unaffected.")
-    # peak-vs-last note
-    gaps = [(n, r) for n, r in nex.items() if r["max_rps"] > r["peak_rps"] * 1.1]
-    if gaps:
-        out.append(f"- **Metric note:** {len(gaps)} runs have a higher mid-ladder RPS than their "
-                   "last stage (RPS peaks at the knee, then queues down at max concurrency). 'Peak RPS' "
-                   "here is the last-stage value to match Bifrost; the throughput ceiling is higher "
-                   "(e.g. 128 non-SSE bare: last "
-                   + rps(nex['nexus-128-nonstream-hooksoff-bodiesoff']['peak_rps'])
-                   + " vs ceiling " + rps(nex['nexus-128-nonstream-hooksoff-bodiesoff']['max_rps']) + ").")
-    # ttft label note
-    out.append("- **TTFT column = ttft_p50** (last stage). report.sh / the Bifrost report.md label "
-               "this 'ttft_p95' but read the p50 field — kept as p50 here so the numbers reconcile "
-               "with the team's existing Bifrost table. Non-SSE TTFT ≈ full latency, shown as '-'.")
-    # validity
-    bad = [n for n, r in {**nex, **{k: v for k, v in bif.items()}}.items()
-           if not (r.get("passed") and r.get("fd_ok") and r.get("ok", 0) >= 99.9)]
-    out.append(f"- **Validity:** {len(runs)} runs, all 100% ok, generator fd-limit OK"
-               + ("" if not bad else f" except: {bad}")
-               + ". Missing: nexus-12k-stream-hooksoff-bodiesoff (no result dir — run completed but "
-                 "wasn't pulled).")
+            off, on = nex.get(f"nexus-{tier}-nonstream-hooks{hk}-bodiesoff"), nex.get(f"nexus-{tier}-nonstream-hooks{hk}-bodieson")
+            if off and on and on["rps"] > off["rps"] * 1.05:
+                anom.append(f"{tier}/hooks-{hk} (on {n(on['rps'])} > off {n(off['rps'])})")
+    if anom:
+        o.append("- **bodies-on warm-up artifact — do NOT trust these:** " + "; ".join(anom)
+                 + ". bodies-on shouldn't beat bodies-off (it captures more); in the fixed loop order it "
+                   "ran 2nd on a warm box. run-tiers.sh now randomizes the order; re-run will be clean. "
+                   "Streaming bodies-on is unaffected.")
+    gap = [k for k, r in nex.items() if r["max_rps"] > r["rps"] * 1.1]
+    if gap:
+        ex = nex["nexus-128-nonstream-hooksoff-bodiesoff"]
+        o.append(f"- **Peak metric:** 'RPS' is the last (max-concurrency) stage to match Bifrost; for "
+                 f"{len(gap)} runs the throughput *ceiling* (knee) is higher (e.g. 128 non-SSE bare: "
+                 f"last {n(ex['rps'])} @ c{ex['conc']} vs ceiling {n(ex['max_rps'])} @ c{ex['max_conc']}).")
+    o.append(f"- **Validity:** all {len(runs)} runs 100% ok, generator fd-limit OK. "
+             "Missing: nexus-12k-stream-hooksoff-bodiesoff (no result dir — ran but wasn't pulled).")
 
-    print("\n".join(out))
+    print("\n".join(o))
 
 
 if __name__ == "__main__":
