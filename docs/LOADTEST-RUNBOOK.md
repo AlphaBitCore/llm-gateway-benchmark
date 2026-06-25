@@ -320,7 +320,47 @@ PROFILE_DIR=/my/profiles GATEWAY=bifrost scripts/bench/run-tiers.sh
 
 Existing `PROFILE=<name>` usage is unchanged. The profile JSON format is the bundled files in
 `scripts/bench/profiles/`; the load generator itself is the standalone OSS **`nexus-loadtest`**
-(its own repo — see its README/DESIGN for the schema and CLI).
+(its own repo — see its README/DESIGN for the full schema and CLI).
+
+**Profile JSON schema (to write your own).** A profile is declarative JSON. The bundled tiers
+look like this (`scripts/bench/profiles/nonstream-128.json`, trimmed):
+
+```json
+{
+  "defaults": {
+    "protocol": "openai-chat",
+    "target":   "http://localhost:3050/v1/chat/completions",
+    "headers":  { "Authorization": "Bearer REPLACE_WITH_VK" },
+    "model":    "mock-gpt-4o-mini",
+    "max_tokens": 128
+  },
+  "warmup": "15s",
+  "cache_mode": "bust",
+  "correlation": { "uuid_in_prompt": true, "header": "x-request-id" },
+  "thresholds": { "ttft_p95_ms": 0, "p95_ms": 0, "error_rate": 0.02 },
+  "stages":    [ { "concurrency": 50, "duration": "30s" } ],
+  "scenarios": [
+    { "name": "overhead-128-nonstream", "weight": 100, "turns": 1, "stream": false,
+      "max_tokens": 128, "content": { "mode": "sized", "approx_input_tokens": 128 } }
+  ]
+}
+```
+
+**The rig OVERRIDES `target`, `model`, the `vk` (auth header) and `stages` at run time** — it
+points the generator at the gateway under test (resolved from the inventory) and applies the
+`STAGES=…` ladder. So in an external profile those are placeholders; what you actually control
+is the **request shape**:
+
+| field | meaning |
+|-------|---------|
+| `defaults.protocol` | wire protocol — `openai-chat` (others exist in the tool) |
+| `defaults.max_tokens` | output-token cap (a scenario may override per-mix) |
+| `warmup` | warm-up window discarded before measurement |
+| `cache_mode` | `bust` = every request unique (defeats prompt caching) — keep it for fair numbers |
+| `correlation` | inject a per-request UUID (prompt + header) for audit cross-checking |
+| `thresholds` | pass/fail gates; `0` = report-only (don't gate) |
+| `scenarios[]` | the traffic mix — each entry has `weight` (relative %), `turns`, `stream`, `max_tokens` |
+| `scenarios[].content.mode` | `sized` (generate ~`approx_input_tokens` of input — sets prompt size), `pool` (random from a `prompts[]` list), or `scripted` (fixed dialogue) |
 
 ### `STAGES` — the concurrency / load control
 
