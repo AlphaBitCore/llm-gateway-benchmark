@@ -341,12 +341,12 @@
       # the rig's optimal), so it's dropped here — a stock deploy is zero perf-config. Removed
       # (see ENV-NOW-DEFAULTED.md): NEXUS_CGO_SCAN_LIMIT, AI_GATEWAY_AUDIT_LOSS_MODE,
       # AI_GATEWAY_AUDIT_CODEC, NEXUS_LAZY_CANONICAL, NEXUS_AUDIT_WIRE, NEXUS_EVENTS_MAX_BYTES
-      # (auto = 15% RAM), NEXUS_QUOTA_WRITE_BEHIND, NEXUS_CREDSTATS_WRITE_BEHIND. GOMEMLIMIT
-      # stays explicit (drop-in above) — bare EC2 has no cgroup for the auto-set to read. ---
-      # Overrides intentionally kept ABOVE the code default for the high-RPS rig (dropping
-      # these CHANGES behaviour, unlike the removed vars which equalled their default):
-      #   in-heap audit queue (code default 10000) + upstream keepalive pool (defaults 2000/500).
-      AI_GATEWAY_AUDIT_MAX_QUEUED_RECORDS={{ nexus_audit_max_queued_records }}
+      # (auto = 15% RAM), NEXUS_QUOTA_WRITE_BEHIND, NEXUS_CREDSTATS_WRITE_BEHIND,
+      # AI_GATEWAY_AUDIT_MAX_QUEUED_RECORDS (10000). GOMEMLIMIT stays explicit (drop-in above)
+      # — bare EC2 has no cgroup for the auto-set to read. ---
+      # Upstream (gw->mock) keepalive pool — right-sized from test data (peak total conns on the
+      # box ~1800 at c1600; outbound share well under that → 2000 covers it). Explicit because
+      # the code default per-host (500) can churn at c1600. See group_vars/all.yml.
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS={{ nexus_upstream_max_idle_conns }}
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS_PER_HOST={{ nexus_upstream_max_idle_conns_per_host }}
       # On-disk spill spool (no-loss overflow target) + single-audit-frame bound — not code

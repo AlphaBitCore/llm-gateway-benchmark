@@ -44,8 +44,9 @@ ports:
 # rig's optimal value, so they are no longer set here — a stock deploy is zero perf-config.
 # Dropped (see ENV-NOW-DEFAULTED.md for the full list + revert values): cgo_scan_limit (auto),
 # audit_loss_mode (spill), audit_codec (s2), lazy_canonical (on), audit_wire (binary),
-# events_max_bytes (auto = 15% RAM), quota/credstats_write_behind (on). What remains is either
-# (B) not yet a code default, or (C) an override we intentionally keep ABOVE the default.
+# events_max_bytes (auto = 15% RAM), quota/credstats_write_behind (on), audit_max_queued_records
+# (now the 10000 code default). What remains is GOMEMLIMIT (must be explicit on bare EC2), the
+# upstream keepalive pool (right-sized from data, below), plus knobs not yet code defaults.
 
 # GOMEMLIMIT MUST stay explicit on bare EC2: the gateway auto-sets it from the cgroup memory
 # limit, but a bare EC2 host has no cgroup cap so auto-detect finds nothing. PERCENT of box RAM
@@ -54,15 +55,16 @@ ports:
 # / ~50KB bodies. Set nexus_gomemlimit to override with a literal (e.g. "20GiB").
 nexus_gomemlimit_pct: 70
 
-# Overrides intentionally kept ABOVE the new code defaults for the high-RPS rig — dropping
-# these CHANGES behaviour (unlike the removed vars, which equalled their default). Drop them
-# too for full zero-config + re-validate if desired:
-#   - in-heap audit queue: code default 10000; rig uses 100000 (more headroom before spill).
-nexus_audit_max_queued_records: 100000
-#   - upstream keepalive pool: code defaults 2000 / 500; rig keeps high caps so the gateway
-#     reuses connections at high RPS instead of churning sockets.
-nexus_upstream_max_idle_conns: 10000
-nexus_upstream_max_idle_conns_per_host: 5000
+# Upstream (gw->mock) keepalive pool — RIGHT-SIZED FROM TEST DATA, not arbitrary. The pool
+# must be >= the peak concurrent OUTBOUND conns to the mock so they are reused, not closed and
+# reopened (socket churn). Peak TOTAL established conns on the box was ~1800 (550 non-SSE at
+# c1600; inbound + outbound + local PG/redis/nats), so the outbound share is well under that —
+# 2000 covers the worst case with headroom. There is ONE upstream host (the mock), so the two
+# caps gate the same pool; both = 2000. (Was 10000/5000 — 2.5-5x over-provisioned. The gateway
+# code default per-host is 500, which can churn at c1600, so we keep an explicit, data-backed
+# value instead of the default.)
+nexus_upstream_max_idle_conns: 2000
+nexus_upstream_max_idle_conns_per_host: 2000
 
 # Not in the code-default set — keep. On-disk spill spool (no-loss overflow target) + frame:
 nexus_audit_spool_dir: "/var/lib/nexus/audit-spool"
