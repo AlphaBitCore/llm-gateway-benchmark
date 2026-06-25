@@ -337,45 +337,30 @@
       NEXUS_HUB_URL=http://localhost:3060
       AI_GATEWAY_URL=http://localhost:{{ ports.nexus }}
       # (shared secrets live in /etc/nexus/secrets.env, generated below)
-      # --- benchmark tuning ---
-      NEXUS_CGO_SCAN_LIMIT={{ nexus_cgo_scan_limit }}
-      AI_GATEWAY_AUDIT_LOSS_MODE={{ nexus_audit_loss_mode }}
-      # Audit pipeline (perf + no-loss): s2 body codec; lazy request-canonical
-      # (~29% clean-path CPU); a large in-heap queue + a bounded on-disk spill spool
-      # the recovery sweeper replays into NATS→PG. Matches the perf-session env.
-      AI_GATEWAY_AUDIT_CODEC={{ nexus_audit_codec }}
+      # --- tuning: most perf env is now a CODE DEFAULT in the gateway (and the default IS
+      # the rig's optimal), so it's dropped here — a stock deploy is zero perf-config. Removed
+      # (see ENV-NOW-DEFAULTED.md): NEXUS_CGO_SCAN_LIMIT, AI_GATEWAY_AUDIT_LOSS_MODE,
+      # AI_GATEWAY_AUDIT_CODEC, NEXUS_LAZY_CANONICAL, NEXUS_AUDIT_WIRE, NEXUS_EVENTS_MAX_BYTES
+      # (auto = 15% RAM), NEXUS_QUOTA_WRITE_BEHIND, NEXUS_CREDSTATS_WRITE_BEHIND. GOMEMLIMIT
+      # stays explicit (drop-in above) — bare EC2 has no cgroup for the auto-set to read. ---
+      # Overrides intentionally kept ABOVE the code default for the high-RPS rig (dropping
+      # these CHANGES behaviour, unlike the removed vars which equalled their default):
+      #   in-heap audit queue (code default 10000) + upstream keepalive pool (defaults 2000/500).
       AI_GATEWAY_AUDIT_MAX_QUEUED_RECORDS={{ nexus_audit_max_queued_records }}
-      AI_GATEWAY_AUDIT_SPOOL_DIR={{ nexus_audit_spool_dir }}
-      AI_GATEWAY_AUDIT_SPOOL_MAX_TOTAL_MB={{ nexus_audit_spool_max_total_mb }}
-      NEXUS_LAZY_CANONICAL={{ nexus_lazy_canonical }}
-      # Audit wire gateway->hub: binary framed codec (faster than the json default) + a
-      # bound on a single audit frame. Matches the live perf box.
-      NEXUS_AUDIT_WIRE={{ nexus_audit_wire }}
-      NEXUS_AUDIT_FRAME_MAX_BYTES={{ nexus_audit_frame_max_bytes }}
-      # Upstream (to the mock) keepalive pool — reuse connections at high RPS rather than
-      # churning sockets.
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS={{ nexus_upstream_max_idle_conns }}
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS_PER_HOST={{ nexus_upstream_max_idle_conns_per_host }}
-      # NATS NEXUS_EVENTS jetstream cap, computed as a % of box RAM (auto-scales with the
-      # instance) — bounds the in-RAM backlog index so nats can't OOM. The store is on
-      # /var/lib/nats (real disk, nats runs with -sd, not the /tmp tmpfs default).
-      NEXUS_EVENTS_MAX_BYTES={{ nexus_events_max_bytes | default((ansible_memtotal_mb * nexus_events_max_bytes_pct // 100 // 1024) ~ 'GB', true) }}
-      # Hub disk-write path: COPY→staging→INSERT…SELECT ON CONFLICT (tighter WAL, less
-      # server CPU) + a large drain batch it amortizes over — the rig's standard, best
-      # config (any COPY error fails safe to per-item pgx.Batch).
+      # On-disk spill spool (no-loss overflow target) + single-audit-frame bound — not code
+      # defaults, kept:
+      AI_GATEWAY_AUDIT_SPOOL_DIR={{ nexus_audit_spool_dir }}
+      AI_GATEWAY_AUDIT_SPOOL_MAX_TOTAL_MB={{ nexus_audit_spool_max_total_mb }}
+      NEXUS_AUDIT_FRAME_MAX_BYTES={{ nexus_audit_frame_max_bytes }}
+      # Hub disk-write path: COPY→staging→INSERT…SELECT ON CONFLICT (tighter WAL, less server
+      # CPU) + a large drain batch (any COPY error fails safe to per-item pgx.Batch).
       NEXUS_HUB_CONSUMER_BATCH_SIZE={{ nexus_hub_consumer_batch_size }}
       NEXUS_HUB_TRAFFIC_COPY={{ nexus_hub_traffic_copy }}
-      # Hot-path write-behind (T1b): accumulate quota-usage + credential success-stats
-      # in-process, flush to Redis every 250ms → the per-request path stays Redis-free.
-      # Soft quota (overshoot <= one flush) + ~1s stale quota reads; circuit transitions
-      # stay synchronous; final flush on shutdown loses nothing.
-      NEXUS_QUOTA_WRITE_BEHIND={{ nexus_quota_write_behind }}
-      NEXUS_CREDSTATS_WRITE_BEHIND={{ nexus_credstats_write_behind }}
-      # NEXUS_HUB_AUDIT_DRAIN_DUTY_CYCLE is deliberately UNSET: on this single-box rig the
-      # default fixed throttle yields memory-bw/PG to the gateway core path (+~22% gateway
-      # RPS, no loss, core-rich box). =1 = full-speed/off (dedicated-Hub only); =0 =
-      # adaptive (small/CPU-bound box). Default (unset) is the best single-box setting —
-      # the live itech box's =1 is suboptimal here, do not copy it.
+      # NEXUS_HUB_AUDIT_DRAIN_DUTY_CYCLE deliberately UNSET: the default fixed throttle (0.3)
+      # yields memory-bw/PG to the gateway core path (+~22% gateway RPS, no loss) on this
+      # single-box rig; =1 full-speed (dedicated-Hub only), =0 adaptive — do not set here.
       # pprof: armed but zero-overhead at idle; a capture only happens on `kill -USR1
       # <pid>`, writing a CPU profile (CPU_SECONDS long) into PPROF_DIR. monitor.sh uses it.
       NEXUS_PPROF_ENABLED=true

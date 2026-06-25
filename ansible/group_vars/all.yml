@@ -39,60 +39,39 @@ ports:
   portkey: 8787
   tensorzero: 3000
 
-# --- Nexus matcher tuning ---
-# On a dedicated gateway box, GOMAXPROCS = real cores, so `auto` is correct there.
-nexus_cgo_scan_limit: "auto"
-# Go soft memory limit for the ai-gateway (drop-in), as a PERCENT of the box's total RAM
-# — computed from ansible_memtotal_mb so it auto-scales when the instance type changes
-# (never hardcode a size). The GC tightens as the heap nears this, so the gw never OOMs at
-# high SSE concurrency / ~50KB bodies. ai-gateway is the dominant consumer; the remaining
-# ~30% covers PG/Redis/NATS/hub/control-plane + OS. ~70% of a 32G c6i.4xlarge ≈ 22GiB.
-# Set nexus_gomemlimit to override with a literal (e.g. "20GiB") instead of the percent.
+# --- Nexus tuning ---
+# Most perf env vars are now SHIPPED AS CODE DEFAULTS by the gateway, and the default IS the
+# rig's optimal value, so they are no longer set here — a stock deploy is zero perf-config.
+# Dropped (see ENV-NOW-DEFAULTED.md for the full list + revert values): cgo_scan_limit (auto),
+# audit_loss_mode (spill), audit_codec (s2), lazy_canonical (on), audit_wire (binary),
+# events_max_bytes (auto = 15% RAM), quota/credstats_write_behind (on). What remains is either
+# (B) not yet a code default, or (C) an override we intentionally keep ABOVE the default.
+
+# GOMEMLIMIT MUST stay explicit on bare EC2: the gateway auto-sets it from the cgroup memory
+# limit, but a bare EC2 host has no cgroup cap so auto-detect finds nothing. PERCENT of box RAM
+# (from ansible_memtotal_mb) so it auto-scales with the instance — never hardcode. ~70% of a
+# 32G c6i.4xlarge ≈ 22GiB; the GC tightens near it so the gw never OOMs at high SSE concurrency
+# / ~50KB bodies. Set nexus_gomemlimit to override with a literal (e.g. "20GiB").
 nexus_gomemlimit_pct: 70
-nexus_audit_loss_mode: "spill"     # default: spill to the bounded spool under backpressure
-                                   # (spill-recovery replays it into NATS→PG; non-blocking).
-                                   # Override to "block" for a 100%-durable no-drop run.
-# Audit pipeline tuning (ai-gateway) — matches the perf-session env (see the nexus
-# repo handoff ec2-rig-changes-for-ansible §0C). s2 = fast Snappy-family body codec;
-# lazy request-canonical saves ~29% clean-path CPU; a large in-heap queue + a bounded
-# on-disk spill spool (recovery sweeper replays it into NATS→PG) give no-loss audit.
-nexus_audit_codec: "s2"
+
+# Overrides intentionally kept ABOVE the new code defaults for the high-RPS rig — dropping
+# these CHANGES behaviour (unlike the removed vars, which equalled their default). Drop them
+# too for full zero-config + re-validate if desired:
+#   - in-heap audit queue: code default 10000; rig uses 100000 (more headroom before spill).
 nexus_audit_max_queued_records: 100000
-nexus_audit_spool_dir: "/var/lib/nexus/audit-spool"
-nexus_audit_spool_max_total_mb: 51200    # 50 GiB on-disk spill buffer
-nexus_lazy_canonical: "1"
-# Audit wire gateway->hub: binary = the compact framed codec the live perf box uses
-# (faster than the json default); frame-max bounds a single audit frame.
-nexus_audit_wire: "binary"
-nexus_audit_frame_max_bytes: 262144
-# Upstream (to the mock) keepalive pool — high caps so the gateway reuses connections at
-# high RPS instead of churning sockets (matches the perf-session env).
+#   - upstream keepalive pool: code defaults 2000 / 500; rig keeps high caps so the gateway
+#     reuses connections at high RPS instead of churning sockets.
 nexus_upstream_max_idle_conns: 10000
 nexus_upstream_max_idle_conns_per_host: 5000
-# NATS NEXUS_EVENTS jetstream cap (env NEXUS_EVENTS_MAX_BYTES — the current binary's key;
-# the older NEXUS_STREAM_MAX_BYTES alias still works). Bounds the audit backlog held by
-# nats: although the stream's message data is on /var/lib/nats disk, nats-server keeps a
-# per-message in-RAM index, so the backlog DOES grow nats's Go heap — at ~40k RPS bodies-on
-# an 8GB cap let nats's anon-RSS reach ~17GiB and the kernel OOM-killed it (gateway 16.6GiB
-# + nats 17GiB > 30GiB box). Capping the stream keeps nats bounded (~9GiB at 4GB); overflow
-# spills to the on-disk spool (loss_mode=spill) instead of ballooning RAM.
-# Computed as a PERCENT of box RAM (from ansible_memtotal_mb) so it auto-scales with the
-# instance — never hardcode a size. Rendered as whole GB; ~15% of a 32G box ≈ 4GB (the
-# validated value), scaling up on bigger instances. Set nexus_events_max_bytes to override
-# with a literal (e.g. "4GB").
-nexus_events_max_bytes_pct: 15
-# Hub disk-write path: COPY->staging->INSERT…SELECT ON CONFLICT (tighter WAL, less
-# server CPU) with a large drain batch it amortizes over. Needs inline_*_body as BYTEA
-# (the seed schema provides it); any COPY error falls back to per-item pgx.Batch.
+
+# Not in the code-default set — keep. On-disk spill spool (no-loss overflow target) + frame:
+nexus_audit_spool_dir: "/var/lib/nexus/audit-spool"
+nexus_audit_spool_max_total_mb: 51200    # 50 GiB on-disk spill buffer
+nexus_audit_frame_max_bytes: 262144
+# Hub disk-write path: COPY->staging->INSERT…SELECT ON CONFLICT (tighter WAL, less server CPU)
+# with a large drain batch it amortizes over (any COPY error falls back to per-item pgx.Batch).
 nexus_hub_traffic_copy: "1"
 nexus_hub_consumer_batch_size: 2000   # live perf-box value (larger drain batch, more amortized)
-# Hot-path write-behind (T1b): accumulate quota-usage + credential success-stats
-# in-process and flush to Redis every 250ms, keeping the per-request path Redis-free.
-# Tradeoff: SOFT quota (overshoot bounded to one 250ms flush) + ~1s stale quota reads;
-# credstats lag ~250ms (circuit-breaker transitions stay synchronous); final flush on
-# shutdown loses nothing. Worth it for the benchmark hot path.
-nexus_quota_write_behind: "1"
-nexus_credstats_write_behind: "1"
 # pprof CPU-profile length (seconds) captured on SIGUSR1; monitor.sh triggers it.
 nexus_pprof_cpu_seconds: 30
 # NOTE: NEXUS_HUB_AUDIT_DRAIN_DUTY_CYCLE is deliberately LEFT UNSET. On this single-box
