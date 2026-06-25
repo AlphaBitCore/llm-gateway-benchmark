@@ -75,15 +75,19 @@ _one() {  # <run-id> <profile> <stages> <hooks|_> <bodies|_>
 }
 
 run_tier() {  # <run-id-suffix> <profile> <stages> — fans out over HOOKS × BODIES
-  local suffix="$1" profile="$2" stages="$3" hk bd rid
-  for hk in $HOOKS; do
-    for bd in $BODIES; do
-      rid="${GW}-${suffix}"
-      [ "$hk" != "_" ] && rid="${rid}-hooks${hk}"
-      [ "$bd" != "_" ] && rid="${rid}-bodies${bd}"
-      _one "$rid" "$profile" "$stages" "$hk" "$bd"
-    done
-  done
+  local suffix="$1" profile="$2" stages="$3" hk bd rid c combos=()
+  # Run the HOOKS×BODIES combos in RANDOM order. A fixed nested-loop order makes the inner
+  # dimension (bodies) systematically the 2nd/warm run within each group, so its numbers ran
+  # on an already-warm system — that's what inflated bodies-on (it always followed bodies-off).
+  # Shuffling per tier removes that warm-up/ordering bias. Order varies per run by design.
+  for hk in $HOOKS; do for bd in $BODIES; do combos+=("$hk:$bd"); done; done
+  while IFS= read -r c; do
+    hk="${c%:*}"; bd="${c#*:}"
+    rid="${GW}-${suffix}"
+    [ "$hk" != "_" ] && rid="${rid}-hooks${hk}"
+    [ "$bd" != "_" ] && rid="${rid}-bodies${bd}"
+    _one "$rid" "$profile" "$stages" "$hk" "$bd"
+  done < <(printf '%s\n' "${combos[@]}" | shuf)
 }
 
 echo "=== benchmarking '$GW' — 6 tiers (128/550/12.5k × non-SSE/SSE)$([ "$HOOKS" != _ ] && echo " × hooks{$HOOKS}")$([ "$BODIES" != _ ] && echo " × bodies{$BODIES}") ==="
