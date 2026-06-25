@@ -356,10 +356,10 @@
       # churning sockets.
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS={{ nexus_upstream_max_idle_conns }}
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS_PER_HOST={{ nexus_upstream_max_idle_conns_per_host }}
-      # NATS NEXUS_EVENTS jetstream cap. The store is on /var/lib/nats (real disk — the
-      # nats unit runs with -sd, NOT the /tmp tmpfs default that would cap it at RAM and
-      # crash-loop the hub at a large MaxBytes). Keep under the data-disk free space.
-      NEXUS_EVENTS_MAX_BYTES={{ nexus_events_max_bytes }}
+      # NATS NEXUS_EVENTS jetstream cap, computed as a % of box RAM (auto-scales with the
+      # instance) — bounds the in-RAM backlog index so nats can't OOM. The store is on
+      # /var/lib/nats (real disk, nats runs with -sd, not the /tmp tmpfs default).
+      NEXUS_EVENTS_MAX_BYTES={{ nexus_events_max_bytes | default((ansible_memtotal_mb * nexus_events_max_bytes_pct // 100 // 1024) ~ 'GB', true) }}
       # Hub disk-write path: COPY→staging→INSERT…SELECT ON CONFLICT (tighter WAL, less
       # server CPU) + a large drain batch it amortizes over — the rig's standard, best
       # config (any COPY error fails safe to per-item pgx.Batch).
