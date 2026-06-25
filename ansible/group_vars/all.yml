@@ -58,12 +58,12 @@ nexus_gomemlimit_pct: 70
 # Upstream (gw->mock) keepalive pool — RIGHT-SIZED FROM TEST DATA, not arbitrary. The pool
 # must be >= the peak concurrent OUTBOUND conns to the mock so they are reused, not closed and
 # reopened (socket churn). Peak TOTAL established conns on the box was ~1800 (550 non-SSE at
-# c1600; inbound + outbound + local PG/redis/nats), so the outbound share is well under that —
-# 2000 covers the worst case with headroom. There is ONE upstream host (the mock), so the two
-# caps gate the same pool; both = 2000. (Was 10000/5000 — 2.5-5x over-provisioned. The gateway
-# code default per-host is 500, which can churn at c1600, so we keep an explicit, data-backed
-# value instead of the default.)
-nexus_upstream_max_idle_conns: 2000
+# c1600; inbound + outbound + local PG/redis/nats), so the outbound share is well under that.
+# PER_HOST = 2000 is the effective cap for the single mock host (covers the ~1800 peak with
+# headroom); the total pool = 5000 keeps the conventional total >= per-host with extra room.
+# (Was 10000/5000 — over-provisioned; the gateway code default per-host 500 can churn at c1600,
+# so we keep an explicit, data-backed value instead of the default.)
+nexus_upstream_max_idle_conns: 5000
 nexus_upstream_max_idle_conns_per_host: 2000
 
 # Not in the code-default set — keep. On-disk spill spool (no-loss overflow target) + frame:
