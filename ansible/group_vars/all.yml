@@ -42,7 +42,7 @@ ports:
 # --- Nexus tuning ---
 # Most perf env vars are now SHIPPED AS CODE DEFAULTS by the gateway, and the default IS the
 # rig's optimal value, so they are no longer set here — a stock deploy is zero perf-config.
-# Dropped (see ENV-NOW-DEFAULTED.md for the full list + revert values): cgo_scan_limit (auto),
+# Dropped (see docs/ENV-NOW-DEFAULTED.md for the full list + revert values): cgo_scan_limit (auto),
 # audit_loss_mode (spill), audit_codec (s2), lazy_canonical (on), audit_wire (binary),
 # events_max_bytes (auto = 15% RAM), quota/credstats_write_behind (on), audit_max_queued_records
 # (now the 10000 code default). What remains is GOMEMLIMIT (must be explicit on bare EC2), the

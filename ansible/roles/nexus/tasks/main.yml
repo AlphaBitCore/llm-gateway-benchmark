@@ -339,7 +339,7 @@
       # (shared secrets live in /etc/nexus/secrets.env, generated below)
       # --- tuning: most perf env is now a CODE DEFAULT in the gateway (and the default IS
       # the rig's optimal), so it's dropped here — a stock deploy is zero perf-config. Removed
-      # (see ENV-NOW-DEFAULTED.md): NEXUS_CGO_SCAN_LIMIT, AI_GATEWAY_AUDIT_LOSS_MODE,
+      # (see docs/ENV-NOW-DEFAULTED.md): NEXUS_CGO_SCAN_LIMIT, AI_GATEWAY_AUDIT_LOSS_MODE,
       # AI_GATEWAY_AUDIT_CODEC, NEXUS_LAZY_CANONICAL, NEXUS_AUDIT_WIRE, NEXUS_EVENTS_MAX_BYTES
       # (auto = 15% RAM), NEXUS_QUOTA_WRITE_BEHIND, NEXUS_CREDSTATS_WRITE_BEHIND,
       # AI_GATEWAY_AUDIT_MAX_QUEUED_RECORDS (10000). GOMEMLIMIT stays explicit (drop-in above)
