@@ -279,7 +279,8 @@ Set these inline (they win over `bench.env`) or edit `bench.env`:
 |------|-------------|---------|
 | `GATEWAYS` | which gateways to drive | `GATEWAYS="nexus bifrost litellm kong portkey tensorzero"` |
 | `STAGES` | **the load / concurrency** (see below) | `STAGES="200:60s"` |
-| `PROFILE` | request shape — the prompt-size tier (run them all; see below) | `PROFILE=nonstream-550` |
+| `PROFILE` | request shape — a bundled tier name **or a path to an external profile JSON** (run them all; see below) | `PROFILE=nonstream-550` |
+| `PROFILE_DIR` | directory the tier suite reads profiles from (default `scripts/bench/profiles/`) — point it at your own set | `PROFILE_DIR=/my/profiles` |
 | `NEXUS_HOOKS` | nexus content hooks `off`/`on` (the headline comparison) | `NEXUS_HOOKS=on` |
 | `NEXUS_AUDIT_BODIES` | `on` = the audit stores the full request+response **bodies** (the real prompt + completion) into `traffic_event_payload`, not just metadata (timestamp/model/tokens/latency/status). Bodies cost more (≈50 KB/request to copy+store), so `off` is the light default — turn `on` for the maximal "lossless even with full payloads" proof. | `NEXUS_AUDIT_BODIES=on` |
 | `NEXUS_PREFILTER` | nexus lever-#1 raw-body prefilter `on`/`off`/unset | `NEXUS_PREFILTER=on` |
@@ -300,6 +301,26 @@ public results.
 | `nonstream` / `stream` | ~12.5k / 64 | long-context / RAG | **large-body path** (JSON-parse / forward bound) |
 
 (`nonstream-*` = non-SSE → reports RPS; `stream-*` = SSE → reports TTFT.)
+
+**Custom / external profiles.** `PROFILE` accepts EITHER a bundled tier name (resolved to
+`scripts/bench/profiles/<name>.json`) **OR a direct path to any profile JSON** you supply —
+so you can benchmark your own request shape without editing the repo:
+
+```bash
+PROFILE=/abs/path/my.json scripts/bench/run.sh          # one run with an external profile
+```
+
+To point the **whole tier suite** at an external directory of same-named tier files
+(`nonstream-128.json`, `stream-550.json`, …), set `PROFILE_DIR` (it defaults to the bundled
+`scripts/bench/profiles/`); `run-tiers.sh` inherits it for every tier:
+
+```bash
+PROFILE_DIR=/my/profiles GATEWAY=bifrost scripts/bench/run-tiers.sh
+```
+
+Existing `PROFILE=<name>` usage is unchanged. The profile JSON format is the bundled files in
+`scripts/bench/profiles/`; the load generator itself is the standalone OSS **`nexus-loadtest`**
+(its own repo — see its README/DESIGN for the schema and CLI).
 
 ### `STAGES` — the concurrency / load control
 
@@ -565,7 +586,8 @@ Read by every `scripts/bench/*.sh`. Set inline (`STAGES=… GATEWAYS=… ./bench
 |----------|---------|------------------|
 | `GATEWAYS` | `nexus bifrost` | which gateways to drive (space-separated) |
 | `STAGES` | `50:30s,100:30s,200:30s,400:30s,800:60s` | **load/concurrency** — closed `N:dur`, open `@rate:dur`, ramp `@from-to:dur`. Tier-aware ladder + per-stage timing → §5 |
-| `PROFILE` | `nonstream-550` | request shape / prompt-size tier — 6 tiers, run them all → §5 |
+| `PROFILE` | `nonstream-550` | request shape — bundled tier name **or a path to an external profile JSON** — 6 tiers, run them all → §5 |
+| `PROFILE_DIR` | `scripts/bench/profiles/` | directory the tier suite reads profiles from — point at your own set |
 | `RUN_ID` | timestamp | label for this run's output dir + compare |
 | `NEXUS_HOOKS` | `off` | nexus content hooks `off`/`on` |
 | `NEXUS_AUDIT_BODIES` | `off` | nexus full request/response body capture `off`/`on` |

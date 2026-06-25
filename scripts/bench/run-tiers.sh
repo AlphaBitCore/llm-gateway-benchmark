@@ -7,6 +7,9 @@
 #   GATEWAY=bifrost scripts/bench/run-tiers.sh
 #   GATEWAY=nexus   scripts/bench/run-tiers.sh                 # full nexus matrix (see below)
 #   GATEWAY=bifrost OPENLOOP_128=1 scripts/bench/run-tiers.sh
+#   PROFILE_DIR=/my/profiles GATEWAY=bifrost scripts/bench/run-tiers.sh   # external profile dir
+#                                                            (same-named tier files; default
+#                                                             is the bundled bench/profiles/)
 #
 # Tiers (industry-standard shapes): 128 (NVIDIA/vLLM) routing-core · 550 (LLMPerf) chat ·
 # 12.5k long-ctx — each in non-SSE (throughput) and SSE (TTFT) form = 6 tiers.
