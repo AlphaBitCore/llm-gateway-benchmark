@@ -11,9 +11,18 @@ set -euo pipefail
 load_env
 
 RUN="${RUN_ID:-$(date +%Y%m%dT%H%M%SZ)}"
-profile_local="$BENCH_DIR/profiles/${PROFILE:-nonstream}.json"
-[ -f "$profile_local" ] || die "profile not found: $profile_local"
-remote_profile="/tmp/bench-profile-${PROFILE}.json"
+# PROFILE may be EITHER a bare name (resolved to <PROFILE_DIR>/<name>.json) OR a
+# direct path to any external profile JSON. PROFILE_DIR (default the bundled
+# bench/profiles) lets the whole tier suite point at an external directory.
+PROFILE_DIR="${PROFILE_DIR:-$BENCH_DIR/profiles}"
+if [ -f "${PROFILE:-}" ]; then
+  profile_local="$PROFILE"                         # external path, used as-is
+else
+  profile_local="$PROFILE_DIR/${PROFILE:-nonstream}.json"
+fi
+[ -f "$profile_local" ] || die "profile not found: $profile_local (PROFILE='${PROFILE:-}', PROFILE_DIR='$PROFILE_DIR')"
+# basename keeps the remote path slash-free whether PROFILE was a name or a path.
+remote_profile="/tmp/bench-profile-$(basename "$profile_local")"
 
 inf "run-id $RUN  profile=$PROFILE  stages=$STAGES  hooks=${NEXUS_HOOKS:-off}"
 push loadtest "$profile_local" "$remote_profile"
