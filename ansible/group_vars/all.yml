@@ -77,9 +77,10 @@ nexus_upstream_max_idle_conns_per_host: 5000
 # + nats 17GiB > 30GiB box). Capping the stream keeps nats bounded (~9GiB at 4GB); overflow
 # spills to the on-disk spool (loss_mode=spill) instead of ballooning RAM.
 # Computed as a PERCENT of box RAM (from ansible_memtotal_mb) so it auto-scales with the
-# instance — never hardcode a size. ~13% of a 32G box ≈ 4GB (the validated value). Set
-# nexus_events_max_bytes to override with a literal (e.g. "4GB").
-nexus_events_max_bytes_pct: 13
+# instance — never hardcode a size. Rendered as whole GB; ~15% of a 32G box ≈ 4GB (the
+# validated value), scaling up on bigger instances. Set nexus_events_max_bytes to override
+# with a literal (e.g. "4GB").
+nexus_events_max_bytes_pct: 15
 # Hub disk-write path: COPY->staging->INSERT…SELECT ON CONFLICT (tighter WAL, less
 # server CPU) with a large drain batch it amortizes over. Needs inline_*_body as BYTEA
 # (the seed schema provides it); any COPY error falls back to per-item pgx.Batch.
