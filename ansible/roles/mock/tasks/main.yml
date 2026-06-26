@@ -62,6 +62,13 @@
     state: started
     daemon_reload: true
 
+# Apply a changed unit/binary NOW (run the "restart mock" handler before the smoke).
+# Without this the handler fires only at end-of-play, so on a config change (e.g. adding
+# --model-prefix) `state: started` is a no-op and the smoke below validates the STALE
+# process — and if the smoke then fails, the handler never runs at all (play aborts).
+- name: Apply pending mock restart before smoke
+  ansible.builtin.meta: flush_handlers
+
 - name: Wait for mock to listen
   ansible.builtin.wait_for:
     port: "{{ mock_port }}"
