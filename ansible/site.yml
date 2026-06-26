@@ -7,6 +7,41 @@
 # Every host gets `common` (kernel/fd tuning + Go + base). Each gateway box also
 # gets `datastore` (host-native PostgreSQL + Redis, standardized). Then its role.
 
+# Disk-perf gate (runs FIRST). The bench writes heavily to disk (audit BYTEA + NATS jetstream
+# + spill spool + PG WAL), so the gp3 root volumes MUST run at the provisioned throughput, not
+# the 125 MiB/s gp3 default. CloudFormation can only set size + IOPS at launch (the EC2 Ebs
+# schema has no Throughput property), so deploy.sh reconciles throughput afterwards via
+# scripts/set-ebs-throughput.sh. A box brought up ANOTHER way (the DeployNexus toggle, an
+# Ansible-only run) skips that — so reconcile it here too. The bench boxes' SSM-only IAM role
+# can't modify their own volume, so this runs on the ANSIBLE CONTROLLER (the control box's
+# ControlRole, or your laptop's creds). Idempotent (skips volumes already at target) and
+# non-fatal (warns rather than blocking provisioning if the controller has no AWS creds).
+- name: Ensure gp3 root-volume throughput (disk must not be the bottleneck)
+  hosts: all
+  gather_facts: false
+  run_once: true
+  tags: [always]
+  tasks:
+    - name: Reconcile EBS throughput on the stack's boxes (from the controller's AWS creds)
+      delegate_to: localhost
+      ansible.builtin.command:
+        cmd: >-
+          {{ playbook_dir }}/../scripts/set-ebs-throughput.sh
+          {{ bench_stack }} {{ bench_volume_throughput }}
+      register: _ebs
+      changed_when: "' -> ' in (_ebs.stdout | default(''))"
+      failed_when: false
+    - name: EBS throughput reconcile output
+      delegate_to: localhost
+      ansible.builtin.debug: { var: _ebs.stdout_lines }
+    - name: Warn if the EBS reconcile could not run (no AWS creds on the controller?)
+      delegate_to: localhost
+      ansible.builtin.debug:
+        msg: >-
+          ⚠ EBS throughput reconcile returned rc={{ _ebs.rc }} — the root volumes may be at the
+          slow gp3 default; run scripts/set-ebs-throughput.sh from a host with AWS credentials.
+      when: (_ebs.rc | default(0)) | int != 0
+
 - name: Base tuning + toolchain (all hosts)
   hosts: all
   become: true

@@ -19,6 +19,14 @@ node_major: "22"            # Portkey gateway
 postgres_major: "16"
 redis_pkg: "redis6"          # AL2023 package name
 
+# --- Disk (gp3 root volume throughput) ---
+# site.yml's disk-perf gate reconciles every stack box's gp3 root volume to this throughput
+# (MiB/s) from the Ansible controller, since CFN can't set gp3 throughput at launch. bench_stack
+# is the CloudFormation stack the boxes belong to (both the ABC and itech rigs use gw-bench);
+# override with -e bench_stack=<name> for a differently-named stack.
+bench_stack: gw-bench
+bench_volume_throughput: 1000
+
 # --- Shared mock upstream ---
 # The gateways forward here. Set mock_host to the mock box's PRIVATE IP
 # (scripts/gen-inventory.sh fills this from the CloudFormation MockPrivateIp output).
