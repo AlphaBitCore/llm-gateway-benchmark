@@ -58,6 +58,12 @@ RAMP_BIG="50:30s,100:30s,200:60s,400:60s,800:60s"
 
 _one() {  # <run-id> <profile> <stages> <hooks|_> <bodies|_>
   local rid="$1" profile="$2" stages="$3" hk="$4" bd="$5"
+  # Resume: skip a cycle that already has a report (so a re-run after an interruption picks up
+  # where it left off instead of repeating finished cycles). Delete results/<rid> to force one.
+  if [ -f "$ROOT/results/$rid/report.md" ]; then
+    echo ">> $rid already done (results/$rid/report.md) — skip"
+    return 0
+  fi
   local args=(RUN_ID="$rid" GATEWAY="$GW" PROFILE="$profile" STAGES="$stages")
   [ "$hk" != "_" ] && args+=(NEXUS_HOOKS="$hk")
   [ "$bd" != "_" ] && args+=(NEXUS_AUDIT_BODIES="$bd")

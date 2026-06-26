@@ -20,11 +20,19 @@ base="$ROOT/${LOCAL_OUT:-results}"
 # also recovers). Verifies a summary-*.json actually landed before declaring success.
 pull_run() {
   local run="$1"; local dst="$base/$run" i
+  # Already pulled? Use the local copy (e.g. COMPARE of an earlier run) — don't re-pull.
+  ls "$dst"/*/summary-*.json >/dev/null 2>&1 && return 0
   mkdir -p "$dst"
   inf "pulling $run from loadtest box"
   for i in 1 2 3; do
     if on loadtest "cd '$REMOTE_OUT/$run' 2>/dev/null && tar czf - ." 2>/dev/null | tar xzf - -C "$dst" 2>/dev/null; then
-      ls "$dst"/*/summary-*.json >/dev/null 2>&1 && return 0
+      if ls "$dst"/*/summary-*.json >/dev/null 2>&1; then
+        # Pulled OK → free the loadtest box's copy. The per-request JSONL spool is huge
+        # (GBs per high-RPS run); without this it accumulates and fills the box's disk,
+        # which fails later runs. The control box now holds the results.
+        on loadtest "rm -rf '$REMOTE_OUT/$run'" 2>/dev/null || warn "  couldn't free remote $REMOTE_OUT/$run (disk may fill)"
+        return 0
+      fi
     fi
     sleep 2
   done

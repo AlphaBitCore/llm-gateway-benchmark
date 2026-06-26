@@ -23,6 +23,14 @@ REGION="${REGION:-us-east-1}"
 command -v ansible-galaxy >/dev/null || { echo "ansible-core not found — the control box UserData installs it; wait for cloud-init or: sudo dnf -y install ansible-core" >&2; exit 1; }
 [ -f "$HOME/.ssh/id_ed25519" ] || { echo "no ~/.ssh/id_ed25519 — run scripts/control-ssh-setup.sh first (from a machine with AWS creds) so this box's key is generated + authorized" >&2; exit 1; }
 
+# Long benchmark runs are launched detached (nohup … &). On systemd, when your LAST SSH
+# session closes, logind tears down the user slice and STOPS user@<uid>.service — killing even
+# nohup'd processes (nohup only blocks SIGHUP, not the slice teardown). Enable lingering so the
+# user manager persists after logout and a detached run survives. Without this, a multi-hour
+# run-tiers gets silently killed the moment you disconnect.
+echo "→ enabling user lingering (so detached benchmark runs survive SSH logout)…"
+sudo loginctl enable-linger "$(id -un)" 2>/dev/null || echo "  ! could not enable-linger (need sudo) — long runs may die on logout; run: sudo loginctl enable-linger $(id -un)"
+
 echo "→ installing pinned Ansible collections (AL2023 ansible-core 2.15-compatible)…"
 ansible-galaxy collection install -r "$ROOT/ansible/requirements.yml"
 
