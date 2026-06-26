@@ -74,6 +74,15 @@
       bind_address = "0.0.0.0:{{ ports.tensorzero }}"
       [gateway.observability]
       enabled = true
+      # Batch the ClickHouse writes (async, flushed every 500ms or 1000 rows). Without this
+      # TensorZero does a SYNCHRONOUS single-row insert per request — ClickHouse's worst case
+      # (one part per row + constant merges), which blocked the gateway and cut throughput ~5x
+      # (8.2k -> 1.7k RPS, 50ms -> 220ms) while the box sat ~half idle. Batched = ~0% throughput
+      # cost, still lossless. Measured: 1,679 -> 8,217 RPS at c400, back to the observability-off level.
+      [gateway.observability.batch_writes]
+      enabled = true
+      flush_interval_ms = 500
+      max_rows = 1000
 
       [models."{{ mock_model }}"]
       routing = ["mock"]
