@@ -255,6 +255,21 @@
       }
   notify: restart nginx
 
+# Raise the NATS server max_payload so the 4 MB audit frame (group_vars
+# nexus_audit_frame_max_bytes) isn't rejected — the gateway publishes a frame as ONE NATS message
+# and the server default is 1 MB. The hub consumer and the NEXUS_EVENTS stream inherit this server
+# limit, so this one setting covers publish + consume; nats-server is started with -c below.
+- name: NATS config dir
+  ansible.builtin.file: { path: /etc/nats, state: directory, mode: "0755" }
+
+- name: NATS server config (max_payload for the 4 MB audit frame)
+  ansible.builtin.copy:
+    dest: /etc/nats/nats.conf
+    mode: "0644"
+    content: |
+      max_payload: {{ nexus_nats_max_payload }}
+  notify: restart nats
+
 - name: systemd units (nats, hub, control-plane, ai-gateway)
   ansible.builtin.copy:
     dest: "/etc/systemd/system/{{ item.name }}.service"
@@ -275,7 +290,7 @@
       [Install]
       WantedBy=multi-user.target
   loop:
-    - { name: nats,                exec: "/usr/local/bin/nats-server -js -sd /var/lib/nats" }
+    - { name: nats,                exec: "/usr/local/bin/nats-server -js -sd /var/lib/nats -c /etc/nats/nats.conf" }
     - { name: nexus-hub,           exec: "/usr/local/bin/nexus-hub" }
     - { name: nexus-control-plane, exec: "/usr/local/bin/nexus-control-plane" }
     - { name: nexus-ai-gateway,    exec: "/usr/local/bin/nexus-ai-gateway" }
@@ -380,7 +395,8 @@
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS={{ nexus_upstream_max_idle_conns }}
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS_PER_HOST={{ nexus_upstream_max_idle_conns_per_host }}
       # On-disk spill spool (no-loss overflow target) + single-audit-frame bound — not code
-      # defaults, kept:
+      # defaults, kept. The 4 MB frame is published as one NATS message, so it is paired with the
+      # raised NATS max_payload (nats.conf above); the hub/stream inherit that server limit.
       AI_GATEWAY_AUDIT_SPOOL_DIR={{ nexus_audit_spool_dir }}
       AI_GATEWAY_AUDIT_SPOOL_MAX_TOTAL_MB={{ nexus_audit_spool_max_total_mb }}
       NEXUS_AUDIT_FRAME_MAX_BYTES={{ nexus_audit_frame_max_bytes }}
