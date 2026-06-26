@@ -99,13 +99,16 @@ nexus_upstream_max_idle_conns_per_host: 2000
 # Not in the code-default set — keep. On-disk spill spool (no-loss overflow target) + frame:
 nexus_audit_spool_dir: "/var/lib/nexus/audit-spool"
 nexus_audit_spool_max_total_mb: 51200    # 50 GiB on-disk spill buffer
-# 4 MB audit frame (16× the old 256 KB) → ~16× fewer NATS publishes on the audit path, matching the
-# historical perf-box config. The gateway publishes a frame as ONE NATS message, so this REQUIRES
-# the NATS server max_payload below to exceed it (server default is 1 MB → a 4 MB frame is rejected).
-# The hub consumer + NEXUS_EVENTS stream inherit the server's max_payload, so only these two move
-# together — no separate hub change. (Verify post-deploy: `nats stream info NEXUS_EVENTS`.)
-nexus_audit_frame_max_bytes: 4000000
-nexus_nats_max_payload: "8MB"     # NATS server max message size; headroom over the 4 MB frame
+# 256 KB audit frame. Small frames publish OFTEN → drain the gw's bounded audit queue fast → fewest
+# drops (drops are RPS-driven; a 4 MB frame measured ~5× more loss at the worst tier — 12.4% vs
+# 2.6%). Also < NATS's 1 MB default max_payload, so the nats.conf override below is now unused.
+nexus_audit_frame_max_bytes: 262144
+nexus_nats_max_payload: "8MB"     # UNUSED now the frame is < 1 MB; kept only to avoid a nats restart
+                                  # (removing nats.conf wipes the memory stream) — drop in a cleanup pass
+# Gateway bounded in-heap audit queue (records). Bigger = absorbs more high-RPS burst before it
+# starts dropping. Restored to the historical 100k — the code default 10k dropped ~5× more at the
+# worst tier (high-RPS bodies-on). Cheap: records are small (a few KB), so 100k ≈ tens–hundreds MB.
+nexus_audit_max_queued_records: 100000
 # Hub disk-write path: COPY->staging->INSERT…SELECT ON CONFLICT (tighter WAL, less server CPU)
 # with a large drain batch it amortizes over (any COPY error falls back to per-item pgx.Batch).
 nexus_hub_traffic_copy: "1"
