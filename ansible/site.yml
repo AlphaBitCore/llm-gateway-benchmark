@@ -67,21 +67,24 @@
   hosts: bifrost
   become: true
   roles:
-    - { role: datastore, tags: [bifrost] }
+    # Bifrost uses PG (config + logs); its Redis vector_store is disabled → skip Redis.
+    - { role: datastore, datastore_redis: false, tags: [bifrost] }
     - { role: bifrost,   tags: [bifrost] }
 
 - name: LiteLLM proxy (Python)
   hosts: litellm
   become: true
   roles:
-    - { role: datastore, tags: [litellm] }
+    # LiteLLM uses Redis (response cache); no DATABASE_URL on the hot path → skip PG.
+    - { role: datastore, datastore_pg: false, tags: [litellm] }
     - { role: litellm,   tags: [litellm] }
 
 - name: Kong AI Gateway (Lua/OpenResty)
   hosts: kong
   become: true
   roles:
-    - { role: datastore, tags: [kong] }
+    # Kong uses PG (DB-mode: routes/plugins/config); no Redis plugin → skip Redis.
+    - { role: datastore, datastore_redis: false, tags: [kong] }
     - { role: kong,      tags: [kong] }
 
 - name: Portkey gateway (Node)
