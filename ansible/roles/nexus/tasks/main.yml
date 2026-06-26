@@ -268,7 +268,11 @@
     mode: "0644"
     content: |
       max_payload: {{ nexus_nats_max_payload }}
-  notify: restart nats
+  # Restarting nats wipes the MEMORY-backed NEXUS_EVENTS stream, so the nexus services must restart
+  # right after to re-ensure it (handler order guarantees nats first — see handlers/main.yml).
+  notify:
+    - restart nats
+    - restart nexus services
 
 - name: systemd units (nats, hub, control-plane, ai-gateway)
   ansible.builtin.copy:
