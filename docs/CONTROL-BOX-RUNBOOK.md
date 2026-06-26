@@ -147,6 +147,8 @@ to run), don't keep all six up. `scripts/gateway.sh` manages a single gateway bo
 lifecycle — **stack create/terminate + Ansible provision + refreshing the control box's
 inventory, bench targets, and passwordless SSH** — so after it returns, step 3 just works.
 
+The common move — finish one gateway, start the next — is one command:
+
 ```bash
 cd ~/llm-gateway-benchmark
 scripts/gateway.sh swap bifrost litellm      # terminate bifrost, then create + provision litellm
@@ -158,14 +160,35 @@ Then benchmark the new one exactly as in step 3:
 nohup env GATEWAY=litellm scripts/bench/run-tiers.sh > ~/litellm-tiers.log 2>&1 &
 ```
 
-All the commands (gw ∈ `nexus bifrost litellm kong portkey tensorzero`):
+All the commands (gw ∈ `nexus bifrost litellm kong portkey tensorzero`) — one example each:
+
+```bash
+cd ~/llm-gateway-benchmark
+
+# DOWN one box — CFN-terminate it; frees its vCPU + cost (do this before bringing another up)
+scripts/gateway.sh down bifrost
+
+# UP one box — CFN-create it (if absent) + provision (common + datastore + role); also refreshes
+# the control box's inventory / bench targets / passwordless SSH so step 3 just works
+scripts/gateway.sh up litellm
+
+# REDEPLOY one box — re-apply STACK + ANSIBLE in place, without terminating: pushes updated
+# template / role / artifacts (e.g. a fresh gateway binary or config) to an already-up box
+scripts/gateway.sh redeploy nexus
+
+# REBUILD one box — terminate and recreate it FRESH, then provision (clean slate from scratch)
+scripts/gateway.sh rebuild kong
+
+# SWAP — down <old> then up <new> in one go (finish one gateway, start the next)
+scripts/gateway.sh swap bifrost litellm
+```
 
 | command | what it does |
 |---|---|
-| `gateway.sh up <gw>` | CFN-create the box (if absent) + provision it |
 | `gateway.sh down <gw>` | CFN-**terminate** the box → frees its vCPU + cost |
-| `gateway.sh redeploy <gw>` | re-apply **stack + Ansible** in place (push updated template / role / artifacts to an already-up box) |
-| `gateway.sh rebuild <gw>` | terminate + recreate **fresh**, then provision (clean slate) |
+| `gateway.sh up <gw>` | CFN-create the box (if absent) + provision it |
+| `gateway.sh redeploy <gw>` | re-apply **stack + Ansible** in place (push updated template / role / artifacts to an already-up box; no terminate) |
+| `gateway.sh rebuild <gw>` | **terminate + recreate fresh**, then provision (clean slate) |
 | `gateway.sh swap <old> <new>` | `down <old>` then `up <new>` |
 
 > Every command ends by re-running `control-ssh-setup.sh` + `gen-inventory.sh`, so the new

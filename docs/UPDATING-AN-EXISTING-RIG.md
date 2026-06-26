@@ -75,6 +75,18 @@ After a CFN update that **adds or removes boxes**, refresh the control box's vie
 scripts/control-ssh-setup.sh && scripts/control-bootstrap.sh
 ```
 
+> ⚠️ **A full-template re-apply on a long-lived stack can try to REPLACE running instances —
+> and a change set does not always predict it.** On one rig, re-applying the template (intending
+> only an IAM tweak) made CFN attempt to replace every gateway box; the replacements landed in an
+> AZ where the instance type is no longer offered, so the update failed and rolled back — which,
+> by luck, preserved the running boxes. A replacement that *succeeds* would silently destroy a
+> box's provisioned state (and any in-flight benchmark). So: **do not full-re-apply a stack whose
+> boxes hold state you can't lose (e.g. mid-benchmark).** Prefer per-box `scripts/gateway.sh`
+> (`redeploy`/`rebuild` touch only one box) or targeted Ansible. For an unavoidable IAM-only fix
+> on such a stack, your safest options are to do it when the boxes are idle/expendable, or run the
+> affected tooling from a laptop with admin creds instead (e.g. `gateway.sh` works off-box with
+> `KEY_FILE` set, so the control box's IAM never needs upgrading).
+
 ---
 
 ## Special case: enabling `scripts/gateway.sh` on a pre-existing rig
