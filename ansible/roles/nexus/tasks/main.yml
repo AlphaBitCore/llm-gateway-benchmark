@@ -281,27 +281,39 @@
     - { name: nexus-ai-gateway,    exec: "/usr/local/bin/nexus-ai-gateway" }
   notify: reload systemd
 
-# GOMEMLIMIT soft cap for the ai-gateway ONLY. At high SSE concurrency with ~50KB bodies
-# (the 12k tier, ×2 with audit bodies-on) the Go heap can grow until the OOM killer kills
-# the gateway — observed: gw RES → ~30G → OOM @ high-concurrency SSE → connections RST →
-# 0% ok. GOMEMLIMIT makes the GC tighten as the heap nears the limit so it NEVER OOMs
-# (trades a little CPU for hard safety). This is the production AMI first-boot setting; the
-# bench AMI lacks it, so set it here. ai-gateway only (not hub/control-plane) so the three
-# Go services don't oversubscribe the box's RAM.
-- name: ai-gateway systemd drop-in dir
-  ansible.builtin.file: { path: /etc/systemd/system/nexus-ai-gateway.service.d, state: directory, mode: "0755" }
+# GOMEMLIMIT soft cap for EVERY co-located Go service (ai-gateway, hub, nats, control-plane).
+# Bare EC2 has no cgroup memory cap, so a Go service auto-detects no limit and its heap can grow
+# until the OOM killer kills it — observed: ai-gateway RES → ~30G → OOM @ high-concurrency SSE
+# (~50KB bodies, 12k tier ×2 with bodies-on) → connections RST → 0% ok; and the hub has OOM'd in
+# prod on a connectrpc alloc spike. An explicit GOMEMLIMIT makes the GC tighten as the heap nears
+# the cap so the process NEVER OOMs (trades a little CPU for safety). Each is a PERCENT of box RAM
+# (auto-scales with the instance); the percents are budgeted in group_vars so the four soft caps
+# don't oversubscribe. NOTE: this is a safety cap — a service that genuinely runs away still needs
+# its root cause fixed in code.
+- name: systemd drop-in dirs for the co-located Go services
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d"
+    state: directory
+    mode: "0755"
+  loop: [nexus-ai-gateway, nexus-hub, nats, nexus-control-plane]
 
-- name: GOMEMLIMIT drop-in for ai-gateway (GC tightens before OOM instead of being killed)
+- name: GOMEMLIMIT drop-in per Go service (GC tightens before OOM instead of being killed)
   ansible.builtin.copy:
-    dest: /etc/systemd/system/nexus-ai-gateway.service.d/gomemlimit.conf
+    dest: "/etc/systemd/system/{{ item.unit }}.service.d/gomemlimit.conf"
     mode: "0644"
     content: |
       [Service]
       # computed from the box's RAM (ansible_memtotal_mb) so it auto-scales with the instance
-      Environment=GOMEMLIMIT={{ nexus_gomemlimit | default((ansible_memtotal_mb * nexus_gomemlimit_pct // 100) ~ 'MiB', true) }}
+      Environment=GOMEMLIMIT={{ item.limit }}
+  loop:
+    - { unit: nexus-ai-gateway,    limit: "{{ nexus_gomemlimit | default((ansible_memtotal_mb * nexus_gomemlimit_pct // 100) ~ 'MiB', true) }}" }
+    - { unit: nexus-hub,           limit: "{{ (ansible_memtotal_mb * nexus_hub_gomemlimit_pct // 100) ~ 'MiB' }}" }
+    - { unit: nats,                limit: "{{ (ansible_memtotal_mb * nexus_nats_gomemlimit_pct // 100) ~ 'MiB' }}" }
+    - { unit: nexus-control-plane, limit: "{{ (ansible_memtotal_mb * nexus_cp_gomemlimit_pct // 100) ~ 'MiB' }}" }
+  loop_control: { label: "{{ item.unit }} → {{ item.limit }}" }
   notify:
     - reload systemd
-    - restart nexus services
+    - restart go services
 
 # (/etc/nexus + secrets.env are created earlier — before the seed — since the
 # bootstrap seed needs ADMIN_KEY_HMAC_SECRET/CREDENTIAL_ENCRYPTION_KEY to match the

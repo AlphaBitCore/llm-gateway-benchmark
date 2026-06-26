@@ -55,8 +55,18 @@ ports:
 # limit, but a bare EC2 host has no cgroup cap so auto-detect finds nothing. PERCENT of box RAM
 # (from ansible_memtotal_mb) so it auto-scales with the instance — never hardcode. ~70% of a
 # 32G c6i.4xlarge ≈ 22GiB; the GC tightens near it so the gw never OOMs at high SSE concurrency
-# / ~50KB bodies. Set nexus_gomemlimit to override with a literal (e.g. "20GiB").
+# / ~50KB bodies. Set nexus_gomemlimit to override ai-gateway with a literal (e.g. "20GiB").
 nexus_gomemlimit_pct: 70
+# EVERY co-located Go service on the nexus box (ai-gateway, hub, nats, control-plane) needs its
+# OWN GOMEMLIMIT — bare EC2 has no cgroup cap, so an uncapped Go heap can grow until the OOM
+# killer kills it (the hub has OOM'd in prod on a connectrpc alloc spike). Each is a PERCENT of
+# box RAM (auto-scales with the instance) — never hardcode. Budgeted so the four soft caps don't
+# oversubscribe: ai 70 + hub 12 + nats 5 + cp 4 = 91%, leaving ~9% for PG/Redis/OS. The small
+# services' caps are safety ceilings (well above their <1G normal use); they only bind, tightening
+# GC, when a service runs away — the real fix for a runaway is in that service's code.
+nexus_hub_gomemlimit_pct: 12
+nexus_nats_gomemlimit_pct: 5
+nexus_cp_gomemlimit_pct: 4
 
 # Upstream (gw->mock) keepalive pool — RIGHT-SIZED FROM TEST DATA, not arbitrary. The pool
 # must be >= the peak concurrent OUTBOUND conns to the mock so they are reused, not closed and

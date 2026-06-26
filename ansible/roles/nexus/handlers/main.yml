@@ -12,3 +12,10 @@
 - name: restart nexus services
   ansible.builtin.systemd: { name: "{{ item }}", state: restarted, daemon_reload: true }
   loop: [nexus-hub, nexus-control-plane, nexus-ai-gateway]
+
+# Restart ALL the co-located Go services, INCLUDING nats — used by the GOMEMLIMIT drop-ins
+# (a systemd Environment= change only takes effect on a restart). Separate from "restart nexus
+# services" so an unrelated nexus.env change doesn't needlessly bounce the nats message bus.
+- name: restart go services
+  ansible.builtin.systemd: { name: "{{ item }}", state: restarted, daemon_reload: true }
+  loop: [nats, nexus-hub, nexus-control-plane, nexus-ai-gateway]
