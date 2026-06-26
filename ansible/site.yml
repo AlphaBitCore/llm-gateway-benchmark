@@ -87,9 +87,11 @@
 - name: Portkey gateway (Node)
   hosts: portkey
   become: true
+  # No datastore role: the OSS Portkey gateway is stateless (header-routed, cache off) and
+  # never touches PG/Redis, so installing them was idle overhead. Documented exception to the
+  # standardized-datastore parity — it cannot affect Portkey's numbers since it doesn't use them.
   roles:
-    - { role: datastore, tags: [portkey] }
-    - { role: portkey,   tags: [portkey] }
+    - { role: portkey, tags: [portkey] }
 
 - name: TensorZero gateway (Rust)
   hosts: tensorzero

@@ -2,8 +2,9 @@
 # Portkey Gateway (Node/TypeScript, Hono) host-native → mock.
 # Portkey routes per-request via headers (x-portkey-provider + custom host), so the
 # upstream is set by the loadtest's request headers (see loadtest role / README),
-# not a static config file. PG/Redis are installed for parity but the OSS gateway
-# is largely stateless (no DB required for plain proxying) — noted honestly.
+# not a static config file. No PG/Redis: the OSS gateway is stateless (header-routed,
+# cache off, no DB), so the datastore role is intentionally NOT applied to this host
+# (see site.yml) — installing idle PG/Redis bought nothing. Runs multi-core via PM2.
 
 # AL2023 has no nodejs dnf modules and its default nodejs is 18 (too old for the
 # Portkey build); install the nodejs22 package explicitly and make it the default,
