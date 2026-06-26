@@ -145,15 +145,29 @@
     status_code: [201, 409]
   notify: restart kong
 
+# Apply the pending `restart kong` NOW (before the smoke). A route/plugin created via the
+# Admin API only becomes live once the proxy worker rebuilds its router — on a just-started
+# Kong that lagged behind the smoke's short retry window, so the first deploy 404'd with
+# "no Route matched" even though the config was correct in PG. Restarting forces an immediate
+# rebuild from PG, so the route is live before we smoke (mirrors the mock/portkey roles).
+- name: Apply the pending Kong restart so the new route/plugin are live before the smoke
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for Kong proxy port (after the restart)
+  ansible.builtin.wait_for: { port: "{{ ports.kong }}", host: 127.0.0.1, timeout: 60 }
+
 - name: Smoke — Kong ai-proxy must hit the mock
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ ports.kong }}/v1/chat/completions"
     method: POST
     body_format: json
     body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_kong" }] }
-    status_code: [200]
+    # tolerate 404 during the brief router-rebuild window so the module doesn't hard-fail
+    # mid-loop; `until` is the real gate (a true 200 with the mock's id). The previous task
+    # had `retries` with NO `until`, so it never actually retried — hence the first-deploy flake.
+    status_code: [200, 404]
     return_content: true
   register: r
-  failed_when: "'chatcmpl-mock' not in (r.content | default(''))"
-  retries: 3
-  delay: 3
+  retries: 6
+  delay: 5
+  until: "r.status == 200 and 'chatcmpl-mock' in (r.content | default(''))"
