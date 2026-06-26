@@ -39,12 +39,21 @@ done < <(aws_ ec2 describe-instances \
 
 rc=0
 for v in "${vols[@]}"; do
-  cur="$(aws_ ec2 describe-volumes --volume-ids "$v" \
-        --query 'Volumes[0].Throughput' --output text 2>/dev/null || echo '?')"
+  read -r cur iops < <(aws_ ec2 describe-volumes --volume-ids "$v" \
+        --query 'Volumes[0].[Throughput,Iops]' --output text 2>/dev/null || echo '? ?')
   if [ "$cur" = "$TPUT" ]; then
     echo "  $v already at ${TPUT} MiB/s — skip"
     continue
   fi
+  # gp3 caps throughput at IOPS/4 (and 1000 MiB/s). A low-IOPS volume — e.g. the control
+  # box's plain gp3 at 3000 IOPS (max 750) — can't take the high target; skip it, not an
+  # error, so a stack with mixed-tier volumes still exits 0.
+  case "$iops" in ''|*[!0-9]*) ;; *)
+    if [ "$((iops / 4))" -lt "$TPUT" ]; then
+      echo "  $v IOPS=$iops caps gp3 throughput at $((iops / 4)) MiB/s < ${TPUT} — skip (plain-gp3 box)"
+      continue
+    fi ;;
+  esac
   if aws_ ec2 modify-volume --volume-id "$v" --throughput "$TPUT" \
        --query 'VolumeModification.ModificationState' --output text >/dev/null 2>&1; then
     echo "  $v  ${cur} -> ${TPUT} MiB/s  (modifying; online, no downtime)"
