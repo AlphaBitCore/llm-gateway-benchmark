@@ -30,7 +30,10 @@ pull_run() {
         # Pulled OK → free the loadtest box's copy. The per-request JSONL spool is huge
         # (GBs per high-RPS run); without this it accumulates and fills the box's disk,
         # which fails later runs. The control box now holds the results.
-        on loadtest "rm -rf '$REMOTE_OUT/$run'" 2>/dev/null || warn "  couldn't free remote $REMOTE_OUT/$run (disk may fill)"
+        # sudo: run.sh creates these dirs with `sudo mkdir`, so they're root-owned and a plain
+        # rm (as ec2-user) can't unlink them from the root-owned parent — leaving the GB-scale
+        # JSONL to fill the loadtest box. ec2-user has passwordless sudo on the rig boxes.
+        on loadtest "sudo rm -rf '$REMOTE_OUT/$run'" 2>/dev/null || warn "  couldn't free remote $REMOTE_OUT/$run (disk may fill)"
         return 0
       fi
     fi
