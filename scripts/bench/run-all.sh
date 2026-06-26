@@ -5,7 +5,7 @@
 # nothing (no IP, no gateway name) is hardcoded here.
 #
 #   scripts/bench/run-all.sh                 # every gateway in the inventory
-#   GATEWAYS="nexus bifrost" scripts/bench/run-all.sh   # only these
+#   GATEWAY="nexus bifrost" scripts/bench/run-all.sh   # only these
 #   REGEN_INVENTORY=1 scripts/bench/run-all.sh          # refresh IPs from CFN first
 set -uo pipefail
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,9 +22,9 @@ INV="${INVENTORY:-$ROOT/ansible/inventory.ini}"
 [ -f "$INV" ] || { echo "no inventory at $INV — run scripts/gen-inventory.sh first (queries the CFN stack)"; exit 1; }
 
 # Discover deployed gateways = inventory groups that exist AND have a host line. Honour an
-# explicit GATEWAYS override, but still filter it to what's actually in the inventory.
+# explicit GATEWAY override, but still filter it to what's actually in the inventory.
 ALL="nexus bifrost litellm kong portkey tensorzero"
-candidates="${GATEWAYS:-$ALL}"
+candidates="${GATEWAY:-$ALL}"
 found=""
 for gw in $candidates; do
   if awk -v g="[$gw]" '$0==g{f=1;next} /^\[/{f=0} f&&NF{print;exit}' "$INV" | grep -q .; then

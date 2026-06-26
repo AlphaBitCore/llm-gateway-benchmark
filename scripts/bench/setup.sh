@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
-# setup.sh — apply the per-run experiment knobs before a benchmark, then verify
-# nexus content-scanning is actually firing. Knobs (all committed + repeatable, no
-# manual box edits): NEXUS_HOOKS=off|on (the 5 built-in content hooks via
-# HookConfig.enabled), NEXUS_AUDIT_BODIES=off|on (ai-gateway full request/response
-# body capture via system_metadata payload_capture.config), NEXUS_PREFILTER=on|off (lever #1 raw-body
-# prefilter). All three land before the single hub→cp→gw restart.
+# setup.sh — apply nexus's per-run experiment knobs before a benchmark, then verify
+# content-scanning is actually firing. Knobs (committed + repeatable, no manual box
+# edits): NEXUS_HOOKS=off|on (the 5 built-in content hooks via HookConfig.enabled) and
+# NEXUS_AUDIT_BODIES=off|on (ai-gateway full request/response body capture via
+# system_metadata payload_capture.config). Both land before the single hub→cp→gw restart.
 #
 # off → HookConfig.enabled=false for the 5 built-in hooks → BuildPipeline returns
 #       nil → zero hooks run (the report's "bare gateway" hot path).
 # on  → HookConfig.enabled=true → the built-in content hooks scan every request.
 #
-# MANDATORY GATE (VERIFY_NEXUS_SCAN=1, default; runs only when hooks=ON): a PII probe
-# confirms Vectorscan/redaction actually fires. A nexus binary linked against a
-# FAT_RUNTIME=ON libhs silently disables hs_scan (no error/log) → content scanning
-# never runs → a hooks-ON number would be invalid (artificially fast). The gate fails
-# the run if PII passes through unredacted. Override with VERIFY_NEXUS_SCAN=0 only if
-# you KNOW your build is correct.
+# MANDATORY GATE (always runs when hooks=ON): a PII probe confirms Vectorscan/redaction
+# actually fires. A nexus binary linked against a FAT_RUNTIME=ON libhs silently disables
+# hs_scan (no error/log) → content scanning never runs → a hooks-ON number would be
+# invalid (artificially fast). The gate fails the run if PII passes through unredacted.
 #
 #   scripts/bench/setup.sh
 set -euo pipefail
@@ -25,7 +22,6 @@ load_env
 # Probe nexus with PII content and confirm it comes back masked. Healthy gateways
 # return [REDACTED_*]; a broken (FAT_RUNTIME=ON) binary passes the raw PII through.
 verify_nexus_scan() {
-  [ "${VERIFY_NEXUS_SCAN:-1}" = "1" ] || { inf "nexus scan verify: skipped (VERIFY_NEXUS_SCAN=0)"; return 0; }
   inf "verify: nexus Vectorscan/redaction firing (guards against a FAT_RUNTIME=ON binary)"
   local vk model resp
   vk="$(on nexus 'sudo cat /etc/nexus/bench-vk' 2>/dev/null || true)"
@@ -39,8 +35,7 @@ verify_nexus_scan() {
   The nexus binary was likely built against a FAT_RUNTIME=ON libhs, which silently
   disables hs_scan (hs_alloc_scratch -6). Content scanning never runs, so a hooks-ON
   benchmark would be INVALID (nexus would look artificially fast). Rebuild the binary
-  with FAT_RUNTIME=OFF (see the build recipe) and re-sync artifacts/. To bypass this
-  gate intentionally: VERIFY_NEXUS_SCAN=0."
+  with FAT_RUNTIME=OFF (see the build recipe) and re-sync artifacts/."
   elif printf '%s' "$resp" | grep -q '"choices"'; then
     ok "  redaction fired (PII masked) — Vectorscan healthy"
   else
@@ -68,29 +63,6 @@ setup_nexus_hooks() {
   ok "nexus hooks set to $want (hub→cp→gw restarted)"
 }
 
-# Lever #1 — the raw-body prefilter (env NEXUS_HOOK_PREFILTER, default ON in the
-# service). On hooks-ON, before the expensive gjson content extraction the gateway
-# scans the raw body with an anchor-stripped superset of every content hook's
-# rules; if nothing can match it skips extraction (content hooks abstain). This is
-# the optimization under test, so we isolate it as a hooks-ON sub-dimension. Toggle
-# via a systemd drop-in so it is committed + repeatable (no manual box edit). The
-# drop-in is applied BEFORE setup_nexus_hooks' hub→cp→gw restart, so that restart
-# picks up the new env — no extra restart. NEXUS_PREFILTER: on=1 | off=0 | unset →
-# remove the drop-in (restore the service default, which is ON).
-PREFILTER_DROPIN="/etc/systemd/system/nexus-ai-gateway.service.d/prefilter.conf"
-setup_nexus_prefilter() {
-  local want="${NEXUS_PREFILTER:-}"
-  case "$want" in
-    on|1)  inf "nexus prefilter → ON (NEXUS_HOOK_PREFILTER=1, lever #1 enabled)"
-           on nexus "sudo mkdir -p $(dirname "$PREFILTER_DROPIN") && printf '[Service]\nEnvironment=NEXUS_HOOK_PREFILTER=1\n' | sudo tee $PREFILTER_DROPIN >/dev/null && sudo systemctl daemon-reload" ;;
-    off|0) inf "nexus prefilter → OFF (NEXUS_HOOK_PREFILTER=0, baseline gjson path)"
-           on nexus "sudo mkdir -p $(dirname "$PREFILTER_DROPIN") && printf '[Service]\nEnvironment=NEXUS_HOOK_PREFILTER=0\n' | sudo tee $PREFILTER_DROPIN >/dev/null && sudo systemctl daemon-reload" ;;
-    '')    inf "nexus prefilter → service default (NEXUS_PREFILTER unset; removing any drop-in)"
-           on nexus "sudo rm -f $PREFILTER_DROPIN && sudo systemctl daemon-reload" ;;
-    *)     die "NEXUS_PREFILTER must be on|off|unset (got '$want')" ;;
-  esac
-}
-
 # Audit body capture (env NEXUS_AUDIT_BODIES=on|off, default off). The ai-gateway's
 # audit captures FULL request+response bodies into traffic_event_payload — the
 # expensive, honest case the "beats Bifrost" claim rests on (vs metadata-only). This
@@ -111,10 +83,9 @@ setup_nexus_bodies() {
     || die "failed to set ai-gateway payload_capture.config on nexus"
 }
 
-for gw in $GATEWAYS; do
+for gw in $GATEWAY; do
   case "$gw" in
     nexus)
-      setup_nexus_prefilter
       setup_nexus_bodies
       setup_nexus_hooks "${NEXUS_HOOKS:-off}"
       # The scan gate asserts redaction — only meaningful with hooks ON (hooks-off

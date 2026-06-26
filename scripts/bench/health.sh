@@ -49,7 +49,7 @@ health_gw() {
   fi
 }
 
-inf "health check: $GATEWAYS (each must route to the shared mock)"
-for gw in $GATEWAYS; do health_gw "$gw"; done
+inf "health check: $GATEWAY (each must route to the shared mock)"
+for gw in $GATEWAY; do health_gw "$gw"; done
 [ "$fail" = 0 ] || die "one or more gateways are not healthy — fix before benchmarking (see above)"
 ok "all selected gateways healthy"

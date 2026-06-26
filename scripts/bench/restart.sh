@@ -8,7 +8,7 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_env
 
-# systemd unit name per gateway (override in bench.env via SVC_<gw>=...).
+# systemd unit name per gateway (built-in: nexus → nexus-ai-gateway, others → the role name).
 svc_name() {
   case "$1" in
     nexus) echo "${SVC_nexus:-nexus-ai-gateway}" ;;
@@ -24,7 +24,7 @@ ready_url() {
   esac
 }
 
-for gw in $GATEWAYS; do
+for gw in $GATEWAY; do
   svc="$(svc_name "$gw")"
   inf "restart: $gw ($svc)"
   on "$gw" "sudo systemctl restart $svc"
@@ -32,4 +32,4 @@ for gw in $GATEWAYS; do
   on "$gw" "for i in \$(seq 1 30); do curl -fsS -o /dev/null '$url' 2>/dev/null && exit 0; sleep 1; done; echo 'WARN: $gw not ready after 30s' >&2" \
     && ok "  $gw ready" || warn "  $gw did not become ready"
 done
-ok "restart complete for: $GATEWAYS"
+ok "restart complete for: $GATEWAY"

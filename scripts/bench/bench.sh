@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bench.sh — one repeatable benchmark cycle end to end:
 #   clean → setup (hooks) → restart → run (+monitor) → report
-# All knobs come from bench.env. Re-running reproduces the run.
+# Knobs default in lib.sh; override inline (GATEWAY/PROFILE/STAGES/…). Re-running reproduces the run.
 #
 #   scripts/bench/bench.sh
 #   NEXUS_HOOKS=on scripts/bench/bench.sh        # override a knob for this cycle
@@ -15,13 +15,13 @@ HERE="$(dirname "${BASH_SOURCE[0]}")"
 . "$HERE/lib.sh"; load_env
 
 export RUN_ID="${RUN_ID:-$(date +%Y%m%dT%H%M%SZ)}"
-inf "=== benchmark cycle $RUN_ID  (gateways='$GATEWAYS', hooks=${NEXUS_HOOKS:-off}, profile=$PROFILE) ==="
+inf "=== benchmark cycle $RUN_ID  (gateways='$GATEWAY', hooks=${NEXUS_HOOKS:-off}, profile=$PROFILE) ==="
 inf "    stages: ${STAGES:-<profile default>}"
 
 # Confirm the target account/region/boxes ONCE here (a cycle starts by wiping data),
 # then run the sub-scripts non-interactively.
 preflight
-confirm "run a full benchmark cycle — clean.sh WIPES traffic data — on [$GATEWAYS] above?" || die "aborted."
+confirm "run a full benchmark cycle — clean.sh WIPES traffic data — on [$GATEWAY] above?" || die "aborted."
 export BENCH_ASSUME_YES=1
 
 bash "$HERE/clean.sh"      # wipe last round's traffic data + flush caches (verified)

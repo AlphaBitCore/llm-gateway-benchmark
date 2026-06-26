@@ -6,22 +6,18 @@
 #
 #   GATEWAY=bifrost scripts/bench/run-tiers.sh
 #   GATEWAY=nexus   scripts/bench/run-tiers.sh                 # full nexus matrix (see below)
-#   GATEWAY=bifrost OPENLOOP_128=1 scripts/bench/run-tiers.sh
-#   PROFILE_DIR=/my/profiles GATEWAY=bifrost scripts/bench/run-tiers.sh   # external profile dir
-#                                                            (same-named tier files; default
-#                                                             is the bundled bench/profiles/)
 #
 # Tiers (industry-standard shapes): 128 (NVIDIA/vLLM) routing-core · 550 (LLMPerf) chat ·
 # 12.5k long-ctx — each in non-SSE (throughput) and SSE (TTFT) form = 6 tiers.
 #
 # nexus extra dimensions (the headline comparisons):
-#   HOOKS  — content scanning. off vs on isolates the per-request scan cost.
-#   BODIES — audit body capture. off=metadata only; on=store full request+response bodies
-#            (the heaviest no-loss-audit case).
-# For GATEWAY=nexus every tier is run across HOOKS×BODIES (default "off on" × "off on" =
-# 4 combos/tier → 24 runs), RUN_ID suffixed -hooks<h>-bodies<b> so you can diff any pair.
-# Other gateways have neither knob → 1 run/tier. Trim with e.g. BODIES=off (12 runs) or
-# HOOKS=off BODIES=off (6 runs). This is a lot of wall-clock — that's expected.
+#   NEXUS_HOOKS        — content scanning. off vs on isolates the per-request scan cost.
+#   NEXUS_AUDIT_BODIES — audit body capture. off=metadata only; on=store full bodies
+#                        (the heaviest no-loss-audit case).
+# For GATEWAY=nexus every tier sweeps NEXUS_HOOKS×NEXUS_AUDIT_BODIES (default "off on" ×
+# "off on" = 4 combos/tier → 24 runs), RUN_ID suffixed -hooks<h>-bodies<b> so you can diff
+# any pair. Other gateways have neither → 1 run/tier. Restrict with NEXUS_AUDIT_BODIES=off
+# (12 runs) or NEXUS_HOOKS=off NEXUS_AUDIT_BODIES=off (6 runs). Lots of wall-clock — expected.
 set -uo pipefail
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$BENCH_DIR/../.." && pwd)"
@@ -36,9 +32,9 @@ export BENCH_ASSUME_YES="${BENCH_ASSUME_YES:-1}"
 
 # Per-gateway dimensions ("_" sentinel = don't set that env / no axis). nexus gets both.
 if [ "$GW" = "nexus" ]; then
-  HOOKS="${HOOKS:-off on}"; BODIES="${BODIES:-off on}"
+  NEXUS_HOOKS="${NEXUS_HOOKS:-off on}"; NEXUS_AUDIT_BODIES="${NEXUS_AUDIT_BODIES:-off on}"
 else
-  HOOKS="${HOOKS:-_}";      BODIES="${BODIES:-_}"
+  NEXUS_HOOKS="${NEXUS_HOOKS:-_}";      NEXUS_AUDIT_BODIES="${NEXUS_AUDIT_BODIES:-_}"
 fi
 
 # NO IPs are hardcoded: bench.sh resolves every box's address from ansible/inventory.ini +
@@ -57,13 +53,12 @@ fi
 
 # Closed-loop ramps. Small/mid tiers: high concurrency (routing-core, high RPS). Big tier
 # (~12.5k / ~50KB): low concurrency — bandwidth-bound, knee ~200-400 VU, more just queues.
-RAMP_SMALL="${RAMP_SMALL:-50:30s,100:30s,200:30s,400:30s,800:60s,1200:60s,1600:60s}"
-RAMP_BIG="${RAMP_BIG:-50:30s,100:30s,200:60s,400:60s,800:60s}"
-OPEN_STAGES="${OPENLOOP_STAGES:-@10000:60s,@20000:60s,@40000:60s,@60000:60s}"
+RAMP_SMALL="50:30s,100:30s,200:30s,400:30s,800:60s,1200:60s,1600:60s"
+RAMP_BIG="50:30s,100:30s,200:60s,400:60s,800:60s"
 
 _one() {  # <run-id> <profile> <stages> <hooks|_> <bodies|_>
   local rid="$1" profile="$2" stages="$3" hk="$4" bd="$5"
-  local args=(RUN_ID="$rid" GATEWAYS="$GW" PROFILE="$profile" STAGES="$stages")
+  local args=(RUN_ID="$rid" GATEWAY="$GW" PROFILE="$profile" STAGES="$stages")
   [ "$hk" != "_" ] && args+=(NEXUS_HOOKS="$hk")
   [ "$bd" != "_" ] && args+=(NEXUS_AUDIT_BODIES="$bd")
   echo
@@ -83,7 +78,7 @@ run_tier() {  # <run-id-suffix> <profile> <stages> — fans out over HOOKS × BO
   # dimension (bodies) systematically the 2nd/warm run within each group, so its numbers ran
   # on an already-warm system — that's what inflated bodies-on (it always followed bodies-off).
   # Shuffling per tier removes that warm-up/ordering bias. Order varies per run by design.
-  for hk in $HOOKS; do for bd in $BODIES; do combos+=("$hk:$bd"); done; done
+  for hk in $NEXUS_HOOKS; do for bd in $NEXUS_AUDIT_BODIES; do combos+=("$hk:$bd"); done; done
   while IFS= read -r c; do
     hk="${c%:*}"; bd="${c#*:}"
     rid="${GW}-${suffix}"
@@ -93,7 +88,7 @@ run_tier() {  # <run-id-suffix> <profile> <stages> — fans out over HOOKS × BO
   done < <(printf '%s\n' "${combos[@]}" | shuf)
 }
 
-echo "=== benchmarking '$GW' — 6 tiers (128/550/12.5k × non-SSE/SSE)$([ "$HOOKS" != _ ] && echo " × hooks{$HOOKS}")$([ "$BODIES" != _ ] && echo " × bodies{$BODIES}") ==="
+echo "=== benchmarking '$GW' — 6 tiers (128/550/12.5k × non-SSE/SSE)$([ "$NEXUS_HOOKS" != _ ] && echo " × hooks{$NEXUS_HOOKS}")$([ "$NEXUS_AUDIT_BODIES" != _ ] && echo " × bodies{$NEXUS_AUDIT_BODIES}") ==="
 
 run_tier 128-nonstream nonstream-128 "$RAMP_SMALL"
 run_tier 128-stream    stream-128    "$RAMP_SMALL"
@@ -101,11 +96,6 @@ run_tier 550-nonstream nonstream-550 "$RAMP_SMALL"
 run_tier 550-stream    stream-550    "$RAMP_SMALL"
 run_tier 12k-nonstream nonstream     "$RAMP_BIG"
 run_tier 12k-stream    stream        "$RAMP_BIG"
-
-if [ "${OPENLOOP_128:-0}" = "1" ]; then
-  run_tier 128-nonstream-open nonstream-128 "$OPEN_STAGES"
-  run_tier 128-stream-open    stream-128    "$OPEN_STAGES"
-fi
 
 echo
 echo "=== all runs done — reports ==="

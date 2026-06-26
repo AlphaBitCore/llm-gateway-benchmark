@@ -52,20 +52,53 @@ push() {
   scp "${SSH_OPTS[@]}" "$loc" "$SSH_USER@$host:$rem"
 }
 
-# load bench.env (config + credentials). Required before most scripts.
-load_env() {
-  local envf="${BENCH_ENV:-$BENCH_DIR/bench.env}"
-  # Auto-create from the example on first run (the defaults work against the mock; edit it
-  # only to change credentials/VKs). gitignored, so this never commits secrets.
-  if [ ! -f "$envf" ] && [ -f "$BENCH_DIR/bench.env.example" ]; then
-    cp "$BENCH_DIR/bench.env.example" "$envf"
-    warn "no bench.env — created it from bench.env.example (defaults; edit to set credentials)"
-  fi
-  [ -f "$envf" ] || die "config not found: $envf  (copy bench.env.example → bench.env)"
-  # shellcheck disable=SC1090
-  set -a; . "$envf"; set +a
-  : "${GATEWAYS:?GATEWAYS not set in bench.env}"
-}
+# ============================================================================
+# Rig constants — fixed facts of THIS benchmark rig. Not env knobs: they only
+# change if the CloudFormation/Ansible rig itself changes, so they live in code
+# here, not in a config file. (The handful of things you vary per run are the
+# "run knobs" below.) Ports/models mirror ansible/group_vars/all.yml.
+# ============================================================================
+# datastore (host-native PG on each gateway box) — benchpass is the local-rig default, not a secret
+PG_DB="gatewaybench"; PG_USER="bench"; PG_PASSWORD="benchpass"
+# shared mock upstream
+MOCK_MODEL="mock-gpt-4o"; MOCK_PORT="3062"
+# per-gateway target map: port · request path · model wrapper (mock echoes any model)
+PORT_mock="$MOCK_PORT";   PATH_mock="/v1/chat/completions";              MODEL_mock="$MOCK_MODEL"
+PORT_nexus="3050";        PATH_nexus="/v1/chat/completions";             MODEL_nexus="$MOCK_MODEL"
+PORT_bifrost="8080";      PATH_bifrost="/v1/chat/completions";           MODEL_bifrost="mock-provider/$MOCK_MODEL"
+PORT_litellm="4000";      PATH_litellm="/v1/chat/completions";           MODEL_litellm="$MOCK_MODEL"
+PORT_kong="8000";         PATH_kong="/v1/chat/completions";              MODEL_kong="$MOCK_MODEL"
+PORT_portkey="8787";      PATH_portkey="/v1/chat/completions";           MODEL_portkey="$MOCK_MODEL"
+PORT_tensorzero="3000";   PATH_tensorzero="/openai/v1/chat/completions"; MODEL_tensorzero="tensorzero::model_name::$MOCK_MODEL"
+# auth (mock ignores the key; nexus mints/reads a real VK on the box)
+AUTH_nexus="auto"; AUTH_default="Bearer sk-bench"
+# per-request log table each gateway persists (verify-audit counts these); clean truncates CLEAN_TABLES
+AUDIT_TABLE_nexus="traffic_event"; AUDIT_TABLE_bifrost="logs"
+CLEAN_TABLES_nexus="traffic_event,traffic_event_payload,traffic_event_normalized,traffic_event_normalize_skip"
+CLEAN_TABLES_bifrost="logs"
+# output: on the loadtest box / pulled here under the repo (gitignored)
+REMOTE_OUT="/var/log/perf-bench"; LOCAL_OUT="results"
+# cooldown gate (between rounds): wait until the box is back to baseline
+COOLDOWN_SECONDS=45; COOLDOWN_CPU_PCT=15; COOLDOWN_CONN_MAX=2
+# always-on rig policy (this is a high-performance, fair rig — these are not toggles):
+#   DEEP_CLEAN: every run starts from a verified-empty state (stop services→purge→truncate→restart)
+#   the nexus PII/redaction probe always runs before benchmarking (a bad build silently disables it)
+#   AUDIT_SETTLE: wait this long after a run for nexus's async audit to flush, then count rows
+AUDIT_SETTLE_SECONDS=120
+
+# ============================================================================
+# Run knobs — the ONLY things you vary per run. Override inline, e.g.
+#   GATEWAY=nexus NEXUS_HOOKS=on scripts/bench/run-tiers.sh
+# ============================================================================
+GATEWAY="${GATEWAY:-bifrost}"                       # which gateway (one; a space-separated list also works)
+STAGES="${STAGES:-50:30s,100:30s,200:30s,400:30s,800:60s}"   # loadtest --stages (closed N:dur / open @rate:dur)
+PROFILE="${PROFILE:-nonstream-550}"                 # bench.sh single-profile runs (run-tiers does all 6)
+NEXUS_HOOKS="${NEXUS_HOOKS:-off}"                   # nexus only: content scanning off|on
+NEXUS_AUDIT_BODIES="${NEXUS_AUDIT_BODIES:-off}"     # nexus only: capture full request+response bodies off|on
+
+# load_env — retained as a no-op so existing call sites keep working. There is no bench.env
+# anymore: rig constants + run knobs all live in this file; vary a run inline (GATEWAY=…).
+load_env() { return 0; }
 
 # confirm <question> : y/N. Auto-yes when BENCH_ASSUME_YES=1 (so bench.sh can confirm
 # ONCE up front and run the sub-scripts non-interactively).
@@ -91,7 +124,7 @@ preflight() {
   local can_verify=0
   aws --region "$region" ec2 describe-instances --max-items 1 >/dev/null 2>&1 && can_verify=1
   local r priv line="" miss=0
-  for r in $GATEWAYS; do
+  for r in $GATEWAY; do
     priv="$(inv_priv "$r")"; [ -n "$priv" ] || { warn "  $r: no private_ip in inventory"; miss=1; continue; }
     line="$line  $r=$(inv_pub "$r")($priv)"
     if [ "$can_verify" = 1 ]; then
@@ -112,11 +145,11 @@ preflight() {
 # indirection helper: cfg <PREFIX> <gateway> [default]  -> $PREFIX_<gateway>
 cfg() { local v="${1}_${2}"; echo "${!v:-${3:-}}"; }
 
-# the model / port / request-path each gateway expects (from bench.env)
+# the model / port / request-path each gateway expects (from the rig-constants block above)
 gw_model() { cfg MODEL "$1" "${MOCK_MODEL:-mock-gpt-4o}"; }
 gw_port()  { cfg PORT  "$1"; }
 # cfg joins prefix+'_'+gw, so the prefix is bare "PATH" → looks up PATH_<gw>
-# (matching bench.env). A trailing-underscore prefix would yield PATH__<gw> and
+# (matching the constants above). A trailing-underscore prefix would yield PATH__<gw> and
 # silently fall back to the default path — wrong for gateways like TensorZero
 # whose path is /openai/v1/chat/completions.
 gw_path()  { cfg PATH "$1" "/v1/chat/completions"; }

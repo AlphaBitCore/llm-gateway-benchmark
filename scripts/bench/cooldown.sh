@@ -7,9 +7,8 @@
 #   1. CPU busy% ≤ COOLDOWN_CPU_PCT (the box is idle), and
 #   2. inbound ESTABLISHED connections on its listen port ≈ 0 (last round's
 #      sockets fully drained — no in-flight requests still being served).
-# For nexus we additionally require the audit pipeline to have drained: the
-# traffic_event row count must be STABLE across a 10s window (NATS→PG backlog
-# flushed), otherwise the next run's CPU baseline is polluted by audit inserts.
+# (nexus's async audit flush is covered by gate 1: while it's still writing to PG
+# the box isn't idle, so the CPU gate already waits it out — no separate drain gate.)
 # Run from the control machine (or loadtest box).
 #
 #   scripts/bench/cooldown.sh
@@ -37,14 +36,9 @@ conns_on() {
   on "$gw" "ss -tan 2>/dev/null | awk -v p=':$port' '\$1==\"ESTAB\" && \$4 ~ p\"\$\"{c++} END{print c+0}'" 2>/dev/null || echo 0
 }
 
-# nexus only: traffic_event row count (drives the audit-drain-stable gate).
-nexus_traffic_count() {
-  on nexus "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -tAc 'SELECT count(*) FROM traffic_event' 2>/dev/null" 2>/dev/null | tr -dc '0-9'
-}
-
 int_or() { case "$1" in ''|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac; }
 
-for gw in $GATEWAYS; do
+for gw in $GATEWAY; do
   port="$(gw_port "$gw")"
   busy=100; conns=999
   # Gate 1+2: idle CPU AND drained sockets. Cap the wait so a genuinely busy box
@@ -60,24 +54,6 @@ for gw in $GATEWAYS; do
     ok "  $gw idle (cpu ${busy}% ≤ ${thr}%, conns ${conns} ≤ ${conn_max})"
   else
     warn "  $gw not fully settled (cpu ${busy}%, conns ${conns}) — proceeding, run may be skewed"
-  fi
-
-  # Gate 3 (nexus): audit drain — traffic_event count stable across a 10s window.
-  if [ "$gw" = "nexus" ] && [ "${SKIP_NEXUS_DRAIN:-0}" = "1" ]; then
-    inf "  SKIP_NEXUS_DRAIN=1 — skipping nexus audit-drain gate (clean guarantees zero-start)"
-  elif [ "$gw" = "nexus" ]; then
-    prev="$(int_or "$(nexus_traffic_count)" -1)"
-    stable=0
-    for _ in $(seq 1 12); do
-      sleep 10
-      cur="$(int_or "$(nexus_traffic_count)" -1)"
-      if [ "$cur" -ge 0 ] && [ "$cur" = "$prev" ]; then
-        stable=1; ok "  nexus audit drained (traffic_event stable at $cur over 10s)"; break
-      fi
-      inf "  nexus audit still draining (traffic_event $prev→$cur) — waiting"
-      prev="$cur"
-    done
-    [ "$stable" = 1 ] || warn "  nexus audit did not stabilize (last $prev) — proceeding, baseline may include audit inserts"
   fi
 done
 ok "cooldown complete"

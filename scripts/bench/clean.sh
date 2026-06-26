@@ -8,16 +8,15 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_env
 
-# --- deep clean recipes (used when DEEP_CLEAN=1) ----------------------------
+# --- deep clean recipes (ALWAYS applied — this is a high-performance, fair rig) ----------
 # A running gateway keeps flushing its in-memory log buffer into PG right after a plain
-# TRUNCATE, so the clean never sticks ("still has N rows after clean"). Deep clean stops
-# the gateway's services (dropping the in-mem buffer) and purges any DURABLE backlog, so
-# the TRUNCATE starts from — and stays at — zero, then restarts the services. Applied to
-# EVERY gateway so the comparison stays fair (none starts dirtier than another). Per gw
-# (override in bench.env):
-#   DEEP_CLEAN_STOP_<gw>   space-separated systemd services to stop before / start
-#                          (reverse order) after the truncate — dropping the in-mem buffer.
-#   DEEP_CLEAN_PURGE_<gw>  optional shell run on the box to drop a DURABLE backlog.
+# TRUNCATE, so the clean never sticks ("still has N rows after clean"). So every run deep-
+# cleans: stop the gateway's services (dropping the in-mem buffer) and purge any DURABLE
+# backlog, TRUNCATE from — and stays at — zero, then restart the services. Applied to EVERY
+# gateway so the comparison stays fair (none starts dirtier than another). Built-in per-gw
+# recipes (not a knob):
+#   DEEP_CLEAN_STOP_<gw>   systemd services to stop before / restart (reverse order) after.
+#   DEEP_CLEAN_PURGE_<gw>  optional shell to drop a DURABLE backlog (nexus only).
 # nexus is the only one with a durable backlog: its async audit (gw -> in-heap queue ->
 # NATS JetStream NEXUS_EVENTS -> hub -> PG, plus an on-disk spill spool the recovery
 # sweeper replays) survives a plain TRUNCATE and even deleting the JetStream store dir
@@ -42,7 +41,7 @@ clean_gw() {
   local dc_stop dc_purge
   dc_stop="$(cfg DEEP_CLEAN_STOP "$gw")"
   dc_purge="$(cfg DEEP_CLEAN_PURGE "$gw")"
-  if [ "${DEEP_CLEAN:-0}" = "1" ] && [ -n "$dc_stop$dc_purge" ]; then
+  if [ -n "$dc_stop$dc_purge" ]; then
     inf "  deep clean: stop [${dc_stop:-none}]${dc_purge:+ + purge durable backlog}"
     on "$gw" "${dc_stop:+sudo systemctl stop $dc_stop; }${dc_purge:+$dc_purge}" \
       && ok "  deep clean: services stopped${dc_purge:+ + backlog purged}" \
@@ -84,7 +83,7 @@ clean_gw() {
   fi
   # Deep clean: restart the stopped services (reverse stop order) now that the tables +
   # backlog are empty, so the cycle's restart/health/run proceed from a clean baseline.
-  if [ "${DEEP_CLEAN:-0}" = "1" ] && [ -n "$dc_stop" ]; then
+  if [ -n "$dc_stop" ]; then
     local dc_start="" s; for s in $dc_stop; do dc_start="$s${dc_start:+ }$dc_start"; done
     inf "  deep clean: restart [$dc_start]"
     on "$gw" "sudo systemctl start $dc_start" \
@@ -111,7 +110,7 @@ clean_gw() {
 # inventory really belongs to that account, then confirm — clean.sh TRUNCATEs, so a
 # wrong/stale inventory must not silently destroy the wrong environment's data.
 preflight
-confirm "TRUNCATE traffic tables + flush Redis on [$GATEWAYS] above?" || die "aborted — nothing changed."
+confirm "TRUNCATE traffic tables + flush Redis on [$GATEWAY] above?" || die "aborted — nothing changed."
 
-for gw in $GATEWAYS; do clean_gw "$gw"; done
-ok "clean complete for: $GATEWAYS"
+for gw in $GATEWAY; do clean_gw "$gw"; done
+ok "clean complete for: $GATEWAY"
