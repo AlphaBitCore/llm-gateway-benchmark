@@ -33,7 +33,7 @@
       User=nexus
       Group=nexus
       Environment=GIN_MODE=release
-      ExecStart=/usr/local/bin/nexus-mock-provider --server-port {{ mock_port }} --provider-type openai
+      ExecStart=/usr/local/bin/nexus-mock-provider --server-port {{ mock_port }} --spec openai
       Restart=on-failure
       RestartSec=5s
       LimitNOFILE=1048576
