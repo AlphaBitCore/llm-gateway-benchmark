@@ -96,8 +96,10 @@
 - name: TensorZero gateway (Rust)
   hosts: tensorzero
   become: true
+  # No datastore role: TensorZero's native store is ClickHouse and we run with
+  # observability OFF, so it touches neither PG nor Redis. Same documented exception as
+  # Portkey — installing idle PG/Redis bought nothing and can't affect its numbers.
   roles:
-    - { role: datastore,  tags: [tensorzero] }
     - { role: tensorzero, tags: [tensorzero] }
 
 - name: Load generator (tools/loadtest)

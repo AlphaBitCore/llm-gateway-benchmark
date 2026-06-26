@@ -4,7 +4,8 @@
 # PostgreSQL. For a fair pure-proxy comparison we run with observability DISABLED
 # (no ClickHouse) — TensorZero then proxies without its logging store, analogous
 # to running the others without their audit. This asymmetry is called out in the
-# README (TensorZero ≠ PG; it's the Rust upper-bound proxy baseline).
+# README (TensorZero ≠ PG; it's the Rust upper-bound proxy baseline). Because it
+# uses neither PG nor Redis, the datastore role is NOT applied to this host (site.yml).
 
 - name: Install Rust toolchain (rustup)
   ansible.builtin.shell: |
