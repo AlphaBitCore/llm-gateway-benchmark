@@ -7,12 +7,35 @@
 # Usage: scripts/gen-inventory.sh <stack-name> <ssh-key.pem> [aws-region]
 set -euo pipefail
 
-STACK="${1:?usage: gen-inventory.sh <stack-name> <ssh-key.pem> [region]}"
-KEY="${2:?ssh private key path required}"
+# Are we running ON an EC2 box (i.e. the control box) — checked via IMDSv2. Drives two
+# defaults below: which SSH key Ansible uses, and whether the inventory targets private IPs.
+is_ec2() {
+  local tok
+  tok=$(curl -fsS -m 1 -X PUT "http://169.254.169.254/latest/api/token" \
+          -H "X-aws-ec2-metadata-token-ttl-seconds: 60" 2>/dev/null) || return 1
+  curl -fsS -m 1 -H "X-aws-ec2-metadata-token: $tok" \
+          "http://169.254.169.254/latest/meta-data/instance-id" >/dev/null 2>&1
+}
+
+STACK="${1:?usage: gen-inventory.sh <stack-name> [ssh-key] [region]}"
 REGION="${3:-${AWS_REGION:-us-east-1}}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 INV="$ROOT/ansible/inventory.ini"
 TARGETS="$ROOT/ansible/host_targets.env"
+
+# The SSH key Ansible logs in with. Off-box (a laptop) you MUST pass the stack .pem as $2.
+# ON the control box, default to ~/.ssh/id_ed25519 — the key scripts/control-ssh-setup.sh
+# generated there and authorized on every rig box — so the stack .pem need not be copied over.
+KEY="${2:-}"
+if [ -z "$KEY" ]; then
+  if is_ec2 && [ -f "$HOME/.ssh/id_ed25519" ]; then
+    KEY="$HOME/.ssh/id_ed25519"
+  else
+    echo "ssh key required: gen-inventory.sh <stack-name> <ssh-key.pem> [region]" >&2
+    echo "  (on the control box, run scripts/control-ssh-setup.sh first so ~/.ssh/id_ed25519 exists)" >&2
+    exit 1
+  fi
+fi
 
 # List the stack's running instances. CloudFormation auto-tags every resource with
 # the stack name, so this works whether the stack creates its own VPC or reuses one.
@@ -33,17 +56,16 @@ field() { echo "$ROWS" | awk -v r="$1" -v c="$2" '$1==r{v=$c} END{if(v!="None")p
 # with BENCH_INV_IP=public|private.
 ip_kind="${BENCH_INV_IP:-auto}"
 if [ "$ip_kind" = "auto" ]; then
-  if tok=$(curl -fsS -m 1 -X PUT "http://169.254.169.254/latest/api/token" \
-             -H "X-aws-ec2-metadata-token-ttl-seconds: 60" 2>/dev/null) \
-     && curl -fsS -m 1 -H "X-aws-ec2-metadata-token: $tok" \
-             "http://169.254.169.254/latest/meta-data/instance-id" >/dev/null 2>&1; then
-    ip_kind="private"; else ip_kind="public"; fi
+  if is_ec2; then ip_kind="private"; else ip_kind="public"; fi
 fi
 [ "$ip_kind" = "private" ] && IP_COL=3 || IP_COL=2
 
 # --- inventory.ini ---
 {
-  for role in mock nexus bifrost litellm kong portkey tensorzero loadtest control; do
+  # NOTE: 'control' is deliberately NOT here — the control box is the orchestrator, not a
+  # managed host. Adding it would pull it into site.yml's `hosts: all` common play (and it
+  # can't SSH to itself), so it stays out of the provisioning inventory.
+  for role in mock nexus bifrost litellm kong portkey tensorzero loadtest; do
     host_ip=$(field "$role" "$IP_COL"); priv=$(field "$role" 3); pub=$(field "$role" 2)
     [ -n "$host_ip" ] || continue
     echo "[$role]"

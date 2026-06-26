@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# control-bootstrap.sh — one-time setup ON the control box, run right after `git clone`.
+#
+# Installs the pinned Ansible collections the playbook needs (ansible.posix /
+# community.postgresql — without them site.yml dies on `ansible.posix.authorized_key:
+# couldn't resolve module/action`) and writes the inventory using the control box's own
+# SSH key. After this you provision straight from ansible/.
+#
+# Prereqs (do these once, from any machine with AWS creds):
+#   - the control box exists                 → deploy.sh with DEPLOY_CONTROL=true (default)
+#   - its key is authorized on the rig boxes → scripts/control-ssh-setup.sh
+# The control box's IAM role (ControlRole, attached by the stack) already grants the EC2
+# reads gen-inventory needs, so NO `aws configure` is required on the box.
+#
+#   scripts/control-bootstrap.sh
+#   STACK=gw-bench REGION=us-east-1 scripts/control-bootstrap.sh
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[ -f "$ROOT/deploy.env" ] && { set -a; . "$ROOT/deploy.env"; set +a; }
+STACK="${STACK:-gw-bench}"
+REGION="${REGION:-us-east-1}"
+
+command -v ansible-galaxy >/dev/null || { echo "ansible-core not found — the control box UserData installs it; wait for cloud-init or: sudo dnf -y install ansible-core" >&2; exit 1; }
+[ -f "$HOME/.ssh/id_ed25519" ] || { echo "no ~/.ssh/id_ed25519 — run scripts/control-ssh-setup.sh first (from a machine with AWS creds) so this box's key is generated + authorized" >&2; exit 1; }
+
+echo "→ installing pinned Ansible collections (AL2023 ansible-core 2.15-compatible)…"
+ansible-galaxy collection install -r "$ROOT/ansible/requirements.yml"
+
+echo "→ generating inventory from stack '$STACK' (control box's own key → private IPs)…"
+# KEY arg omitted on purpose: on EC2 gen-inventory defaults to ~/.ssh/id_ed25519. Region
+# goes through AWS_REGION so the empty $2 slot still triggers that key default.
+AWS_REGION="$REGION" "$ROOT/scripts/gen-inventory.sh" "$STACK"
+
+cat <<NEXT
+
+✓ control box ready. Provision from the ansible dir, e.g.:
+    cd $ROOT/ansible
+    ansible all -m ping -o                                    # connectivity check
+    ansible-playbook site.yml --limit mock,bifrost,loadtest   # a subset
+    ansible-playbook site.yml                                 # the whole matrix
+NEXT

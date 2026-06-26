@@ -42,11 +42,17 @@ Graviton: `GatewayInstanceType=c7g.4xlarge` + the arm64 `LatestAmiId`.)
 scripts/gen-inventory.sh nexus-perf-matrix ~/.ssh/<your-key>.pem <region>
 cd ansible
 ansible-playbook -i inventory.ini site.yml                 # everything
-# or one gateway:  ansible-playbook -i inventory.ini site.yml --tags kong
+# or one gateway:  ansible-playbook -i inventory.ini site.yml --tags kong --limit kong
 ```
 Each role finishes with a **smoke check** asserting the mock signature
 (`id == chatcmpl-llm-mock`, prompt echoed, usage 9/1/10) — proof the gateway
 actually reaches the mock and not a real provider.
+
+> **Control machine = a laptop, or the in-VPC control box.** The stack deploys a small
+> `c6i.xlarge` **control box** by default (`DeployControl=true`) to run all of the above
+> from inside the VPC. Set its key up with `scripts/control-ssh-setup.sh`, then on the box
+> `scripts/control-bootstrap.sh` (installs collections + writes inventory). Full guide:
+> [`docs/CONTROL-BOX.md`](./docs/CONTROL-BOX.md).
 
 ## 3. Run the benchmark
 ```bash
@@ -89,7 +95,8 @@ Nothing persists except the IaC in git. Delete when idle to control cost.
 cloudformation/   perf-matrix-stack.yaml (8 instances, SG, IAM) · network-stack · validate-stack
 ansible/          site.yml + group_vars + roles/ (common · datastore · mock · 6 gateways · loadtest)
 scripts/          deploy.sh · down.sh · gen-inventory.sh · box.sh · nexus-configure.sh
+                  control-ssh-setup.sh · control-bootstrap.sh (in-VPC control box)
 scripts/bench/    load-test orchestration (clean/setup/restart/run/monitor/report) + profiles
 artifacts/        prebuilt linux/amd64 binaries + cp-ui zip + prisma db-migrate
-docs/             LOADTEST-RUNBOOK.md
+docs/             LOADTEST-RUNBOOK.md · CONTROL-BOX.md
 ```

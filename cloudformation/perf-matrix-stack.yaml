@@ -104,6 +104,51 @@ Resources:
     Type: AWS::IAM::InstanceProfile
     Properties: { Roles: [!Ref Role] }
 
+  # The control box drives the rig from inside the VPC, so it needs more than SSM: the
+  # orchestration scripts call EC2/SSM/CloudFormation (gen-inventory → DescribeInstances,
+  # box.sh → Start/StopInstances, control-ssh-setup → ssm:SendCommand, set-ebs-throughput
+  # → ModifyVolume, deploy preflight → service-quotas). This role is attached ONLY to the
+  # control box, so the gateway/mock/loadtest boxes keep their minimal SSM-only Role above.
+  # Read actions take Resource:* (the Describe/Get APIs don't support resource scoping);
+  # the few mutating ones are scoped to this stack's region+account.
+  ControlRole:
+    Type: AWS::IAM::Role
+    Condition: cControl
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore]
+      Policies:
+        - PolicyName: control-orchestration
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ec2:Describe*
+                  - cloudformation:DescribeStacks
+                  - cloudformation:ListStackResources
+                  - ssm:GetCommandInvocation
+                  - ssm:ListCommandInvocations
+                  - ssm:DescribeInstanceInformation
+                  - servicequotas:GetServiceQuota
+                  - servicequotas:GetAWSDefaultServiceQuota
+                  - sts:GetCallerIdentity
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ec2:StartInstances
+                  - ec2:StopInstances
+                  - ec2:ModifyVolume
+                  - ssm:SendCommand
+                Resource: "*"
+                Condition: { StringEquals: { "aws:RequestedRegion": !Ref "AWS::Region" } }
+  ControlInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: cControl
+    Properties: { Roles: [!Ref ControlRole] }
+
   MockInstance:
     Type: AWS::EC2::Instance
     Condition: cMock
@@ -220,7 +265,7 @@ Resources:
       InstanceType: !Ref ControlInstanceType
       ImageId: !Ref LatestAmiId
       KeyName: !Ref KeyName
-      IamInstanceProfile: !Ref InstanceProfile
+      IamInstanceProfile: !Ref ControlInstanceProfile
       NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
       BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref ControlVolumeSizeGiB, DeleteOnTermination: true } }]
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-control" }, { Key: Role, Value: control }]
