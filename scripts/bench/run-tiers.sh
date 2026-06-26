@@ -10,14 +10,13 @@
 # Tiers (industry-standard shapes): 128 (NVIDIA/vLLM) routing-core · 550 (LLMPerf) chat ·
 # 12.5k long-ctx — each in non-SSE (throughput) and SSE (TTFT) form = 6 tiers.
 #
-# nexus extra dimensions (the headline comparisons):
-#   NEXUS_HOOKS        — content scanning. off vs on isolates the per-request scan cost.
-#   NEXUS_AUDIT_BODIES — audit body capture. off=metadata only; on=store full bodies
-#                        (the heaviest no-loss-audit case).
-# For GATEWAY=nexus every tier sweeps NEXUS_HOOKS×NEXUS_AUDIT_BODIES (default "off on" ×
-# "off on" = 4 combos/tier → 24 runs), RUN_ID suffixed -hooks<h>-bodies<b> so you can diff
-# any pair. Other gateways have neither → 1 run/tier. Restrict with NEXUS_AUDIT_BODIES=off
-# (12 runs) or NEXUS_HOOKS=off NEXUS_AUDIT_BODIES=off (6 runs). Lots of wall-clock — expected.
+# nexus extra dimension (the headline comparison):
+#   NEXUS_HOOKS — content scanning. off vs on isolates the per-request scan cost.
+# For GATEWAY=nexus every tier sweeps NEXUS_HOOKS (default "off on" → 2 combos/tier → 12 runs),
+# RUN_ID suffixed -hooks<h> so you can diff the off/on pair. Other gateways have no extra axis
+# → 1 run/tier (6). Full-body audit is HARDWIRED ON (NEXUS_AUDIT_BODIES=on) and is NOT a knob:
+# metadata-only (bodies off) isn't representative for nexus, so there is nothing to agonize over —
+# hooks is the only swept axis. Wall-clock — expected.
 set -uo pipefail
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$BENCH_DIR/../.." && pwd)"
@@ -32,7 +31,8 @@ export BENCH_ASSUME_YES="${BENCH_ASSUME_YES:-1}"
 
 # Per-gateway dimensions ("_" sentinel = don't set that env / no axis). nexus gets both.
 if [ "$GW" = "nexus" ]; then
-  NEXUS_HOOKS="${NEXUS_HOOKS:-off on}"; NEXUS_AUDIT_BODIES="${NEXUS_AUDIT_BODIES:-off on}"
+  # hooks is the only swept axis; full-body audit is hardwired on (not a knob — see header).
+  NEXUS_HOOKS="${NEXUS_HOOKS:-off on}"; NEXUS_AUDIT_BODIES="on"
 else
   NEXUS_HOOKS="${NEXUS_HOOKS:-_}";      NEXUS_AUDIT_BODIES="${NEXUS_AUDIT_BODIES:-_}"
 fi
@@ -85,13 +85,19 @@ run_tier() {  # <run-id-suffix> <profile> <stages> — fans out over HOOKS × BO
   # on an already-warm system — that's what inflated bodies-on (it always followed bodies-off).
   # Shuffling per tier removes that warm-up/ordering bias. Order varies per run by design.
   for hk in $NEXUS_HOOKS; do for bd in $NEXUS_AUDIT_BODIES; do combos+=("$hk:$bd"); done; done
-  while IFS= read -r c; do
+  # Shuffle into an array, then iterate with a `for` — NOT `while read < <(shuf)`. _one runs
+  # bench.sh, whose ssh calls read stdin; inside a while-read-from-process-substitution they
+  # consume the loop's remaining combos, so only the FIRST combo of each tier ran (nexus did
+  # 6/24, not 24). A for-loop over an array uses no stdin and is immune to that.
+  local shuffled
+  mapfile -t shuffled < <(printf '%s\n' "${combos[@]}" | shuf)
+  for c in "${shuffled[@]}"; do
     hk="${c%:*}"; bd="${c#*:}"
     rid="${GW}-${suffix}"
     [ "$hk" != "_" ] && rid="${rid}-hooks${hk}"
     [ "$bd" != "_" ] && rid="${rid}-bodies${bd}"
     _one "$rid" "$profile" "$stages" "$hk" "$bd"
-  done < <(printf '%s\n' "${combos[@]}" | shuf)
+  done
 }
 
 echo "=== benchmarking '$GW' — 6 tiers (128/550/12.5k × non-SSE/SSE)$([ "$NEXUS_HOOKS" != _ ] && echo " × hooks{$NEXUS_HOOKS}")$([ "$NEXUS_AUDIT_BODIES" != _ ] && echo " × bodies{$NEXUS_AUDIT_BODIES}") ==="
