@@ -188,3 +188,5 @@ The only knobs you ever set are `GATEWAY`, `PROFILE`, `STAGES`, `RUN_ID`, `NEXUS
 `NEXUS_AUDIT_BODIES` — explained in [`../scripts/bench/README.md`](../scripts/bench/README.md).
 Full methodology + A/B diffs: [`LOADTEST-RUNBOOK.md`](./LOADTEST-RUNBOOK.md). Control-box
 internals (IAM, key distribution, troubleshooting): [`CONTROL-BOX.md`](./CONTROL-BOX.md).
+**Already deployed and just pulled new code?** What to re-apply (and the one-time admin step
+that enables `gateway.sh` on a pre-existing rig): [`UPDATING-AN-EXISTING-RIG.md`](./UPDATING-AN-EXISTING-RIG.md).

@@ -107,10 +107,14 @@ Resources:
   # The control box drives the rig from inside the VPC, so it needs more than SSM: the
   # orchestration scripts call EC2/SSM/CloudFormation (gen-inventory → DescribeInstances,
   # box.sh → Start/StopInstances, control-ssh-setup → ssm:SendCommand, set-ebs-throughput
-  # → ModifyVolume, deploy preflight → service-quotas). This role is attached ONLY to the
+  # → ModifyVolume, deploy preflight → service-quotas). It also runs scripts/gateway.sh,
+  # which does `cfn update-stack` to toggle a gateway's Deploy<Gw> — so CFN, acting with THIS
+  # role, must create/terminate the gateway instance (RunInstances/TerminateInstances/Tags)
+  # and pass the shared instance Role to it (iam:PassRole). This role is attached ONLY to the
   # control box, so the gateway/mock/loadtest boxes keep their minimal SSM-only Role above.
-  # Read actions take Resource:* (the Describe/Get APIs don't support resource scoping);
-  # the few mutating ones are scoped to this stack's region+account.
+  # Read actions take Resource:* (the Describe/Get APIs don't support resource scoping); the
+  # mutating ones are scoped to this stack's region, UpdateStack to this stack, PassRole to the
+  # one instance Role and only when passed to EC2.
   ControlRole:
     Type: AWS::IAM::Role
     Condition: cControl
@@ -128,7 +132,13 @@ Resources:
                 Action:
                   - ec2:Describe*
                   - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResource
+                  - cloudformation:DescribeStackResources
                   - cloudformation:ListStackResources
+                  - cloudformation:GetTemplate
+                  - cloudformation:GetTemplateSummary
+                  - cloudformation:ValidateTemplate
                   - ssm:GetCommandInvocation
                   - ssm:ListCommandInvocations
                   - ssm:DescribeInstanceInformation
@@ -137,13 +147,28 @@ Resources:
                   - sts:GetCallerIdentity
                 Resource: "*"
               - Effect: Allow
+                # mutating EC2, scoped to this stack's region. RunInstances/TerminateInstances/
+                # Tags are what CFN performs when gateway.sh toggles Deploy<Gw> up/down.
                 Action:
                   - ec2:StartInstances
                   - ec2:StopInstances
                   - ec2:ModifyVolume
+                  - ec2:RunInstances
+                  - ec2:TerminateInstances
+                  - ec2:CreateTags
+                  - ec2:DeleteTags
                   - ssm:SendCommand
                 Resource: "*"
                 Condition: { StringEquals: { "aws:RequestedRegion": !Ref "AWS::Region" } }
+              - Effect: Allow
+                # gateway.sh runs `cfn update-stack` ON THIS STACK to toggle a gateway.
+                Action: cloudformation:UpdateStack
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
+              - Effect: Allow
+                # CFN launches gateway instances with the shared InstanceProfile → must pass its Role.
+                Action: iam:PassRole
+                Resource: !GetAtt Role.Arn
+                Condition: { StringEquals: { "iam:PassedToService": "ec2.amazonaws.com" } }
   ControlInstanceProfile:
     Type: AWS::IAM::InstanceProfile
     Condition: cControl
