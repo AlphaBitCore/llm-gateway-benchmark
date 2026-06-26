@@ -142,6 +142,16 @@ portkey_repo: "https://github.com/Portkey-AI/gateway"
 pg_bench_db: "gatewaybench"
 pg_bench_user: "bench"
 pg_bench_password: "benchpass"      # local rig only; never a real secret
+# PG max_wal_size as a RATIO of the ROOT DISK (not hardcoded) — same principle as GOMEMLIMIT being
+# a % of RAM, but WAL's constraint is DISK SPACE (pg_wal shares the root volume with data + audit
+# payload + the audit spill spool), so the base is disk, not RAM. The PG default 1GB is pathological
+# here: at the rig's WAL rate it forces a checkpoint every ~7s (storm — the checkpointer re-flushes
+# hot dirty pages). Sized to keep checkpoints time-driven, clamped [floor, cap]: the cap bounds WAL
+# disk use + crash-recovery replay time; on bigger prod disks it auto-scales toward the workload-
+# ideal (WAL_rate × checkpoint_timeout). 7% of 120 GiB ≈ 8.6 GB (the value validated on the rig).
+pg_max_wal_size_pct: 7
+pg_max_wal_size_floor_mb: 2048      # 2 GiB min (tiny disks)
+pg_max_wal_size_cap_mb: 32768       # 32 GiB max (caps WAL footprint + crash-recovery RTO)
 
 # LiteLLM proxy master key. Enables the bundled Admin UI login (username `admin`,
 # password = this key) AND makes the proxy require it — so the benchmark passes it as

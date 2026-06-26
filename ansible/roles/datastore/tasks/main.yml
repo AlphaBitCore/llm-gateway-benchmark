@@ -47,6 +47,13 @@
         state: present
       notify: restart postgresql
 
+    # max_wal_size sized from the ROOT DISK (ratio, not hardcoded — see group_vars). WAL shares the
+    # root volume with data + audit payload + the spill spool, so disk (not RAM) is its constraint.
+    # size_total default 0 → the clamp falls to the floor if facts are somehow missing.
+    - name: Size max_wal_size from the root disk
+      ansible.builtin.set_fact:
+        pg_max_wal_size_mb: "{{ [[ ((ansible_mounts | selectattr('mount', 'equalto', '/') | map(attribute='size_total') | first | default(0)) * pg_max_wal_size_pct / 100 / 1048576) | int, pg_max_wal_size_floor_mb] | max, pg_max_wal_size_cap_mb] | min }}"
+
     - name: PG benchmark tuning (trade durability for throughput on a throwaway rig)
       ansible.builtin.copy:
         dest: /var/lib/pgsql/data/conf.d/99-bench.conf
@@ -58,6 +65,10 @@
           fsync = off
           full_page_writes = off
           wal_writer_delay = 200ms
+          # Keep checkpoints time-driven, not WAL-size-forced. Default 1GB → ~7s checkpoint storms
+          # at the rig's WAL rate (checkpointer re-flushes hot pages). Ratio of the root disk,
+          # clamped [{{ pg_max_wal_size_floor_mb }}MB, {{ pg_max_wal_size_cap_mb }}MB] — see group_vars.
+          max_wal_size = {{ pg_max_wal_size_mb }}MB
         owner: postgres
         group: postgres
         mode: "0644"
