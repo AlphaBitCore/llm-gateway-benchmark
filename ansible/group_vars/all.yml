@@ -65,15 +65,16 @@ nexus_gomemlimit_pct: 70
 # the heaviest tier (12k-nonstream-hooks-on-bodies-on), leaving ~2.5 GiB free — with ai-gw at 70%
 # and the others uncapped. So: ai 70 (perf-critical, drives that peak — keep it); the persistence
 # side stays LEAN so the spare RAM is OS page cache that smooths PG/spill disk IO (the disk, not
-# RAM, is the audit-path bottleneck). hub 9 (~2.8G) is above its <1G normal use but small enough
+# RAM, is the audit-path bottleneck). hub 10 (~3.1G) is above its <1G normal use but small enough
 # that a connectrpc spike DURING the 92% peak still fits the ~2.5G free + GC-throttles instead of
-# OOMing; cp 3 (~0.9G) covers its <0.2G use. These caps are runaway ceilings, NOT reservations —
-# real peak (92%) is well under the ceiling sum, which is why the box doesn't OOM.
+# OOMing; cp 3 (~0.9G) is generous for the control-plane, which is idle on the benchmark path (no
+# users / no load). These caps are runaway ceilings, NOT reservations — real peak (92%) is well
+# under the ceiling sum, which is why the box doesn't OOM.
 # NATS is deliberately NOT capped: its heap is the NEXUS_EVENTS JetStream stream, which is
 # MEMORY-backed and already bounded by events_max_bytes (~15% RAM), so it can't run away — and a
 # GOMEMLIMIT below that footprint STARVES the stream (NATS err 10028 "insufficient memory" →
 # hub can't ensure the stream → crash-loop). nats manages its own memory via the stream config.
-nexus_hub_gomemlimit_pct: 9
+nexus_hub_gomemlimit_pct: 10
 nexus_cp_gomemlimit_pct: 3
 
 # Upstream (gw->mock) keepalive pool — RIGHT-SIZED FROM TEST DATA, not arbitrary. The pool
