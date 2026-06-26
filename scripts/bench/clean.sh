@@ -36,8 +36,8 @@ load_env
 clean_gw() {
   local gw="$1"
   inf "clean: $gw"
-  # Deep clean (DEEP_CLEAN=1): stop this gateway's services + purge any durable backlog
-  # so the TRUNCATE below starts from zero and nothing re-fills it. Recipes defined above.
+  # Deep clean (always): stop this gateway's services + purge any durable backlog so the
+  # TRUNCATE below starts from zero and nothing re-fills it. Recipes defined above.
   local dc_stop dc_purge
   dc_stop="$(cfg DEEP_CLEAN_STOP "$gw")"
   dc_purge="$(cfg DEEP_CLEAN_PURGE "$gw")"

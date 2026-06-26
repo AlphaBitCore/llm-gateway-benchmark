@@ -56,13 +56,16 @@ actually reaches the mock and not a real provider.
 
 ## 3. Run the benchmark
 ```bash
-cp scripts/bench/bench.env.example scripts/bench/bench.env   # knobs + creds (gitignored)
-scripts/bench/bench.sh                                       # clean→setup→restart→run→monitor→report
+GATEWAY=bifrost scripts/bench/run-tiers.sh   # one gateway, all 6 tiers → a report each
+# or one cycle:  GATEWAY=bifrost PROFILE=nonstream-550 scripts/bench/bench.sh
 ```
+No config file — you only ever set a few inline knobs (`GATEWAY`, `PROFILE`, `STAGES`,
+`NEXUS_HOOKS`, `NEXUS_AUDIT_BODIES`, `RUN_ID`); everything else is fixed in `lib.sh`.
 Results land in `results/<run-id>/report.md`. **Check generator health first** (the
 report's validity gate): if the load generator was the bottleneck (FD/port
 exhaustion), the numbers don't count — re-run. Compare gateways by **TTFT delta** (the
-shared mock's latency cancels). Full guide: [`docs/LOADTEST-RUNBOOK.md`](./docs/LOADTEST-RUNBOOK.md).
+shared mock's latency cancels). Knobs: [`scripts/bench/README.md`](./scripts/bench/README.md) ·
+full guide: [`docs/LOADTEST-RUNBOOK.md`](./docs/LOADTEST-RUNBOOK.md).
 
 ## 4. Tear down (on-demand)
 ```bash

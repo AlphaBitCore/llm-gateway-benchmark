@@ -16,7 +16,8 @@ worktrees/
 # operator's own SSH public keys (passwordless login); not committed
 ansible/authorized_keys
 
-# benchmark run config + credentials (copy from bench.env.example); not committed
+# legacy benchmark config — the suite has no config file now (all config is in lib.sh);
+# kept so any stray local bench.env is never committed
 scripts/bench/bench.env
 
 # NOTE: artifacts/ (prebuilt linux/amd64 bins + cp-ui zip) IS committed on purpose —

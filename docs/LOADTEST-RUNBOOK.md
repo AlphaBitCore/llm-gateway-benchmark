@@ -36,7 +36,7 @@ in the numbered sections below.
 | **Test one gateway, all tiers** | `GATEWAY=bifrost scripts/bench/run-tiers.sh` | a full cycle per prompt-size tier (128/550/12.5k × non-SSE/SSE) → one `report.md` each → §5 |
 | **Test every deployed gateway** | `scripts/bench/run-all.sh` | run-tiers for each gateway found in the inventory → §5 |
 | **Run a stress test** (one full cycle) | `scripts/bench/bench.sh` | clean → setup → restart → health → cooldown → run → verify-audit → report → §5 |
-| **Test specific gateway(s)** | `GATEWAYS="nexus bifrost" scripts/bench/bench.sh` | any of nexus/bifrost/litellm/kong/portkey/tensorzero (space-separated) → §5 |
+| **Test a specific gateway** | `GATEWAY=nexus scripts/bench/run-tiers.sh` | any of nexus/bifrost/litellm/kong/portkey/tensorzero → §5 |
 | **Pick the prompt size** | `PROFILE=nonstream-550 scripts/bench/bench.sh` | 6 tiers — `nonstream-128`/`stream-128`, `nonstream-550`/`stream-550`, `nonstream`/`stream`; **run them all**, size decides the bottleneck → §5 |
 | **Set the concurrency / load** | `STAGES="200:60s" scripts/bench/bench.sh` | closed `N:dur` · open `@rate:dur` · ramp `@from-to:dur`; ladder is **tier-aware** → §5 |
 | **Read the report** | `cat results/<run>/report.md`  ·  A/B diff: `COMPARE="off on" scripts/bench/report.sh` | per-stage RPS/ok%/p99/TTFT + validity gate → §6 |
@@ -45,11 +45,13 @@ in the numbered sections below.
 | **Nexus: hooks ON vs OFF** | `NEXUS_HOOKS=on scripts/bench/bench.sh` / `NEXUS_HOOKS=off …` | the headline comparison (content scanning on/off) → §5 |
 | **Nexus: capture full bodies** | `NEXUS_AUDIT_BODIES=on scripts/bench/bench.sh` | audit stores the full prompt + completion **text** (not just metadata) — the heaviest lossless-audit case → §5, §7 |
 | **Clean a gateway's data** (fresh start) | `scripts/bench/clean.sh` | TRUNCATE its traffic tables + flush Redis (verified empty) — `bench.sh` does this each cycle → §5 |
-| **See every tunable parameter** | — | §10 (deploy.env · bench.env · profile · loadtest CLI · group_vars) |
+| **See every knob** | — | the 6 run knobs are in [`scripts/bench/README.md`](../scripts/bench/README.md); deploy/profile/loadtest-CLI in §10 |
 
-> Per-gateway special config: only **nexus** has run-time knobs (`NEXUS_HOOKS`,
-> `NEXUS_AUDIT_BODIES`, `NEXUS_PREFILTER` — applied by `setup.sh`). The other gateways
-> run vanilla; you just name them in `GATEWAYS`.
+> The benchmark has **no config file** — you only ever set 6 inline knobs (`GATEWAY`,
+> `PROFILE`, `STAGES`, `RUN_ID`, `NEXUS_HOOKS`, `NEXUS_AUDIT_BODIES`); every other value
+> is a fixed rig constant or always-on policy hardcoded in `scripts/bench/lib.sh`.
+> Only **nexus** has the two extra scenario knobs (`NEXUS_HOOKS`, `NEXUS_AUDIT_BODIES`,
+> applied by `setup.sh`); other gateways run vanilla.
 
 ---
 
@@ -162,7 +164,7 @@ only the model-id string each gateway expects differs.
 | **loadtest** | the load generator (the project's own Go `loadtest` — the only load tool) + the benchmark scripts | Go | — | drives all the others over the private subnet |
 
 The benchmark scripts know each gateway's port / path / model / auth automatically
-(from `scripts/bench/bench.env`), so you just name gateways — you don't type ports.
+(hardcoded in `scripts/bench/lib.sh`), so you just name a gateway — you don't type ports.
 
 ### The Nexus admin UI
 
@@ -210,8 +212,8 @@ aws configure                                                   # creds to read 
 scripts/gen-inventory.sh <stack> ~/.ssh/<key>.pem <region>      # auto-writes private IPs in-VPC
 cd ansible && ansible all -m ping -o                            # verify connectivity
 ```
-`bench.env` is auto-created from the example on first run (edit it only to change
-credentials; it's gitignored).
+There is no config file to create — the benchmark's fixed values live in
+`scripts/bench/lib.sh`; you vary a run with inline knobs only.
 
 #### The easy way — one command, a report per tier
 
@@ -220,11 +222,10 @@ GATEWAY=bifrost scripts/bench/run-tiers.sh   # one gateway, all 6 prompt-size ti
 scripts/bench/run-all.sh                     # every deployed gateway (auto-discovered from inventory)
 ```
 `run-tiers.sh` runs a full cycle for each tier (128 / 550 / 12.5k × non-SSE/SSE) under its
-own `RUN_ID`, so `results/<gw>-<tier>/report.md` is a standalone per-tier report. Add
-`OPENLOOP_128=1` to chase the small-tier ceiling, `REGEN_INVENTORY=1` to refresh the box
-IPs from CloudFormation first (after a stop/start). No IPs are hardcoded. It runs
-unattended (auto-yes on the per-cycle clean/preflight confirm; `BENCH_ASSUME_YES=0` to be
-prompted).
+own `RUN_ID`, so `results/<gw>-<tier>/report.md` is a standalone per-tier report.
+`REGEN_INVENTORY=1` refreshes the box IPs from CloudFormation first (after a stop/start).
+No IPs are hardcoded. It runs unattended (auto-yes on the per-cycle clean/preflight confirm;
+`BENCH_ASSUME_YES=0` to be prompted).
 
 **Long runs — detach so a dropped SSH doesn't kill it.** A full suite is many minutes
 (nexus's matrix, hours). Launch it in the background and tail the log, so closing your
@@ -257,7 +258,7 @@ tail -f ~/bifrost-tiers.log      # Ctrl-C just stops tailing; the run keeps goin
 #### The manual way — one cycle, full control
 
 ```bash
-GATEWAYS=nexus PROFILE=nonstream-550 STAGES="200:60s" scripts/bench/bench.sh
+GATEWAY=nexus PROFILE=nonstream-550 STAGES="200:60s" scripts/bench/bench.sh
 ```
 
 `bench.sh` runs a complete, repeatable cycle and **confirms the target account/boxes
@@ -266,7 +267,7 @@ before touching anything**:
 ```
 preflight (show account + target boxes) → confirm
   → clean    (wipe last round's data, verified empty)
-  → setup    (apply the per-run knobs: hooks / bodies / prefilter)
+  → setup    (nexus only: apply the hooks / bodies scenario knobs)
   → restart  (cold gateway processes)
   → health   (every gateway must route to the mock — gate)
   → cooldown (wait until the box is idle so the last round doesn't bleed in)
@@ -277,17 +278,16 @@ preflight (show account + target boxes) → confirm
 
 ### Choosing what to test
 
-Set these inline (they win over `bench.env`) or edit `bench.env`:
+Set these inline — that's the whole list (there is no config file):
 
 | knob | what it does | example |
 |------|-------------|---------|
-| `GATEWAYS` | which gateways to drive | `GATEWAYS="nexus bifrost litellm kong portkey tensorzero"` |
+| `GATEWAY` | which gateway to drive | `GATEWAY=nexus` |
 | `STAGES` | **the load / concurrency** (see below) | `STAGES="200:60s"` |
-| `PROFILE` | request shape — a bundled tier name **or a path to an external profile JSON** (run them all; see below) | `PROFILE=nonstream-550` |
-| `PROFILE_DIR` | directory the tier suite reads profiles from (default `scripts/bench/profiles/`) — point it at your own set | `PROFILE_DIR=/my/profiles` |
-| `NEXUS_HOOKS` | nexus content hooks `off`/`on` (the headline comparison) | `NEXUS_HOOKS=on` |
-| `NEXUS_AUDIT_BODIES` | `on` = the audit stores the full request+response **bodies** (the real prompt + completion) into `traffic_event_payload`, not just metadata (timestamp/model/tokens/latency/status). Bodies cost more (≈50 KB/request to copy+store), so `off` is the light default — turn `on` for the maximal "lossless even with full payloads" proof. | `NEXUS_AUDIT_BODIES=on` |
-| `NEXUS_PREFILTER` | nexus lever-#1 raw-body prefilter `on`/`off`/unset | `NEXUS_PREFILTER=on` |
+| `PROFILE` | request shape — a bundled tier name (a single `bench.sh` cycle; `run-tiers.sh` runs all 6) | `PROFILE=nonstream-550` |
+| `RUN_ID` | names the results dir `results/<RUN_ID>/` | `RUN_ID=nexus-1` |
+| `NEXUS_HOOKS` | nexus content scanning `off`/`on` (the headline comparison) | `NEXUS_HOOKS=on` |
+| `NEXUS_AUDIT_BODIES` | nexus: `on` = the audit stores the full request+response **bodies** (the real prompt + completion) into `traffic_event_payload`, not just metadata (timestamp/model/tokens/latency/status). Bodies cost more (≈50 KB/request to copy+store), so `off` is the light default — turn `on` for the maximal "lossless even with full payloads" proof. | `NEXUS_AUDIT_BODIES=on` |
 
 ### `PROFILE` — the prompt-size tier (run all of them)
 
@@ -304,27 +304,10 @@ public results.
 | `nonstream-550` / `stream-550` | 550 / 150 | LLMPerf, Anyscale | **realistic chat — the headline number** |
 | `nonstream` / `stream` | ~12.5k / 64 | long-context / RAG | **large-body path** (JSON-parse / forward bound) |
 
-(`nonstream-*` = non-SSE → reports RPS; `stream-*` = SSE → reports TTFT.)
-
-**Custom / external profiles.** `PROFILE` accepts EITHER a bundled tier name (resolved to
-`scripts/bench/profiles/<name>.json`) **OR a direct path to any profile JSON** you supply —
-so you can benchmark your own request shape without editing the repo:
-
-```bash
-PROFILE=/abs/path/my.json scripts/bench/run.sh          # one run with an external profile
-```
-
-To point the **whole tier suite** at an external directory of same-named tier files
-(`nonstream-128.json`, `stream-550.json`, …), set `PROFILE_DIR` (it defaults to the bundled
-`scripts/bench/profiles/`); `run-tiers.sh` inherits it for every tier:
-
-```bash
-PROFILE_DIR=/my/profiles GATEWAY=bifrost scripts/bench/run-tiers.sh
-```
-
-Existing `PROFILE=<name>` usage is unchanged. The profile JSON format is the bundled files in
-`scripts/bench/profiles/`; the load generator itself is the standalone OSS **`nexus-loadtest`**
-(its own repo — see its README/DESIGN for the full schema and CLI).
+(`nonstream-*` = non-SSE → reports RPS; `stream-*` = SSE → reports TTFT.) `PROFILE` is one
+of these six bundled names → `scripts/bench/profiles/<name>.json`. The load generator itself
+is the standalone OSS **`nexus-loadtest`** (its own repo — see its README/DESIGN for the
+profile JSON schema and CLI).
 
 **Profile JSON schema (to write your own).** A profile is declarative JSON. The bundled tiers
 look like this (`scripts/bench/profiles/nonstream-128.json`, trimmed):
@@ -412,24 +395,18 @@ nexus has two cost dimensions no other gateway has, and they're the headline com
 **hooks{off,on} × bodies{off,on}** (4 combos/tier), each with a `RUN_ID` suffixed
 `-hooks<h>-bodies<b>`, so any pair is a clean diff:
 ```bash
-GATEWAY=nexus scripts/bench/run-tiers.sh        # full matrix (trim with HOOKS=off / BODIES=off)
+GATEWAY=nexus scripts/bench/run-tiers.sh        # full matrix (restrict with NEXUS_AUDIT_BODIES=off)
 
-# RECOMMENDED for a high-RPS nexus run (detached) — start each cycle from a truly empty
-# state and don't burn ~5 min/cycle on an audit drain that can't finish at 40k RPS:
-nohup env GATEWAY=nexus DEEP_CLEAN=1 SKIP_VERIFY_AUDIT=1 SKIP_NEXUS_DRAIN=1 \
-  scripts/bench/run-tiers.sh > ~/nexus-tiers.log 2>&1 &
-#   DEEP_CLEAN=1        before each cycle: stop ai-gateway+hub, `nats stream purge`
-#                       NEXUS_EVENTS, wipe the spill spool, TRUNCATE with both down — so a
-#                       run never starts on the previous cycle's audit backlog (a plain
-#                       TRUNCATE alone doesn't stick; the consumer + spill-recovery re-fill it).
-#   SKIP_VERIFY_AUDIT=1 skip the post-run audit-completeness gate. Lossless is unprovable at
-#                       ~40k RPS (the pipeline only catches up slowly) so the gate just costs
-#                       ~5 min/cycle for a foregone INCOMPLETE — report throughput/latency only.
-#   SKIP_NEXUS_DRAIN=1  skip cooldown's nexus audit-drain wait (redundant once DEEP_CLEAN
-#                       guarantees a zero-start; otherwise it waits out the same slow drain).
-# (Verifying lossless audit needs a SUSTAINABLE rate instead — a low tier / rate-capped
-# open-loop where the pipeline keeps up; see §7. Also: GOMEMLIMIT must be set on the gw — see
-# the nexus Ansible role — or the SSE/12k tiers OOM-freeze it.)
+# For a long high-RPS nexus run, launch it detached:
+nohup env GATEWAY=nexus scripts/bench/run-tiers.sh > ~/nexus-tiers.log 2>&1 &
+# Every cycle already deep-cleans (stop ai-gateway+hub → `nats stream purge` NEXUS_EVENTS →
+# wipe the spill spool → TRUNCATE with both down → restart), so a run never starts on the
+# previous cycle's audit backlog. After each run, verify-audit waits 2 min and counts the
+# audit rows that landed vs requests sent (§7) — at ~40k RPS nexus won't be at 100% within
+# 2 min, and that ratio IS the honest figure (it's a measurement, not a pass/fail gate).
+# (To PROVE lossless audit you need a SUSTAINABLE rate — a low tier / rate-capped open-loop
+# where the pipeline keeps up; see §7. Also: GOMEMLIMIT must be set on the gw — see the
+# nexus Ansible role — or the SSE/12k tiers OOM-freeze it.)
 
 # hooks off vs on at the 550 chat tier, bodies held off:
 COMPARE="nexus-550-nonstream-hooksoff-bodiesoff nexus-550-nonstream-hookson-bodiesoff" scripts/bench/report.sh
@@ -499,11 +476,13 @@ log table is checked the same way), and runs automatically inside `bench.sh`:
 ```bash
 RUN_ID=<the run id> scripts/bench/verify-audit.sh
 ```
-For each gateway it: waits for the log table to stop growing (drain complete) → counts
-the captured rows → compares to the number of requests the generator actually sent.
+For each gateway it: waits **2 minutes** for the async audit to settle → counts the rows in
+its log table → shows them as a ratio of the requests the generator actually sent.
 
-- **LOSSLESS — 100%**: every request was persisted. ✅
-- **INCOMPLETE — N%**: that gateway dropped request logs under load (not lossless).
+- **100%** (e.g. nexus at a sustainable rate): every request was persisted. ✅
+- **< 100%**: the audit hadn't caught up within 2 min, or that gateway drops logs by design.
+  At the high tiers nexus won't reach 100% in 2 min — that ratio is the honest measurement,
+  not a failure (see the note below). It is a count, not a pass/fail gate.
 
 With `NEXUS_AUDIT_BODIES=on` it also checks the request/response **bodies** landed
 (`traffic_event_payload`).
@@ -533,12 +512,12 @@ PGPASSWORD=benchpass psql -h localhost -U bench -d gatewaybench -c "SELECT count
 >   *highest sustained rate at which the backlog stays bounded*, not a 40k-RPS pass/fail.
 >   Above that, durability is just each gateway's stated guarantee (block/no-drop vs spill
 >   vs best-effort) — there's no end-to-end way to prove it at that load.
-> - **At the high tiers, skip the check**: `SKIP_VERIFY_AUDIT=1` makes `verify-audit.sh` a
->   no-op (the drain wait would otherwise cost ~5 min/run for a foregone INCOMPLETE). Report
->   throughput/latency only, and say so.
+> - **At the high tiers it's a measurement, not a gate**: verify-audit always just waits 2
+>   min and reports the ratio (cheap). At ~40k RPS that ratio will be < 100% — report
+>   throughput/latency as the headline and the audit ratio as context, and say so.
 >
-> Because that backlog also outlives the run, a plain TRUNCATE between runs doesn't stick
-> (the gateway keeps flushing into the table right after). **`DEEP_CLEAN=1`** fixes that for
+> Because that backlog also outlives the run, a plain TRUNCATE between runs wouldn't stick
+> (the gateway keeps flushing into the table right after). So **every run deep-cleans**, for
 > **every** gateway fairly: `clean.sh` stops the gateway's services (dropping the in-memory
 > buffer), purges any durable backlog (nexus: `nats stream purge` the NEXUS_EVENTS stream +
 > wipe the spill spool — deleting the JetStream store dir does *not* work, nats restores it
@@ -622,33 +601,26 @@ Read by `./deploy.sh`. Anything you leave unset, `deploy.sh` asks for interactiv
 | `ASSUME_YES` | `0` | `1` = skip all confirmation prompts (CI) |
 | `PROVISION` | `0` | `1` = also run Ansible right after the boxes are up |
 
-### 10.2 Per-run — `scripts/bench/bench.env` (copy from `bench.env.example`)
+### 10.2 Per-run — inline env knobs (no config file)
 
-Read by every `scripts/bench/*.sh`. Set inline (`STAGES=… GATEWAYS=… ./bench.sh`) or edit the file.
+The benchmark has **no config file**. Set any of these inline
+(`GATEWAY=… PROFILE=… scripts/bench/run-tiers.sh`); they default in `scripts/bench/lib.sh`.
+These six are the whole list:
 
 | variable | default | what it controls |
 |----------|---------|------------------|
-| `GATEWAYS` | `nexus bifrost` | which gateways to drive (space-separated) |
-| `STAGES` | `50:30s,100:30s,200:30s,400:30s,800:60s` | **load/concurrency** — closed `N:dur`, open `@rate:dur`, ramp `@from-to:dur`. Tier-aware ladder + per-stage timing → §5 |
-| `PROFILE` | `nonstream-550` | request shape — bundled tier name **or a path to an external profile JSON** — 6 tiers, run them all → §5 |
-| `PROFILE_DIR` | `scripts/bench/profiles/` | directory the tier suite reads profiles from — point at your own set |
+| `GATEWAY` | `bifrost` | which gateway to drive (nexus/bifrost/litellm/kong/portkey/tensorzero) |
+| `STAGES` | `50:30s,100:30s,200:30s,400:30s,800:60s` | **load/concurrency** — closed `N:dur`, open `@rate:dur`, ramp `@from-to:dur` → §5 |
+| `PROFILE` | `nonstream-550` | request shape (single `bench.sh` cycle; `run-tiers.sh` runs all 6 bundled tiers) → §5 |
 | `RUN_ID` | timestamp | label for this run's output dir + compare |
-| `NEXUS_HOOKS` | `off` | nexus content hooks `off`/`on` |
-| `NEXUS_AUDIT_BODIES` | `off` | nexus full request/response body capture `off`/`on` |
-| `NEXUS_PREFILTER` | (service default) | nexus lever-#1 prefilter `on`/`off`/unset |
-| `VERIFY_NEXUS_SCAN` | `1` | `0` = skip the Vectorscan PII gate (only if you trust the build) |
-| `COOLDOWN_SECONDS` | `45` | settle time before measuring |
-| `COOLDOWN_CPU_PCT` | `15` | box must be ≤ this CPU% before a run starts |
-| `COOLDOWN_CONN_MAX` | `2` | tolerated idle keep-alive sockets before a run |
-| `MON_SECONDS` | `220` | how long the server-side monitor samples |
-| `REMOTE_OUT` | `/var/log/perf-bench` | where results land on the loadtest box |
-| `LOCAL_OUT` | `results` | where `report.sh` pulls them locally |
-| `MOCK_MODEL` / `MOCK_PORT` | `mock-gpt-4o` / `3062` | the shared model id + mock port |
-| `PG_DB` / `PG_USER` / `PG_PASSWORD` | `gatewaybench`/`bench`/`benchpass` | datastore creds (local rig only) |
-| `PORT_<gw>` / `PATH_<gw>` / `MODEL_<gw>` | per gateway | how each gateway is addressed (rarely changed) |
-| `AUTH_<gw>` | `auto` (nexus) / `Bearer sk-bench` | per-gateway auth; nexus `auto` reads the minted VK off the box |
-| `CLEAN_TABLES_<gw>` | per gateway | tables `clean.sh` truncates before a run |
-| `AUDIT_TABLE_<gw>` | nexus=`traffic_event`, bifrost=`logs` | the log table `verify-audit.sh` counts (unset → skip that gateway) |
+| `NEXUS_HOOKS` | `off` | nexus content scanning `off`/`on` (`run-tiers.sh` sweeps both) |
+| `NEXUS_AUDIT_BODIES` | `off` | nexus full request/response body capture `off`/`on` (`run-tiers.sh` sweeps both) |
+
+Everything else is a **fixed rig constant or always-on policy**, hardcoded in `lib.sh` — not a
+knob: per-gateway `PORT_/PATH_/MODEL_/AUTH_`, `MOCK_MODEL/PORT`, `PG_*`, `AUDIT_TABLE_*` /
+`CLEAN_TABLES_*`, `REMOTE_OUT/LOCAL_OUT`, the cooldown thresholds, the 2-min audit settle,
+deep-clean (always on, for fairness), and the nexus PII/redaction scan gate (always on). To
+change one of those, edit `lib.sh`.
 
 ### 10.3 Request shape — the profile JSON (`scripts/bench/profiles/*.json`)
 
@@ -700,5 +672,6 @@ not per-run knobs):
   re-running. Fix/re-apply with `ansible-playbook -i inventory.ini site.yml --limit
   <host> --tags <role>`; change ports/SG by editing the template + `aws cloudformation
   update-stack`.
-- **Secrets are never committed.** `deploy.env` and `scripts/bench/bench.env` hold your
-  local config/credentials and are gitignored — only the `*.example` files are committed.
+- **Secrets are never committed.** `deploy.env` holds your local config/credentials and is
+  gitignored — only its `*.example` is committed. The benchmark itself has no config file
+  (rig constants are in `scripts/bench/lib.sh`; run knobs are inline env vars).

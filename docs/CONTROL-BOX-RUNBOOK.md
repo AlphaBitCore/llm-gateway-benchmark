@@ -66,17 +66,13 @@ with a smoke check that proves it reaches the mock (`chatcmpl-mock`). All three 
 
 ## 3. Run the benchmark — ALL profiles (bifrost)
 
-```bash
-cd ~/llm-gateway-benchmark
-cp -n scripts/bench/bench.env.example scripts/bench/bench.env
-```
-
 `run-tiers.sh` runs **all 6 profiles** for one gateway — the three prompt sizes
 (128 / 550 / 12k) each in non-stream (throughput/RPS) and stream (TTFT) form — back to
 back, one full cycle and one report per profile. Detached, so a dropped SSH won't kill it;
 it runs unattended (each cycle's clean wipes data without prompting).
 
 ```bash
+cd ~/llm-gateway-benchmark
 nohup env GATEWAY=bifrost scripts/bench/run-tiers.sh > ~/bifrost-tiers.log 2>&1 &
 ```
 
@@ -97,9 +93,9 @@ It writes one report per profile:
 | `stream` (12k)    | `results/bifrost-12k-stream/report.md` |
 
 > **One profile only** (faster — skips 128 and the slow 12k): use `bench.sh`, which runs a
-> SINGLE profile (the `PROFILE` from `bench.env`, default `nonstream-550`):
+> SINGLE profile (default `nonstream-550`):
 > ```bash
-> BENCH_ASSUME_YES=1 GATEWAYS=bifrost RUN_ID=bifrost-550 PROFILE=nonstream-550 \
+> BENCH_ASSUME_YES=1 GATEWAY=bifrost RUN_ID=bifrost-550 PROFILE=nonstream-550 \
 >   nohup scripts/bench/bench.sh > ~/bifrost-550.log 2>&1 &
 > ```
 > Rule of thumb: **`run-tiers.sh` = all 6 profiles**, **`bench.sh` = one profile**.
@@ -143,9 +139,10 @@ step 1's `scripts/control-bootstrap.sh` (public IPs change, private IPs don't).
 
 - **Another gateway:** provision it in step 2 (`--limit mock,<gw>,loadtest`) and use
   `GATEWAY=<gw>` in step 3. Gateways: `nexus bifrost litellm kong portkey tensorzero`.
-- **One prompt size only:** `PROFILE=nonstream-550` (or `-128`, or bare `nonstream` for
-  12k; `stream-*` for TTFT) on a `bench.sh` run.
-- **Heavier load / find the knee:** `STAGES="50:30s,100:30s,200:30s,400:30s,800:60s,1200:60s,1600:60s"`.
+- **Nexus's content-scanning / full-audit scenarios:** `GATEWAY=nexus` automatically sweeps
+  `NEXUS_HOOKS` (scanning off/on) × `NEXUS_AUDIT_BODIES` (full bodies off/on) across all tiers.
 
-Full reference (every knob, methodology, A/B diffs): [`LOADTEST-RUNBOOK.md`](./LOADTEST-RUNBOOK.md).
-Control-box internals (IAM, key distribution, troubleshooting): [`CONTROL-BOX.md`](./CONTROL-BOX.md).
+The only knobs you ever set are `GATEWAY`, `PROFILE`, `STAGES`, `RUN_ID`, `NEXUS_HOOKS`,
+`NEXUS_AUDIT_BODIES` — explained in [`../scripts/bench/README.md`](../scripts/bench/README.md).
+Full methodology + A/B diffs: [`LOADTEST-RUNBOOK.md`](./LOADTEST-RUNBOOK.md). Control-box
+internals (IAM, key distribution, troubleshooting): [`CONTROL-BOX.md`](./CONTROL-BOX.md).

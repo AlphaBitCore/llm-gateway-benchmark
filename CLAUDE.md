@@ -40,7 +40,7 @@ deploy (CFN) → gen-inventory → provision (Ansible) → smoke-verify → load
 ./deploy.sh                                              # CFN: bring up the boxes
 scripts/gen-inventory.sh <stack> <key.pem> <region>      # inventory from stack outputs
 cd ansible && ansible-playbook -i inventory.ini site.yml # host-native install + per-role smoke
-cp scripts/bench/bench.env.example scripts/bench/bench.env && scripts/bench/bench.sh
+GATEWAY=bifrost scripts/bench/run-tiers.sh               # benchmark a gateway (all tiers)
 ```
 
 Each gateway role ends with a smoke check asserting it reaches the shared mock.
@@ -57,8 +57,8 @@ Each gateway role ends with a smoke check asserting it reaches the shared mock.
   `creates:`/`changed_when`).
 - **Secrets are never committed.** No real `.env`, key, password, or token in git.
   `.env`/credentials/inventory/`*.pem` are gitignored; only `*.example` templates and
-  the clearly-labelled local-rig default (`benchpass`) live in the repo. `bench.env`
-  (run config + creds) is gitignored — copy from `bench.env.example`.
+  the clearly-labelled local-rig default (`benchpass`) live in the repo. The benchmark
+  has no config file — run knobs are inline env vars (see `scripts/bench/README.md`).
 - **Host-native only.** No Docker; each service is a package/binary + systemd unit.
 - **Prebuilt artifacts.** Gateway binaries that can't be built on a stock box (Nexus
   with Vectorscan, the mock, loadtest) ship prebuilt in `artifacts/` and roles **copy**
@@ -81,7 +81,8 @@ needs the AWS CLI, an EC2 key pair, and `ansible-core`.
 
 - One Ansible role per box/concern; `site.yml` maps roles to host groups via tags
   (`--tags <role> --limit <host>` to target one). Per-gateway ports/models live in
-  `group_vars/all.yml` and `scripts/bench/bench.env`.
+  `group_vars/all.yml` (Ansible) and `scripts/bench/lib.sh` (the benchmark's hardcoded
+  rig constants); the benchmark's per-run knobs are inline env vars.
 - Gateway-specific install quirks are solved in that gateway's role with a comment
   citing the symptom (e.g. why Kong needs a placeholder Service, why LiteLLM uses a
   python3.11 venv) — so the next reader knows *why*.
