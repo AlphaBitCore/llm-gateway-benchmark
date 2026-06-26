@@ -64,29 +64,45 @@ with a smoke check that proves it reaches the mock (`chatcmpl-mock`). All three 
 
 ---
 
-## 3. Run the benchmark (bifrost, all 6 prompt-size tiers)
+## 3. Run the benchmark — ALL profiles (bifrost)
 
 ```bash
 cd ~/llm-gateway-benchmark
 cp -n scripts/bench/bench.env.example scripts/bench/bench.env
 ```
 
+`run-tiers.sh` runs **all 6 profiles** for one gateway — the three prompt sizes
+(128 / 550 / 12k) each in non-stream (throughput/RPS) and stream (TTFT) form — back to
+back, one full cycle and one report per profile. Detached, so a dropped SSH won't kill it;
+it runs unattended (each cycle's clean wipes data without prompting).
+
 ```bash
-# all tiers (128 / 550 / 12k, each non-stream + stream), detached so a dropped SSH
-# won't kill it; logs to a file. Runs unattended (clean wipes data without prompting).
 nohup env GATEWAY=bifrost scripts/bench/run-tiers.sh > ~/bifrost-tiers.log 2>&1 &
 ```
 
 ```bash
-# watch progress
+# watch progress (all 6 profiles take tens of minutes — the 12k pair is the slow part)
 tail -f ~/bifrost-tiers.log
 ```
 
-> Just ONE quick cycle instead of all tiers (550 tier only):
+It writes one report per profile:
+
+| profile | report |
+|---|---|
+| `nonstream-128` | `results/bifrost-128-nonstream/report.md` |
+| `stream-128`    | `results/bifrost-128-stream/report.md` |
+| `nonstream-550` | `results/bifrost-550-nonstream/report.md` |
+| `stream-550`    | `results/bifrost-550-stream/report.md` |
+| `nonstream` (12k) | `results/bifrost-12k-nonstream/report.md` |
+| `stream` (12k)    | `results/bifrost-12k-stream/report.md` |
+
+> **One profile only** (faster — skips 128 and the slow 12k): use `bench.sh`, which runs a
+> SINGLE profile (the `PROFILE` from `bench.env`, default `nonstream-550`):
 > ```bash
 > BENCH_ASSUME_YES=1 GATEWAYS=bifrost RUN_ID=bifrost-550 PROFILE=nonstream-550 \
 >   nohup scripts/bench/bench.sh > ~/bifrost-550.log 2>&1 &
 > ```
+> Rule of thumb: **`run-tiers.sh` = all 6 profiles**, **`bench.sh` = one profile**.
 
 ---
 
@@ -94,17 +110,18 @@ tail -f ~/bifrost-tiers.log
 
 ```bash
 cd ~/llm-gateway-benchmark
-ls -t results/                       # newest run-ids first (one per tier)
+ls -t results/                       # one dir per profile (e.g. bifrost-550-nonstream)
 ```
 
 ```bash
-cat results/<run-id>/report.md       # paste a run-id from the list above
+# the headline number (550 non-stream throughput); repeat for the other 5 dirs above
+cat results/bifrost-550-nonstream/report.md
 ```
 
-Read the report top-down: **first the generator-health validity gate** — if the load
+Read each report top-down: **first the generator-health validity gate** — if the load
 generator itself was the bottleneck (FD/port exhaustion), the row is flagged and those
-numbers don't count (re-run). Then per-stage **RPS / ok% / p99** (non-stream tiers) or
-**TTFT** (stream tiers).
+numbers don't count (re-run). Then per-stage **RPS / ok% / p99** (non-stream profiles) or
+**TTFT** (stream profiles).
 
 ---
 
