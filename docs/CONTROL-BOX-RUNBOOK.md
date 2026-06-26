@@ -140,10 +140,47 @@ step 1's `scripts/control-bootstrap.sh` (public IPs change, private IPs don't).
 
 ---
 
+## 6. Switch to another gateway — one command  (`gateway.sh`)
+
+To test gateways one at a time (cost/quota discipline: only the mock + the box under test need
+to run), don't keep all six up. `scripts/gateway.sh` manages a single gateway box's whole
+lifecycle — **stack create/terminate + Ansible provision + refreshing the control box's
+inventory, bench targets, and passwordless SSH** — so after it returns, step 3 just works.
+
+```bash
+cd ~/llm-gateway-benchmark
+scripts/gateway.sh swap bifrost litellm      # terminate bifrost, then create + provision litellm
+```
+
+Then benchmark the new one exactly as in step 3:
+
+```bash
+nohup env GATEWAY=litellm scripts/bench/run-tiers.sh > ~/litellm-tiers.log 2>&1 &
+```
+
+All the commands (gw ∈ `nexus bifrost litellm kong portkey tensorzero`):
+
+| command | what it does |
+|---|---|
+| `gateway.sh up <gw>` | CFN-create the box (if absent) + provision it |
+| `gateway.sh down <gw>` | CFN-**terminate** the box → frees its vCPU + cost |
+| `gateway.sh redeploy <gw>` | re-apply **stack + Ansible** in place (push updated template / role / artifacts to an already-up box) |
+| `gateway.sh rebuild <gw>` | terminate + recreate **fresh**, then provision (clean slate) |
+| `gateway.sh swap <old> <new>` | `down <old>` then `up <new>` |
+
+> Every command ends by re-running `control-ssh-setup.sh` + `gen-inventory.sh`, so the new
+> box's (possibly new) private IP lands in `inventory.ini`, `host_targets.env`, and
+> `~/.ssh/config`, and passwordless SSH is asserted — you never hand-edit IPs. The load
+> generator reads its `--target` from the inventory at run time, so there's nothing static to
+> update on the loadtest box. `down` frees vCPU so the next `up` has quota (that's why `swap`
+> goes down-then-up). Needs spare vCPU for `up`; if the account is full, `down` something first.
+
+---
+
 ### Change what you test (same flow, different value)
 
-- **Another gateway:** provision it in step 2 (`--limit mock,<gw>,loadtest`) and use
-  `GATEWAY=<gw>` in step 3. Gateways: `nexus bifrost litellm kong portkey tensorzero`.
+- **Another gateway:** use `scripts/gateway.sh swap <old> <new>` (§6), then `GATEWAY=<new>` in
+  step 3. Or, if the box is already provisioned, just change `GATEWAY=` in step 3.
 - **Nexus's content-scanning / full-audit scenarios:** `GATEWAY=nexus` automatically sweeps
   `NEXUS_HOOKS` (scanning off/on) × `NEXUS_AUDIT_BODIES` (full bodies off/on) across all tiers.
 

@@ -84,6 +84,27 @@ ansible-playbook site.yml                                 # the whole matrix
 
 No `aws configure` is needed on the box — `ControlRole` supplies the credentials.
 
+## Swap gateways in one command (`scripts/gateway.sh`)
+
+To test gateways one at a time without keeping all six running, `scripts/gateway.sh` wraps the
+whole per-gateway lifecycle — **CFN toggle (`Deploy<Gw>`) + Ansible provision + refreshing the
+control box's `inventory.ini` / `host_targets.env` / `~/.ssh/config` + passwordless SSH** — so the
+bench scripts work against the box you bring up with no manual IP edits:
+
+```bash
+scripts/gateway.sh swap bifrost litellm   # terminate bifrost, create + provision litellm
+scripts/gateway.sh down  <gw>             # terminate (frees vCPU + cost)
+scripts/gateway.sh up    <gw>             # create + provision
+scripts/gateway.sh redeploy <gw>          # re-apply stack + ansible in place (push updates)
+scripts/gateway.sh rebuild  <gw>          # terminate + recreate fresh, then provision
+```
+
+It reuses `cfn update-stack` (Deploy<Gw> toggled, all other params `UsePreviousValue`),
+`control-ssh-setup.sh`, and `gen-inventory.sh` — i.e. it codifies the manual update-stack +
+re-bootstrap dance below into one idempotent command. Run it from the control box (or a laptop
+with `KEY_FILE` set). See the user-facing flow in
+[`CONTROL-BOX-RUNBOOK.md` §6](./CONTROL-BOX-RUNBOOK.md).
+
 ## Gotchas this codifies
 
 - **`Connection closed by <ip> port 22` on a JUST-deployed box** → not a security-group /
