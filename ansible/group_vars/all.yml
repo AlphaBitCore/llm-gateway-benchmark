@@ -134,5 +134,10 @@ pg_bench_db: "gatewaybench"
 pg_bench_user: "bench"
 pg_bench_password: "benchpass"      # local rig only; never a real secret
 
+# LiteLLM proxy master key. Enables the bundled Admin UI login (username `admin`,
+# password = this key) AND makes the proxy require it — so the benchmark passes it as
+# litellm's virtual key (lib.sh AUTH_litellm must match). Local rig only; never a real secret.
+litellm_master_key: "sk-benchpass"
+
 # --- VPC CIDR (mock systemd IPAddressAllow must include this for multi-box reach) ---
 vpc_cidr: "10.0.0.0/16"

@@ -40,6 +40,15 @@
           type: redis
           host: localhost
           port: 6379
+      # master_key enables the bundled Admin UI login (admin / this key) and makes the
+      # proxy require it. No database_url: the UI logs in + shows config-backed pages, but
+      # DB-backed pages (virtual keys / users / spend logs) stay inert — kept off on purpose
+      # so litellm stays a pure proxy on the hot path (its PG would be key/budget mgmt, not
+      # the measured path; see the systemd unit note). To get the full UI, add
+      # `database_url: postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost/{{ pg_bench_db }}`
+      # here — but that changes the proxy baseline, so it's a deliberate opt-in, not default.
+      general_settings:
+        master_key: {{ litellm_master_key }}
   notify: restart litellm
 
 - name: LiteLLM systemd unit
@@ -74,11 +83,11 @@
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ ports.litellm }}/v1/chat/completions"
     method: POST
-    headers: { Authorization: "Bearer sk-1234" }
+    headers: { Authorization: "Bearer {{ litellm_master_key }}" }
     body_format: json
     body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_litellm" }] }
     return_content: true
   register: r
   failed_when: "'chatcmpl-mock' not in (r.content | default(''))"
-  # Note: LiteLLM proxy may require a master key; if so set LITELLM_MASTER_KEY and
-  # adjust the Authorization header. First deploy will surface it (we verify live).
+  # The proxy now requires master_key (set in config.yaml general_settings), so the smoke
+  # authenticates with it — and so must the benchmark (lib.sh AUTH_litellm = same key).
