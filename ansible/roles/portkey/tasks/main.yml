@@ -26,13 +26,34 @@
     depth: 1
     version: main
 
-- name: npm install + build
-  ansible.builtin.shell: |
-    cd /opt/portkey
-    npm ci
-    npm run build
-  args:
-    creates: /opt/portkey/build
+- name: Is Portkey already built?
+  ansible.builtin.stat: { path: /opt/portkey/build }
+  register: portkey_build
+
+# Portkey reads conf.json from the gateway root. Without admin_token the bundled local UI at
+# /public is locked ("Admin token is required…"). We keep the upstream's default plugins and
+# add the token. NOTE: `rollup -c` inlines this JSON into build/start-server.js at BUILD time,
+# so a token change only takes effect after a rebuild — hence the build task's `when` below.
+- name: Portkey conf.json (admin_token unlocks the local /public UI)
+  ansible.builtin.copy:
+    dest: /opt/portkey/conf.json
+    mode: "0644"
+    content: |
+      {
+        "admin_token": "{{ portkey_admin_token }}",
+        "plugins_enabled": ["default", "portkey"],
+        "cache": false
+      }
+  register: portkey_conf
+  notify: restart portkey
+
+- name: npm ci (deps)
+  ansible.builtin.command: { cmd: npm ci, chdir: /opt/portkey, creates: /opt/portkey/node_modules }
+
+- name: npm run build (initial build, or rebuild when conf.json changed — token is build-time inlined)
+  ansible.builtin.command: { cmd: npm run build, chdir: /opt/portkey }
+  when: not portkey_build.stat.exists or (portkey_conf is changed)
+  notify: restart portkey
 
 - name: Portkey systemd unit
   ansible.builtin.copy:
