@@ -17,8 +17,8 @@
     set -e
     python3.11 -m venv /opt/litellm-venv
     /opt/litellm-venv/bin/pip install --upgrade pip
-    # uvloop + httptools: uvicorn (litellm's server) auto-uses them when present — a faster
-    # event loop + C HTTP parser, the main lever left for a Python proxy after workers=vcpus.
+    # uvloop + httptools: uvicorn auto-uses them when present (a faster event loop + C HTTP
+    # parser) — the main lever left for a Python proxy once workers already equal vcpus.
     /opt/litellm-venv/bin/pip install "litellm[proxy]" uvloop httptools
   args:
     creates: /opt/litellm-venv/bin/litellm
