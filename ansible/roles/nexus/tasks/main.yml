@@ -108,11 +108,19 @@
   args: { creates: /etc/nexus/secrets.env }
 
 - name: Apply DB schema + reference seed (Prisma)
+  # --accept-data-loss: this is a throwaway BENCHMARK DB (truncated every run, re-seeded
+  # right below), so it's safe — and it lets db:push HEAL schema drift on a box that was
+  # provisioned before a schema change. Postgres can't auto-cast e.g. TEXT→BYTEA, so a
+  # plain `prisma db push` errors on such a column (it leaves the old type → the gw writes
+  # s2-compressed bytes into a TEXT column → 22021 → hub poison-skips → nothing lands).
+  # With --accept-data-loss prisma recreates the column at the schema's type. Passed via
+  # `npm run db:push -- …` so the committed artifacts/db-migrate stays an exact mirror of
+  # nexus-gateway main (the rig-specific flag lives here in the role, not in the asset).
   ansible.builtin.shell: |
     cd /opt/perf/db-migrate
     npm install --no-audit --no-fund
     set -a; . /etc/nexus/secrets.env; set +a   # ADMIN_KEY_HMAC_SECRET + CREDENTIAL_ENCRYPTION_KEY for the bootstrap seed
-    DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run db:push
+    DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run db:push -- --accept-data-loss
     DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run seed:prod
   changed_when: true
 
