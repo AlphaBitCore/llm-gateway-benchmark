@@ -26,7 +26,10 @@ redis_pkg: "redis6"          # AL2023 package name
 mock_host: "{{ hostvars[groups['mock'][0]].private_ip | default('127.0.0.1') }}"
 mock_port: 3062
 mock_base_url: "http://{{ mock_host }}:{{ mock_port }}"
-mock_model: "mock-gpt-4o"          # any mock-* id the provider lists
+mock_model: "mock-gpt-4o"          # the model every gateway calls. The mock ECHOES any
+                                   # model id, so this need not be in its /v1/models catalog
+                                   # (which now advertises mock-gpt-5.5/4.1/o3/… via
+                                   # --model-prefix mock) — it just has to start with mock-.
 mock_api_key: "sk-mock-bench"      # mock ignores the key; gateways still need one set
 
 # --- Gateway listen ports (must match the CloudFormation security group) ---

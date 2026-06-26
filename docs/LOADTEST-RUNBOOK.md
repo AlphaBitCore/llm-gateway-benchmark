@@ -9,6 +9,10 @@ The rig benchmarks several LLM gateways **head-to-head**: each gateway runs on i
 EC2 box, all forwarding to one shared mock upstream, with a dedicated load-generator
 box. You bring it up on demand and tear it down when done.
 
+> **Just want to run it from the in-VPC control box?** Use
+> [`CONTROL-BOX-RUNBOOK.md`](./CONTROL-BOX-RUNBOOK.md) — a strictly linear, copy-paste
+> sequence (no decisions). This document is the full reference behind it.
+
 ---
 
 ## Quick answers — every task is one command

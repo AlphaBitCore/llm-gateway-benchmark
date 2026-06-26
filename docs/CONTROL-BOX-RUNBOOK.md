@@ -1,0 +1,134 @@
+# Benchmark runbook — run everything from the control box (copy-paste)
+
+A strictly linear guide: **type each command in order, top to bottom**. No branching, no
+decisions. It assumes the rig stack (`gw-bench`) is already deployed and includes a control
+box (it does by default — `DeployControl=true`). Everything runs **on the control box**.
+
+Defaults used below — change only if your rig differs:
+`STACK=gw-bench` · `REGION=us-east-1` · key `llm-bench-key-abc` · gateway under test `bifrost`.
+
+---
+
+## 0. Get onto the control box  (run on YOUR LAPTOP, once)
+
+```bash
+# the control box's current public IP (it changes if the box is stopped/started)
+aws ec2 describe-instances --region us-east-1 \
+  --filters "Name=tag:aws:cloudformation:stack-name,Values=gw-bench" \
+            "Name=tag:Role,Values=control" "Name=instance-state-name,Values=running" \
+  --query "Reservations[].Instances[].PublicIpAddress" --output text
+```
+
+```bash
+# SSH in with the stack key (use the IP printed above)
+ssh -i ~/.ssh/llm-bench-key-abc.pem ec2-user@<CONTROL_PUBLIC_IP>
+```
+
+Everything from here runs **on the control box**.
+
+---
+
+## 1. One-time setup on the control box
+
+```bash
+# clone the repo (skip if already cloned)
+git clone git@github.com:itechchoice/llm-gateway-benchmark.git ~/llm-gateway-benchmark
+cd ~/llm-gateway-benchmark
+```
+
+```bash
+# generate this box's SSH key + authorize it on every rig box (over SSM; ~30s)
+scripts/control-ssh-setup.sh
+```
+
+```bash
+# install Ansible collections + write the inventory (uses this box's own key)
+scripts/control-bootstrap.sh
+```
+
+> If you ever stop/start rig boxes, re-run `scripts/control-bootstrap.sh` to refresh the
+> inventory (private IPs are stable, but it re-checks the stack).
+
+---
+
+## 2. Install the gateway software on the boxes
+
+```bash
+cd ~/llm-gateway-benchmark/ansible
+ansible-playbook site.yml --limit mock,bifrost,loadtest
+```
+
+This provisions the shared mock, the bifrost gateway, and the load generator. Each finishes
+with a smoke check that proves it reaches the mock (`chatcmpl-mock`). All three must end
+`failed=0`. (To also do nexus later: `--limit mock,nexus,loadtest`.)
+
+---
+
+## 3. Run the benchmark (bifrost, all 6 prompt-size tiers)
+
+```bash
+cd ~/llm-gateway-benchmark
+cp -n scripts/bench/bench.env.example scripts/bench/bench.env
+```
+
+```bash
+# all tiers (128 / 550 / 12k, each non-stream + stream), detached so a dropped SSH
+# won't kill it; logs to a file. Runs unattended (clean wipes data without prompting).
+nohup env GATEWAY=bifrost scripts/bench/run-tiers.sh > ~/bifrost-tiers.log 2>&1 &
+```
+
+```bash
+# watch progress
+tail -f ~/bifrost-tiers.log
+```
+
+> Just ONE quick cycle instead of all tiers (550 tier only):
+> ```bash
+> BENCH_ASSUME_YES=1 GATEWAYS=bifrost RUN_ID=bifrost-550 PROFILE=nonstream-550 \
+>   nohup scripts/bench/bench.sh > ~/bifrost-550.log 2>&1 &
+> ```
+
+---
+
+## 4. Read the results
+
+```bash
+cd ~/llm-gateway-benchmark
+ls -t results/                       # newest run-ids first (one per tier)
+```
+
+```bash
+cat results/<run-id>/report.md       # paste a run-id from the list above
+```
+
+Read the report top-down: **first the generator-health validity gate** — if the load
+generator itself was the bottleneck (FD/port exhaustion), the row is flagged and those
+numbers don't count (re-run). Then per-stage **RPS / ok% / p99** (non-stream tiers) or
+**TTFT** (stream tiers).
+
+---
+
+## 5. Stop the boxes when done (save cost)
+
+```bash
+cd ~/llm-gateway-benchmark
+scripts/box.sh stop bifrost loadtest        # keep mock + control if you'll test more soon
+# or stop everything except the control box:
+# scripts/box.sh stop mock bifrost loadtest
+```
+
+Stopped boxes keep their disk; restart with `scripts/box.sh start <role>` then re-run
+step 1's `scripts/control-bootstrap.sh` (public IPs change, private IPs don't).
+
+---
+
+### Change what you test (same flow, different value)
+
+- **Another gateway:** provision it in step 2 (`--limit mock,<gw>,loadtest`) and use
+  `GATEWAY=<gw>` in step 3. Gateways: `nexus bifrost litellm kong portkey tensorzero`.
+- **One prompt size only:** `PROFILE=nonstream-550` (or `-128`, or bare `nonstream` for
+  12k; `stream-*` for TTFT) on a `bench.sh` run.
+- **Heavier load / find the knee:** `STAGES="50:30s,100:30s,200:30s,400:30s,800:60s,1200:60s,1600:60s"`.
+
+Full reference (every knob, methodology, A/B diffs): [`LOADTEST-RUNBOOK.md`](./LOADTEST-RUNBOOK.md).
+Control-box internals (IAM, key distribution, troubleshooting): [`CONTROL-BOX.md`](./CONTROL-BOX.md).

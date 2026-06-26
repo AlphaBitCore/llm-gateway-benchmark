@@ -50,9 +50,9 @@ actually reaches the mock and not a real provider.
 
 > **Control machine = a laptop, or the in-VPC control box.** The stack deploys a small
 > `c6i.xlarge` **control box** by default (`DeployControl=true`) to run all of the above
-> from inside the VPC. Set its key up with `scripts/control-ssh-setup.sh`, then on the box
-> `scripts/control-bootstrap.sh` (installs collections + writes inventory). Full guide:
-> [`docs/CONTROL-BOX.md`](./docs/CONTROL-BOX.md).
+> from inside the VPC. For a strictly linear copy-paste sequence (SSH in → setup → run →
+> read results), follow [`docs/CONTROL-BOX-RUNBOOK.md`](./docs/CONTROL-BOX-RUNBOOK.md);
+> control-box internals (IAM, key distribution) are in [`docs/CONTROL-BOX.md`](./docs/CONTROL-BOX.md).
 
 ## 3. Run the benchmark
 ```bash
@@ -98,5 +98,5 @@ scripts/          deploy.sh · down.sh · gen-inventory.sh · box.sh · nexus-co
                   control-ssh-setup.sh · control-bootstrap.sh (in-VPC control box)
 scripts/bench/    load-test orchestration (clean/setup/restart/run/monitor/report) + profiles
 artifacts/        prebuilt linux/amd64 binaries + cp-ui zip + prisma db-migrate
-docs/             LOADTEST-RUNBOOK.md · CONTROL-BOX.md
+docs/             LOADTEST-RUNBOOK.md · CONTROL-BOX-RUNBOOK.md · CONTROL-BOX.md
 ```
