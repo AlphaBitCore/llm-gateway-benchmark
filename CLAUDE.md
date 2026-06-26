@@ -10,7 +10,7 @@ for the quickstart.
 
 - A **multi-box** matrix: each gateway (Nexus, Bifrost, LiteLLM, Kong, Portkey,
   TensorZero) runs **isolated on its own EC2 box**, all in one subnet, all forwarding
-  to a single **shared mock provider** (`id == chatcmpl-llm-mock`). Plus a load-
+  to a single **shared mock provider** (`id == chatcmpl-mock`). Plus a load-
   generator box running the project's own Go `loadtest` (the only load tool).
 - **Host-native, no containers** — every service is a package/binary + systemd unit
   (or `kong start`). Datastores (PostgreSQL/Redis/NATS) are host-native too.

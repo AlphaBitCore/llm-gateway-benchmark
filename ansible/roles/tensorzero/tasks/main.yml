@@ -91,7 +91,7 @@
 # TensorZero's OpenAI-compatible endpoint is /openai/v1/chat/completions and the
 # model field MUST be `tensorzero::model_name::<model>`. It rewrites the upstream
 # response (its own id), so the smoke checks for a valid completion ("choices")
-# rather than the mock's chatcmpl-llm-mock id. The loadtest must use this same
+# rather than the mock's chatcmpl-mock id. The loadtest must use this same
 # model string + path (see host_targets.env / bench.env MODEL_tensorzero).
 - name: Smoke — TensorZero proxies to the mock
   ansible.builtin.uri:

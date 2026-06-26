@@ -154,6 +154,6 @@
     status_code: [200]
     return_content: true
   register: r
-  failed_when: "'chatcmpl-llm-mock' not in (r.content | default(''))"
+  failed_when: "'chatcmpl-mock' not in (r.content | default(''))"
   retries: 3
   delay: 3

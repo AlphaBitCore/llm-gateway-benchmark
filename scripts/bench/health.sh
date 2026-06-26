@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # health.sh — pre-flight gate: confirm each selected gateway is UP and actually
-# routing to the shared mock (returns the mock signature `chatcmpl-llm-mock`, or a
+# routing to the shared mock (returns the mock signature `chatcmpl-mock`, or a
 # valid completion for TensorZero which rewrites the response id). Runs from the
 # control machine and probes each gateway ON ITS OWN BOX (127.0.0.1) over SSH, so it
 # needs no inter-box SSH. Each gateway uses its own routing (Bifrost's model form,
@@ -43,8 +43,8 @@ health_gw() {
       && ok "  $gw healthy (routes to mock; id rewritten)" \
       || { warn "  $gw UNHEALTHY: $(printf '%s' "$resp" | head -c 160)"; fail=1; }
   else
-    printf '%s' "$resp" | grep -q 'chatcmpl-llm-mock' \
-      && ok "  $gw healthy (chatcmpl-llm-mock)" \
+    printf '%s' "$resp" | grep -q 'chatcmpl-mock' \
+      && ok "  $gw healthy (chatcmpl-mock)" \
       || { warn "  $gw UNHEALTHY: $(printf '%s' "$resp" | head -c 160)"; fail=1; }
   fi
 }

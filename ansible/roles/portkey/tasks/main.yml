@@ -79,6 +79,6 @@
     body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_portkey" }] }
     return_content: true
   register: r
-  failed_when: "'chatcmpl-llm-mock' not in (r.content | default(''))"
+  failed_when: "'chatcmpl-mock' not in (r.content | default(''))"
   # build entrypoint path / header names may vary by Portkey version — first live
   # deploy confirms; adjust ExecStart (build/start-server.js) + headers if needed.

@@ -45,7 +45,7 @@ ansible-playbook -i inventory.ini site.yml                 # everything
 # or one gateway:  ansible-playbook -i inventory.ini site.yml --tags kong --limit kong
 ```
 Each role finishes with a **smoke check** asserting the mock signature
-(`id == chatcmpl-llm-mock`, prompt echoed, usage 9/1/10) — proof the gateway
+(`id == chatcmpl-mock`, prompt echoed, usage 9/1/10) — proof the gateway
 actually reaches the mock and not a real provider.
 
 > **Control machine = a laptop, or the in-VPC control box.** The stack deploys a small

@@ -311,24 +311,36 @@ model traffic_event {
 /// override columns (interception_domain.capture_*, Provider.capture_*).
 ///
 /// Body storage is two-tier (E33):
-///   inline_request_body  — TEXT inline copy when extracted size < 256 KiB.
-///                          Holds the captured body verbatim (UTF-8) or base64
-///                          (binary / embedded-NUL); inline_request_encoding
-///                          discriminates ("text" | "base64"). Stored as TEXT,
-///                          not JSONB, so PostgreSQL stores the bytes as-is with
-///                          no parse/validate/tree-store on insert — the bodies
-///                          are read whole, never JSON-path-queried.
+///   inline_request_body  — BYTEA inline copy when extracted size < 256 KiB.
+///                          Holds the captured body's RAW bytes — text verbatim,
+///                          arbitrary binary, or a raw zstd/s2 compressed frame;
+///                          inline_request_encoding discriminates
+///                          ("text" | "binary" | "zstd" | "s2", legacy "base64").
+///                          BYTEA (not TEXT/JSONB) so PostgreSQL stores the bytes
+///                          as-is with no parse/validate/tree-store on insert AND
+///                          no base64 inflation — audit-body disk WRITE bandwidth
+///                          is the single-box no-loss bottleneck, so the former
+///                          base64-in-TEXT +33% is removed. Bodies are read whole,
+///                          never JSON-path-queried.
 ///   request_spill_ref    — JSONB { backend, key, size, sha256, content_type }
 ///                          when stored via shared/spillstore (large bodies)
 /// Exactly one of (inline_*, *_spill_ref) is set per direction; both NULL means
 /// capture was disabled for that scope.
 ///
+/// MIGRATION (1.0 GA persisted contract): inline_*_body changed TEXT→BYTEA.
+/// A prod migration must re-encode pre-existing rows — "zstd"/"s2"/"base64" rows
+/// held base64 text whose bytes survive the type swap as base64 ASCII; the
+/// "base64" read path decodes them, but "zstd"/"s2" rows need their base64 text
+/// decoded to the raw frame (UPDATE … set body = decode(convert_from(body,'UTF8'),
+/// 'base64')) or they read as absent. The rig validates -33% on a wiped DB; the
+/// prod re-encode migration + CHANGELOG note are tracked separately.
+///
 /// `*_size_bytes` is the true extracted size before any inline truncation.
 /// `*_truncated` is true when the inline copy was capped at the threshold.
 model traffic_event_payload {
   traffic_event_id         String   @id
-  inline_request_body      String?  @map("inline_request_body") @db.Text
-  inline_response_body     String?  @map("inline_response_body") @db.Text
+  inline_request_body      Bytes?   @map("inline_request_body") @db.ByteA
+  inline_response_body     Bytes?   @map("inline_response_body") @db.ByteA
   inline_request_encoding  String?  @map("inline_request_encoding")
   inline_response_encoding String?  @map("inline_response_encoding")
   request_spill_ref        Json?    @map("request_spill_ref")

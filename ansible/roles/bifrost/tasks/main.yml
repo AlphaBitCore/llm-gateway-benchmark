@@ -87,7 +87,7 @@
 - name: Wait for Bifrost (first start may download the pinned transport binary)
   ansible.builtin.wait_for: { port: "{{ ports.bifrost }}", host: 127.0.0.1, timeout: 180 }
 
-- name: Smoke — must hit the mock (id == chatcmpl-llm-mock)
+- name: Smoke — must hit the mock (id == chatcmpl-mock)
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ ports.bifrost }}/v1/chat/completions"
     method: POST
@@ -95,4 +95,4 @@
     return_content: true
     body: { model: "mock-provider/{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_bifrost" }] }
   register: r
-  failed_when: "'chatcmpl-llm-mock' not in (r.content | default(''))"
+  failed_when: "'chatcmpl-mock' not in (r.content | default(''))"

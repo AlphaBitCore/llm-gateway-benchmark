@@ -86,7 +86,7 @@ any_invalid=0
   echo
   echo "- profile: \`${PROFILE}\`  ·  stages: \`${STAGES}\`  ·  nexus hooks: \`${NEXUS_HOOKS:-off}\`"
   echo "- gateways: \`${GATEWAYS}\`"
-  echo "- mock upstream: shared (id \`chatcmpl-llm-mock\`); all gateways forward to it over the private subnet"
+  echo "- mock upstream: shared (id \`chatcmpl-mock\`); all gateways forward to it over the private subnet"
   echo "- **comparison metric: per-gateway TTFT** — the shared mock's upstream latency"
   echo "  is common to every gateway, so it cancels in the gateway-to-gateway TTFT delta."
   echo

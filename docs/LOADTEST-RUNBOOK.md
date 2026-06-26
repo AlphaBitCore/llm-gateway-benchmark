@@ -36,7 +36,7 @@ in the numbered sections below.
 | **Pick the prompt size** | `PROFILE=nonstream-550 scripts/bench/bench.sh` | 6 tiers — `nonstream-128`/`stream-128`, `nonstream-550`/`stream-550`, `nonstream`/`stream`; **run them all**, size decides the bottleneck → §5 |
 | **Set the concurrency / load** | `STAGES="200:60s" scripts/bench/bench.sh` | closed `N:dur` · open `@rate:dur` · ramp `@from-to:dur`; ladder is **tier-aware** → §5 |
 | **Read the report** | `cat results/<run>/report.md`  ·  A/B diff: `COMPARE="off on" scripts/bench/report.sh` | per-stage RPS/ok%/p99/TTFT + validity gate → §6 |
-| **Check the targets are healthy** | `scripts/bench/health.sh` | every selected gateway must route to the mock (`chatcmpl-llm-mock`) → §5 |
+| **Check the targets are healthy** | `scripts/bench/health.sh` | every selected gateway must route to the mock (`chatcmpl-mock`) → §5 |
 | **Check how much audit data was lost** | `scripts/bench/verify-audit.sh` | per gateway: captured rows vs requests sent → **LOSSLESS / INCOMPLETE N%** → §7 |
 | **Nexus: hooks ON vs OFF** | `NEXUS_HOOKS=on scripts/bench/bench.sh` / `NEXUS_HOOKS=off …` | the headline comparison (content scanning on/off) → §5 |
 | **Nexus: capture full bodies** | `NEXUS_AUDIT_BODIES=on scripts/bench/bench.sh` | audit stores the full prompt + completion **text** (not just metadata) — the heaviest lossless-audit case → §5, §7 |
@@ -129,7 +129,7 @@ their bits).
 
 **Success looks like** `PLAY RECAP` with `failed=0` for every box, and each gateway's
 `Smoke ... ok` line (it confirms the gateway reaches the mock and gets
-`chatcmpl-llm-mock` back). The `Could not match supplied host pattern: litellm/kong/...`
+`chatcmpl-mock` back). The `Could not match supplied host pattern: litellm/kong/...`
 lines are **normal** for gateways you didn't deploy — they're skipped, not failed.
 
 To re-apply just one box/role later:
@@ -142,7 +142,7 @@ ansible-playbook -i inventory.ini site.yml --tags <role> --limit <role>   # e.g.
 ## 4. The boxes (what each one is)
 
 All gateways forward to the **shared mock**, which always answers with
-`id == chatcmpl-llm-mock` — that string is the end-to-end "routing works" signal.
+`id == chatcmpl-mock` — that string is the end-to-end "routing works" signal.
 Every gateway is driven at the SAME underlying model so the comparison is apples-to-apples;
 only the model-id string each gateway expects differs.
 
@@ -578,7 +578,7 @@ scripts/gen-inventory.sh gw-bench ~/.ssh/<your-key>.pem us-east-1
 |---------|-------------|
 | `deploy.sh`: `unbound variable` | you're on an ancient bash — the scripts handle bash 3.2 (macOS); re-pull if you see this. |
 | ansible: `Could not match host pattern: kong/...` | normal — that gateway isn't deployed (`DEPLOY_*=false`). Not an error. |
-| smoke fails / not `chatcmpl-llm-mock` | the gateway can't reach the mock — check the mock box is up and the SG allows the port. |
+| smoke fails / not `chatcmpl-mock` | the gateway can't reach the mock — check the mock box is up and the SG allows the port. |
 | nexus services not running | re-run `--tags nexus --limit nexus`; check `systemctl status nexus-ai-gateway nexus-hub nexus-control-plane nats` on the box (note: the unit is `nexus-hub`, the binary is `nexus-hub`). |
 | `verify-audit` shows INCOMPLETE | either the audit truly dropped under load, or it hadn't fully drained — re-run; it waits for drain. |
 | can't `ssh ec2-user@<box>` | use `-i ~/.ssh/<key>.pem`, or add your pubkey via `BENCH_SSH_PUBLIC_KEYS` in `deploy.env` and re-provision. |
