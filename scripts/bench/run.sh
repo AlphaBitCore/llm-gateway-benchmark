@@ -25,10 +25,18 @@ for gw in $GATEWAY; do
   path="$(gw_path "$gw")"; model="$(gw_model "$gw")"
   vk="$(gw_auth "$gw")"; vk="${vk#Bearer }"   # --vk wants the bare token
   outdir="$REMOTE_OUT/$RUN/$gw"
+  # Per-gateway extra headers (mirrors health.sh). Portkey has no static config — it
+  # picks the upstream from x-portkey-provider + x-portkey-custom-host on each request,
+  # so a plain OpenAI request 400s without them. Needs loadtest's -header flag.
+  hdr=""
+  if [ "$gw" = "portkey" ]; then
+    mock_priv="$(inv_priv mock)"
+    hdr="--header 'x-portkey-provider: openai' --header 'x-portkey-custom-host: http://$mock_priv:${MOCK_PORT:-3062}/v1'"
+  fi
   inf "  → $gw  http://$priv:$port$path  (model $model)"
   on loadtest "sudo mkdir -p $outdir && sudo chown \$(id -u):\$(id -g) $outdir && \
     /usr/local/bin/loadtest --config $remote_profile \
-      --target 'http://$priv:$port$path' --model '$model' --vk '$vk' \
+      --target 'http://$priv:$port$path' --model '$model' --vk '$vk' $hdr \
       --stages '$STAGES' --out $outdir 2>&1 | tee $outdir/console.txt" \
     && ok "  $gw run done" || warn "  $gw run reported errors (check console.txt)"
 done
