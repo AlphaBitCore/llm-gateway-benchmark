@@ -42,6 +42,8 @@ ADMIN_CIDR="${ADMIN_CIDR:-}"
 ACCESS_CIDR="${ACCESS_CIDR:-0.0.0.0/0}"   # gateway/UI/mock/metrics ports (public so others can reproduce)
 GATEWAY_TYPE="${GATEWAY_TYPE:-c6i.4xlarge}"
 AUX_TYPE="${AUX_TYPE:-c6i.4xlarge}"
+CONTROL_TYPE="${CONTROL_TYPE:-c6i.xlarge}"        # control box: 4 vCPU / 8 GiB (orchestration only)
+CONTROL_VOLUME_GIB="${CONTROL_VOLUME_GIB:-200}"   # control box root gp3 (plain gp3, no provisioned IOPS)
 VOLUME_GIB="${VOLUME_GIB:-120}"
 VOLUME_IOPS="${VOLUME_IOPS:-12000}"             # gp3 IOPS (>= 4x throughput MB/s)
 VOLUME_THROUGHPUT="${VOLUME_THROUGHPUT:-1000}"  # gp3 MB/s; real cap is instance EBS bw (~593 sustained on c6i.4xlarge)
@@ -53,6 +55,7 @@ DEPLOY_LITELLM="${DEPLOY_LITELLM:-false}"
 DEPLOY_KONG="${DEPLOY_KONG:-false}"
 DEPLOY_PORTKEY="${DEPLOY_PORTKEY:-false}"
 DEPLOY_TENSORZERO="${DEPLOY_TENSORZERO:-false}"
+DEPLOY_CONTROL="${DEPLOY_CONTROL:-true}"    # in-VPC control box (set DEPLOY_CONTROL=false in deploy.env to skip it)
 ASSUME_YES="${ASSUME_YES:-0}"
 PROVISION="${PROVISION:-0}"
 
@@ -151,10 +154,12 @@ check_vcpu_quota() {
   for v in "$DEPLOY_NEXUS" "$DEPLOY_BIFROST" "$DEPLOY_LITELLM" "$DEPLOY_KONG" "$DEPLOY_PORTKEY" "$DEPLOY_TENSORZERO"; do
     [ "$v" = "true" ] && gw=$((gw+1)); done
   for v in "$DEPLOY_MOCK" "$DEPLOY_LOADTEST"; do [ "$v" = "true" ] && aux=$((aux+1)); done
-  local gv av; gv="$(aws_ ec2 describe-instance-types --instance-types "$GATEWAY_TYPE" --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>/dev/null || echo 0)"
+  local ctl=0; [ "$DEPLOY_CONTROL" = "true" ] && ctl=1
+  local gv av cv; gv="$(aws_ ec2 describe-instance-types --instance-types "$GATEWAY_TYPE" --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>/dev/null || echo 0)"
   av="$(aws_ ec2 describe-instance-types --instance-types "$AUX_TYPE" --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>/dev/null || echo 0)"
-  case "$gv$av" in *[!0-9]*|"") warn "couldn't read instance-type vCPUs; skipping quota check"; return 0 ;; esac
-  local need=$(( gw*gv + aux*av ))
+  cv="$(aws_ ec2 describe-instance-types --instance-types "$CONTROL_TYPE" --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>/dev/null || echo 0)"
+  case "$gv$av$cv" in *[!0-9]*|"") warn "couldn't read instance-type vCPUs; skipping quota check"; return 0 ;; esac
+  local need=$(( gw*gv + aux*av + ctl*cv ))
   # L-1216C47A = "Running On-Demand Standard (A,C,D,H,I,M,R,T,Z) instances", in vCPUs.
   # get-service-quota returns the APPLIED value; fall back to the AWS default if the
   # account never customised it.
@@ -162,7 +167,7 @@ check_vcpu_quota() {
   [ -n "$quota" ] || quota="$(aws_ service-quotas get-aws-default-service-quota --service-code ec2 --quota-code L-1216C47A --query 'Quota.Value' --output text 2>/dev/null || true)"
   if [ -z "$quota" ]; then warn "couldn't read the On-Demand vCPU quota; skipping quota check"; return 0; fi
   quota="${quota%.*}"
-  inf "vCPU need: $need  ($gw gateway×$gv + $aux aux×$av)   |   account On-Demand Standard quota: $quota vCPU"
+  inf "vCPU need: $need  ($gw gateway×$gv + $aux aux×$av + $ctl control×$cv)   |   account On-Demand Standard quota: $quota vCPU"
   if [ "$need" -gt "$quota" ]; then
     warn "this matrix needs $need vCPU but the account quota is $quota."
     ask "continue anyway (deploy may fail with VcpuLimitExceeded)?" \
@@ -393,7 +398,8 @@ fi
 # ---------- 4. plan + confirm ----------
 boxes=""
 for kv in MOCK:$DEPLOY_MOCK NEXUS:$DEPLOY_NEXUS BIFROST:$DEPLOY_BIFROST LOADTEST:$DEPLOY_LOADTEST \
-          LITELLM:$DEPLOY_LITELLM KONG:$DEPLOY_KONG PORTKEY:$DEPLOY_PORTKEY TENSORZERO:$DEPLOY_TENSORZERO; do
+          LITELLM:$DEPLOY_LITELLM KONG:$DEPLOY_KONG PORTKEY:$DEPLOY_PORTKEY TENSORZERO:$DEPLOY_TENSORZERO \
+          CONTROL:$DEPLOY_CONTROL; do
   [ "${kv#*:}" = "true" ] && boxes="$boxes ${kv%%:*}"
 done
 echo
@@ -406,6 +412,7 @@ printf "  %-14s %s\n" region "$REGION"          stack "$STACK" \
                        "SSH from" "$ADMIN_CIDR" \
                        "ports from" "$ACCESS_CIDR" \
                        "gateway type" "$GATEWAY_TYPE" "aux type" "$AUX_TYPE" \
+                       "control type" "$([ "$DEPLOY_CONTROL" = true ] && echo "$CONTROL_TYPE (${CONTROL_VOLUME_GIB}GiB gp3)" || echo "(not deployed)")" \
                        "root volume" "${VOLUME_GIB}GiB gp3 / ${VOLUME_IOPS} IOPS / ${VOLUME_THROUGHPUT} MB/s" \
                        boxes "${boxes# }"
 echo
@@ -420,10 +427,11 @@ aws cloudformation deploy --region "$REGION" --stack-name "$STACK" \
     "ProjectName=$STACK" "KeyName=$KEY_NAME" "VpcId=$VPC_ID" "SubnetId=$SUBNET_ID" \
     "SecurityGroupId=$SECURITY_GROUP_ID" \
     "AdminCidr=$ADMIN_CIDR" "AccessCidr=$ACCESS_CIDR" "GatewayInstanceType=$GATEWAY_TYPE" "AuxInstanceType=$AUX_TYPE" \
+    "ControlInstanceType=$CONTROL_TYPE" "ControlVolumeSizeGiB=$CONTROL_VOLUME_GIB" \
     "VolumeSizeGiB=$VOLUME_GIB" "VolumeIops=$VOLUME_IOPS" \
     "DeployMock=$DEPLOY_MOCK" "DeployNexus=$DEPLOY_NEXUS" "DeployBifrost=$DEPLOY_BIFROST" \
     "DeployLoadtest=$DEPLOY_LOADTEST" "DeployLitellm=$DEPLOY_LITELLM" "DeployKong=$DEPLOY_KONG" \
-    "DeployPortkey=$DEPLOY_PORTKEY" "DeployTensorzero=$DEPLOY_TENSORZERO"
+    "DeployPortkey=$DEPLOY_PORTKEY" "DeployTensorzero=$DEPLOY_TENSORZERO" "DeployControl=$DEPLOY_CONTROL"
 ok "stack '$STACK' is up"
 
 # gp3 root-volume throughput can't be set inline on an EC2::Instance (the Ebs schema

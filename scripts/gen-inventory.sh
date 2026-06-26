@@ -43,7 +43,7 @@ fi
 
 # --- inventory.ini ---
 {
-  for role in mock nexus bifrost litellm kong portkey tensorzero loadtest; do
+  for role in mock nexus bifrost litellm kong portkey tensorzero loadtest control; do
     host_ip=$(field "$role" "$IP_COL"); priv=$(field "$role" 3); pub=$(field "$role" 2)
     [ -n "$host_ip" ] || continue
     echo "[$role]"

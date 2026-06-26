@@ -28,6 +28,8 @@ Parameters:
     Description: CIDR allowed to reach the gateway/UI/mock/metrics ports (public by default so others can reproduce the benchmark).
   GatewayInstanceType: { Type: String, Default: c6i.4xlarge, Description: "gateway boxes (compute-optimized; not burstable)" }
   AuxInstanceType:     { Type: String, Default: c6i.4xlarge, Description: "mock + loadtest boxes" }
+  ControlInstanceType: { Type: String, Default: c6i.xlarge, Description: "control box — orchestration only (aws-cli + ansible + bench scripts), not under test; c6i.xlarge = 4 vCPU / 8 GiB" }
+  ControlVolumeSizeGiB: { Type: Number, Default: 200, Description: "control box root gp3 size (GiB). Plain gp3 (3000 IOPS / 125 MB/s baseline) — it only drives Ansible/SSH, not load, so it needs no provisioned IOPS." }
   VolumeSizeGiB:       { Type: Number, Default: 200, Description: "root gp3 size — every gw box at 200G so audit spill (50G) + NATS jetstream (8G) + PG payload growth never fill the disk (a full disk kills the run)" }
   # Root gp3 perf. The stress test writes heavily to disk (audit BYTEA + NATS jetstream
   # + spill spool + PG WAL), so size the volume so it is never the bottleneck — then the
@@ -50,6 +52,7 @@ Parameters:
   DeployKong:       { Type: String, Default: "false", AllowedValues: ["true","false"] }
   DeployPortkey:    { Type: String, Default: "false", AllowedValues: ["true","false"] }
   DeployTensorzero: { Type: String, Default: "false", AllowedValues: ["true","false"] }
+  DeployControl:    { Type: String, Default: "true",  AllowedValues: ["true","false"], Description: "an in-VPC control box to run the orchestration from (aws-cli/ansible/bench scripts)" }
 
 Conditions:
   cCreateSg:   !Equals [!Ref SecurityGroupId, ""]
@@ -61,6 +64,7 @@ Conditions:
   cKong:       !Equals [!Ref DeployKong, "true"]
   cPortkey:    !Equals [!Ref DeployPortkey, "true"]
   cTensorzero: !Equals [!Ref DeployTensorzero, "true"]
+  cControl:    !Equals [!Ref DeployControl, "true"]
 
 Resources:
   Sg:
@@ -204,6 +208,24 @@ Resources:
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-loadtest" }, { Key: Role, Value: loadtest }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho loadtest > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
 
+  # Control box: an in-VPC machine you SSH into and drive the rig FROM (aws-cli + ansible
+  # + the bench scripts). It is NOT under test and never runs a gateway, so it stays small
+  # (c6i.xlarge / 4 vCPU / 8 GiB) and uses plain gp3 (no provisioned IOPS). From here the
+  # other boxes are reachable on their PRIVATE IPs via the SG self-ingress, so gen-inventory
+  # picks private IPs automatically (it detects it is on EC2 via IMDS).
+  ControlInstance:
+    Type: AWS::EC2::Instance
+    Condition: cControl
+    Properties:
+      InstanceType: !Ref ControlInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref ControlVolumeSizeGiB, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-control" }, { Key: Role, Value: control }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho control > /etc/gw-bench-role\ndnf -y install git ansible-core awscli rsync\n" }
+
 Outputs:
   MockPrivateIp:      { Condition: cMock,       Value: !GetAtt MockInstance.PrivateIp }
   MockPublicIp:       { Condition: cMock,       Value: !GetAtt MockInstance.PublicIp }
@@ -214,3 +236,5 @@ Outputs:
   PortkeyPublicIp:    { Condition: cPortkey,    Value: !GetAtt PortkeyInstance.PublicIp }
   TensorzeroPublicIp: { Condition: cTensorzero, Value: !GetAtt TensorzeroInstance.PublicIp }
   LoadtestPublicIp:   { Condition: cLoadtest,   Value: !GetAtt LoadtestInstance.PublicIp }
+  ControlPublicIp:    { Condition: cControl,    Value: !GetAtt ControlInstance.PublicIp }
+  ControlPrivateIp:   { Condition: cControl,    Value: !GetAtt ControlInstance.PrivateIp }
