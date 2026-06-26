@@ -285,19 +285,24 @@ model traffic_event {
   /// re-scanning it. Backfill-internal; not read by the CP store or UI.
   normalizeSkip              traffic_event_normalize_skip?
 
+  // Secondary indexes on this high-write-rate ingest table are deliberately
+  // limited to the access paths that need one. Each extra index is maintained on
+  // every insert (index-leaf write + WAL + dirty-page flush), so at millions of
+  // rows/sec a rarely-read index costs far more in write amplification than it
+  // saves in read latency. Kept:
+  //   source+timestamp — the base filter every analytics/job query carries.
+  //   timestamp        — retention purge (WHERE timestamp < x) + recent-event list.
+  //   entity_id        — DSAR subject export + the common "this entity's traffic".
+  //   thing_id         — per-node fleet traffic view (high-cardinality nodes).
+  // Low-cardinality / rarely-filtered columns (org_id, provider_id, provider_name,
+  // request_hook_decision, response_hook_decision, target_host, cache_status) are
+  // intentionally NOT indexed: their aggregate views come from the analytics
+  // rollups, which GROUP BY over a time window and gain nothing from a per-column
+  // index; a rare raw-list filter on them falls back to a timestamp-ordered scan.
   @@index([source, timestamp])
   @@index([timestamp])
   @@index([entity_id, timestamp])
-  @@index([org_id, timestamp])
-  @@index([provider_name, timestamp])
-  @@index([provider_id, timestamp])
-  @@index([request_hook_decision, timestamp])
-  @@index([response_hook_decision, timestamp])
-  @@index([target_host, timestamp])
   @@index([thing_id, timestamp])
-  // E59-S1: cache filter index. UI binds to cache_status (HIT|MISS); drawer
-  // reads the four detail columns without indexing (single-row lookup).
-  @@index([cache_status, timestamp])
   // E41 v2: partial index optimised for the credential-health-rollup query
   // (WHERE source='ai-gateway' AND credential_id IS NOT NULL AND timestamp >= …).
   // Declared via raw SQL in the migration since Prisma doesn't yet model
