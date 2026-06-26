@@ -281,21 +281,22 @@
     - { name: nexus-ai-gateway,    exec: "/usr/local/bin/nexus-ai-gateway" }
   notify: reload systemd
 
-# GOMEMLIMIT soft cap for EVERY co-located Go service (ai-gateway, hub, nats, control-plane).
-# Bare EC2 has no cgroup memory cap, so a Go service auto-detects no limit and its heap can grow
-# until the OOM killer kills it — observed: ai-gateway RES → ~30G → OOM @ high-concurrency SSE
-# (~50KB bodies, 12k tier ×2 with bodies-on) → connections RST → 0% ok; and the hub has OOM'd in
-# prod on a connectrpc alloc spike. An explicit GOMEMLIMIT makes the GC tighten as the heap nears
-# the cap so the process NEVER OOMs (trades a little CPU for safety). Each is a PERCENT of box RAM
-# (auto-scales with the instance); the percents are budgeted in group_vars so the four soft caps
-# don't oversubscribe. NOTE: this is a safety cap — a service that genuinely runs away still needs
-# its root cause fixed in code.
-- name: systemd drop-in dirs for the co-located Go services
+# GOMEMLIMIT soft cap for the co-located Go services with UNBOUNDED heaps: ai-gateway, hub,
+# control-plane. Bare EC2 has no cgroup memory cap, so an uncapped Go heap can grow until the OOM
+# killer kills it — observed: ai-gateway RES → ~30G → OOM @ high-concurrency SSE (~50KB bodies,
+# 12k tier ×2 with bodies-on) → connections RST → 0% ok; and the hub has OOM'd in prod on a
+# connectrpc alloc spike. An explicit GOMEMLIMIT makes the GC tighten as the heap nears the cap so
+# the process NEVER OOMs. Each is a PERCENT of box RAM (auto-scales with the instance), budgeted in
+# group_vars. NATS is deliberately EXCLUDED: its heap is the NEXUS_EVENTS JetStream stream, which is
+# memory-backed and already bounded by events_max_bytes (~15% RAM) — that IS nats's memory cap. A
+# GOMEMLIMIT below that footprint starves the stream (NATS err 10028 → hub can't ensure it →
+# crash-loop), and one above it is redundant. So nats self-manages.
+- name: systemd drop-in dirs for the capped Go services
   ansible.builtin.file:
     path: "/etc/systemd/system/{{ item }}.service.d"
     state: directory
     mode: "0755"
-  loop: [nexus-ai-gateway, nexus-hub, nats, nexus-control-plane]
+  loop: [nexus-ai-gateway, nexus-hub, nexus-control-plane]
 
 - name: GOMEMLIMIT drop-in per Go service (GC tightens before OOM instead of being killed)
   ansible.builtin.copy:
@@ -308,12 +309,21 @@
   loop:
     - { unit: nexus-ai-gateway,    limit: "{{ nexus_gomemlimit | default((ansible_memtotal_mb * nexus_gomemlimit_pct // 100) ~ 'MiB', true) }}" }
     - { unit: nexus-hub,           limit: "{{ (ansible_memtotal_mb * nexus_hub_gomemlimit_pct // 100) ~ 'MiB' }}" }
-    - { unit: nats,                limit: "{{ (ansible_memtotal_mb * nexus_nats_gomemlimit_pct // 100) ~ 'MiB' }}" }
     - { unit: nexus-control-plane, limit: "{{ (ansible_memtotal_mb * nexus_cp_gomemlimit_pct // 100) ~ 'MiB' }}" }
   loop_control: { label: "{{ item.unit }} → {{ item.limit }}" }
   notify:
     - reload systemd
-    - restart go services
+    - restart nexus services
+
+# Self-heal: a NATS GOMEMLIMIT drop-in starves the memory-backed JetStream stream (NATS err 10028).
+# Remove any stale one (e.g. left by an earlier mis-config) so re-provisioning a drifted box recovers.
+- name: Ensure NATS has no GOMEMLIMIT drop-in (it would starve the memory JetStream stream)
+  ansible.builtin.file:
+    path: /etc/systemd/system/nats.service.d/gomemlimit.conf
+    state: absent
+  notify:
+    - reload systemd
+    - restart nats
 
 # (/etc/nexus + secrets.env are created earlier — before the seed — since the
 # bootstrap seed needs ADMIN_KEY_HMAC_SECRET/CREDENTIAL_ENCRYPTION_KEY to match the
