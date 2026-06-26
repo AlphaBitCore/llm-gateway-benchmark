@@ -33,7 +33,11 @@
       User=nexus
       Group=nexus
       Environment=GIN_MODE=release
-      ExecStart=/usr/local/bin/nexus-mock-provider --server-port {{ mock_port }} --spec openai
+      # --model-prefix mock: advertise the catalog as mock-* (e.g. mock-gpt-4o) so the rig's
+      # `mock-gpt-4o` model id is unmistakably the mock's, never a real provider's. The
+      # --spec openai rebuild dropped this, so /v1/models advertised real OpenAI names
+      # (gpt-5.5, gpt-4.1, …) and broke the mock's "returns mock-* ids" smoke.
+      ExecStart=/usr/local/bin/nexus-mock-provider --server-port {{ mock_port }} --spec openai --model-prefix mock
       Restart=on-failure
       RestartSec=5s
       LimitNOFILE=1048576
