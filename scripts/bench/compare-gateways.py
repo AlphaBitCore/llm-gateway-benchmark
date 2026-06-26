@@ -100,6 +100,15 @@ def n(x):     # integer with thousands sep
     return f"{x:,.0f}"
 
 
+def missing_nexus(nex):
+    """Expected Nexus matrix = 3 tiers × 2 profiles × hooks{off,on} × bodies{off,on} = 24.
+    Return the run names actually absent from `nex`, so the report flags REAL gaps (computed
+    from the data) instead of a hardcoded one that goes stale when the set is re-pulled."""
+    want = [f"nexus-{t}-{p}-hooks{h}-bodies{b}"
+            for t in TIER_ORDER for p in PROF_ORDER for h in ("off", "on") for b in ("off", "on")]
+    return [w for w in want if w not in nex]
+
+
 def emit_zh(runs, bif, nex):
     """Chinese report — same computed figures as the English path, nothing fabricated."""
     o = []
@@ -287,8 +296,10 @@ def emit_zh(runs, bif, nex):
         o.append("- **bodies-on 热机假象——勿采信:**" + "; ".join(anom)
                  + "。bodies-on 抓更多数据不该比 bodies-off 快;在固定循环顺序里它在热机上第二个跑。run-tiers.sh "
                    "现已随机化顺序,复测会干净。流式 bodies-on 不受影响。")
-    o.append(f"- **有效性:**全部 {len(runs)} 个 run 均 100% 成功、生成器 fd 上限正常。缺失:"
-             "nexus-12k-stream-hooksoff-bodiesoff(无结果目录——跑了但没拉回)。")
+    miss = missing_nexus(nex)
+    misstxt = "无缺失(24 组合齐全)" if not miss \
+        else f"缺失 {len(miss)} 组:" + "、".join(m.replace("nexus-", "") for m in miss)
+    o.append(f"- **有效性:**全部 {len(runs)} 个 run 均 100% 成功、生成器 fd 上限正常。{misstxt}。")
 
     o.append("\n## 结论 —— 专业、公正的评估\n")
     o.append("范围与公平性:两个网关跑在同一台 c6i.4xlarge、同一个共享 mock、相同的闭环阶梯,每个计入的 run 都 100% "
@@ -316,16 +327,17 @@ def emit_zh(runs, bif, nex):
              "**无丢失**审计(异步队列→JetStream→hub→PG,带磁盘 spill+回放)。干净的 12k 数据点表明:无丢失地捕获全量 "
              "body 的**吞吐代价 ~0%**,改为付在**内存+磁盘 IO**(主机内存 14%→89%、写盘 +66 MB/s)。这是 Nexus 选择的"
              "工程取舍,也是一项 Bifrost 未被测到具备的能力,因此属于功能对比,而非 Bifrost 的同口径失分。")
+    bclause = ("(b) 缺 " + "、".join("`" + m + "`" for m in miss) + ",相应裸对比单元格不完整。") if miss else ""
     o.append("5. **限定这些结论的前提:**(a) 128/550 的 **bodies-on** RPS 是热机假象(上文 ⚠ 标注),已从所有"
-             "代价/吞吐结论中剔除——需复测才能给这两档报数。(b) 缺 `nexus-12k-stream-hooksoff-bodiesoff`,故 12k 流式"
-             "裸对比不完整。(c) RPS 取最后一档(最高并发);多个 run 的拐点更高——这些是对比点,不是各网关的绝对上限。"
+             "代价/吞吐结论中剔除——需复测才能给这两档报数。" + bclause + "(c) RPS 取最后一档(最高并发);多个 run 的拐点更高"
+             "——这些是对比点,不是各网关的绝对上限。"
              "(d) hooks-on 是 Nexus 多做 Bifrost 不做的事,那里 RPS 更低是该功能的成本,不是缺陷。")
     bw = f"{len(bif_wins)} 个非流式档(主要是 12k)" if bif_wins else "没有任何测得档位"
     o.append(f"\n**一句话结论:**在同等硬件与负载下,**Nexus 在全部 {len(rankboard)} 个测得档位都是更快的网关**,"
              "流式上尤其明显,同时还提供近乎零吞吐代价(受内存/IO 限制)的无丢失审计保证。"
              f"**Bifrost 唯一测得的优势是在 {bw}的 p99 尾延迟更紧**——它用更低的尾延迟换了更低的吞吐。"
-             "两个受热机偏差影响的 bodies-on 档位和那一个缺失的流式 run,在对外发布相应单元格前应复测;"
-             "其余每个数字都已定稿,且可由已提交的结果复现。")
+             "两个受热机偏差影响的 bodies-on 档位" + (f"和 {len(miss)} 个缺失 run" if miss else "")
+             + "在对外发布相应单元格前应复测;其余每个数字都已定稿,且可由已提交的结果复现。")
 
     print("\n".join(o))
 
@@ -572,8 +584,9 @@ def main():
         o.append(f"- **Peak metric:** 'RPS' is the last (max-concurrency) stage to match Bifrost; for "
                  f"{len(gap)} runs the throughput *ceiling* (knee) is higher (e.g. 128 non-SSE bare: "
                  f"last {n(ex['rps'])} @ c{ex['conc']} vs ceiling {n(ex['max_rps'])} @ c{ex['max_conc']}).")
-    o.append(f"- **Validity:** all {len(runs)} runs 100% ok, generator fd-limit OK. "
-             "Missing: nexus-12k-stream-hooksoff-bodiesoff (no result dir — ran but wasn't pulled).")
+    miss = missing_nexus(nex)
+    misstxt = "no gaps (all 24 combos present)" if not miss else f"Missing {len(miss)}: " + ", ".join(miss)
+    o.append(f"- **Validity:** all {len(runs)} runs 100% ok, generator fd-limit OK. {misstxt}.")
 
     # ---- Verdict: professional, impartial assessment (every figure computed from the data) ----
     o.append("\n## Verdict — professional, impartial assessment\n")
@@ -614,10 +627,11 @@ def main():
              "it is a capability Bifrost was not measured to provide, so this is a feature contrast, "
              "not a like-for-like loss for Bifrost.")
     # 5. caveats
+    bclause = ("(b) " + ", ".join("`" + m + "`" for m in miss)
+               + " missing, so those bare head-to-head cells are incomplete. ") if miss else ""
     o.append("5. **Caveats bounding these claims:** (a) 128/550 **bodies-on** RPS are warm-up "
              "artifacts (flagged ⚠ above) and excluded from every cost/throughput claim — re-run "
-             "needed to quote those two. (b) `nexus-12k-stream-hooksoff-bodiesoff` is missing, so the "
-             "12k-SSE bare head-to-head is incomplete. (c) RPS is the last (max-concurrency) stage; "
+             "needed to quote those two. " + bclause + "(c) RPS is the last (max-concurrency) stage; "
              "several runs have a higher knee — these are comparison points, not each gateway's "
              "absolute ceiling. (d) Hooks-on is Nexus doing extra work Bifrost never does; its lower "
              "RPS there is the cost of that feature, not a deficiency.")
@@ -627,8 +641,9 @@ def main():
              f"across all {len(rankboard)} measured tiers**, decisively so on streaming, while also "
              "providing a no-loss audit guarantee at near-zero throughput cost (memory/IO-bound). "
              f"**Bifrost's measured edge is tighter p99 tail latency on {bw}** — it trades that "
-             "lower tail for lower throughput. The two warm-up-biased bodies-on tiers and the one "
-             "missing SSE run should be re-run before publishing those specific cells; every other "
+             "lower tail for lower throughput. The two warm-up-biased bodies-on tiers"
+             + (f" and the {len(miss)} missing run(s)" if miss else "")
+             + " should be re-run before publishing those specific cells; every other "
              "figure here is final and reproducible from the committed results.")
 
     print("\n".join(o))
