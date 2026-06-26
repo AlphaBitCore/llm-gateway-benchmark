@@ -476,13 +476,21 @@ log table is checked the same way), and runs automatically inside `bench.sh`:
 ```bash
 RUN_ID=<the run id> scripts/bench/verify-audit.sh
 ```
-For each gateway it: waits **2 minutes** for the async audit to settle → counts the rows in
-its log table → shows them as a ratio of the requests the generator actually sent.
+It waits **2 minutes** for the async audit to settle, then for **nexus** reports two
+DISTINCT things (don't conflate them):
 
-- **100%** (e.g. nexus at a sustainable rate): every request was persisted. ✅
-- **< 100%**: the audit hadn't caught up within 2 min, or that gateway drops logs by design.
-  At the high tiers nexus won't reach 100% in 2 min — that ratio is the honest measurement,
-  not a failure (see the note below). It is a count, not a pass/fail gate.
+- **Pipeline loss** — did the gw DROP any audit event it *created*? Measured against
+  **`enqueued`** (the events the gw made), via its own `dropped`/`poisoned` counters AND the
+  conservation `PG + NATS-backlog + spill ≈ enqueued`. `dropped=0` + `≈100% of enqueued` ⇒
+  **lossless** (every created event is in PG or durably queued). This is the headline claim.
+- **Coverage** — did every *request* get an audit event? `enqueued` vs **`sent`**. < 100% at
+  the high tiers is **failed/incomplete requests** (nothing to audit), NOT loss — read it
+  against the stage **ok%**: low ok% explains low coverage; high ok% + low coverage = a real bug.
+
+> Why pipeline loss is measured vs `enqueued`, not `sent`: at high load many sent requests never
+> complete (timeout/RST/5xx), so the gw legitimately makes fewer events than sent — counting that
+> against the pipeline would falsely read as "lost data". For best-effort gateways (bifrost) there
+> is no pipeline; their PG shortfall vs sent is a real by-design drop, shown plainly.
 
 With `NEXUS_AUDIT_BODIES=on` it also checks the request/response **bodies** landed
 (`traffic_event_payload`).

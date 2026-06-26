@@ -3,20 +3,25 @@
 #
 # At tens of millions of records / high RPS the async audit cannot all land in PostgreSQL
 # right away, so a bare "PG has 36% of sent" reads like loss when it isn't. For nexus we
-# instead prove it two independent ways:
+# report TWO distinct things (don't conflate them):
 #
-#   1. The gw's OWN counters (from its token-gated /metrics): the audit writer reports
-#      `dropped` and `recovery_poisoned`. Both 0 ⇒ the source dropped nothing. (Prometheus
-#      omits a zero counter that never fired, so "metric absent" == 0.)
-#   2. Conservation — every event is somewhere in the pipeline:
-#        sent ≈ PG (landed) + NATS JetStream backlog (enqueued, not yet written to PG)
-#                          + on-disk spill (gw overflow awaiting recovery = spilled-reingested)
-#                          + gw in-heap queue (≤10k, ≈0 once load has stopped)
-#      PG + NATS + spill ≈ sent ⇒ every event is persisted or DURABLY QUEUED, none lost.
+#   PIPELINE LOSS (did the gw drop any audit event it CREATED?) — measured vs ENQUEUED, the
+#   events the gw actually made, NOT vs sent. Two independent signals:
+#     a. the gw's OWN counters from its token-gated /metrics — `dropped` + `recovery_poisoned`,
+#        both 0 ⇒ dropped nothing (Prometheus omits a zero counter that never fired → absent==0);
+#     b. conservation: every CREATED event is somewhere —
+#          enqueued ≈ PG (landed) + NATS JetStream backlog + on-disk spill (spilled-reingested)
+#                     + gw in-heap queue (≤10k, ≈0 once load stops).
+#        PG + NATS + spill ≈ enqueued ⇒ every created event is persisted or DURABLY QUEUED.
 #
-# All values are read in ONE ssh round-trip so they're sampled near-simultaneously (the
-# pipeline keeps draining, so reads taken seconds apart skew); a few-thousand residual out
-# of millions is in-flight / sampling skew, not loss.
+#   COVERAGE (did every REQUEST get an audit event?) — enqueued vs SENT. < 100% at the high
+#   tiers is failed/incomplete requests (nothing to audit), NOT loss — read it against the
+#   report's ok%: low ok% explains low coverage; high ok% + low coverage = a real bug.
+#
+# Why not measure pipeline loss vs sent: at high load many sent requests fail / never complete,
+# so the gw legitimately makes fewer events than sent — counting that against the pipeline would
+# be a false "loss". All values are read in ONE ssh round-trip (near-simultaneous; the pipeline
+# keeps draining, so reads seconds apart skew); a few-thousand residual out of millions is skew.
 #
 # Best-effort gateways (e.g. bifrost) have no durable queue, so their PG shortfall is their
 # real by-design drop — that contrast is the point of the rig, reported plainly.
@@ -70,20 +75,28 @@ for gw in $GATEWAY; do
     warn "  nexus: PG=$pg of sent=$sent — couldn't read the NATS backlog (nats CLI/consumer?); cannot prove accounting"
     continue
   fi
+  if [ "$enq" -le 0 ]; then
+    warn "  nexus: couldn't read the gw audit metrics (enqueued=0) — PG=$pg NATS=$nats spill of $sent sent; can't compute pipeline/coverage (check the /metrics token)."
+    continue
+  fi
   spill=$(( spilled > reingested ? spilled - reingested : 0 ))   # records still on disk
   acct=$(( pg + nats + spill ))
-  apct=$(( sent > 0 ? 100 * acct / sent : 0 )); [ "$apct" -gt 100 ] && apct=100
+  # PIPELINE loss — did the gw DROP any audit event it CREATED? Conservation is measured against
+  # ENQUEUED (the events the gw actually made), NOT sent: at high load many sent requests fail /
+  # don't complete, so the gw legitimately makes fewer events than sent — blaming the pipeline for
+  # those would be a false "loss". dropped/poisoned are the gw's own drop counters.
+  ppct=$(( enq > 0 ? 100 * acct / enq : 0 )); [ "$ppct" -gt 100 ] && ppct=100
+  # COVERAGE — how many SENT requests got an audit event. < 100% at the high tiers is failed/
+  # incomplete requests (no event to make), NOT loss; read it against the report's ok% — low ok%
+  # explains low coverage, but high ok% + low coverage would be a real audit-coverage bug.
+  cpct=$(( sent > 0 ? 100 * enq / sent : 0 )); [ "$cpct" -gt 100 ] && cpct=100
 
-  # 1) the gw's own verdict. dropped>0 or poisoned>0 is the ONLY real data loss.
   if [ "$drop" -gt 0 ] || [ "$pois" -gt 0 ]; then
-    warn "  nexus — gw audit reports LOSS: dropped=$drop, poisoned=$pois (enqueued=$enq). This is real — investigate."
+    warn "  nexus — gw audit reports LOSS: dropped=$drop, poisoned=$pois (enqueued=$enq) — real, investigate."
+  elif [ "$ppct" -ge 99 ]; then
+    ok "  nexus — pipeline LOSSLESS: enqueued=$enq, dropped=0, poisoned=0 · landed PG=$pg + NATS=$nats + spill=$spill = $acct (${ppct}% of enqueued)"
   else
-    ok "  nexus — gw audit: enqueued=$enq, dropped=0, poisoned=0  → source dropped nothing"
+    warn "  nexus — pipeline: PG=$pg + NATS=$nats + spill=$spill = $acct of enqueued=$enq (only ${ppct}%) — $((enq-acct)) created events unaccounted; re-check after more drain"
   fi
-  # 2) where every event is right now.
-  if [ "$apct" -ge 99 ]; then
-    ok "         accounted: PG=$pg + NATS-queued=$nats + spill=$spill = $acct of $sent sent (${apct}%) — persisted or durably queued"
-  else
-    warn "         accounted: PG=$pg + NATS=$nats + spill=$spill = $acct of $sent sent (only ${apct}%) — $((sent-acct)) unaccounted; re-check after more drain"
-  fi
+  inf "         coverage: enqueued=$enq of $sent sent (${cpct}%) — audit events created per request; the rest are failed/incomplete requests (compare the report's ok%)"
 done
