@@ -75,9 +75,9 @@
   hosts: litellm
   become: true
   roles:
-    # LiteLLM uses Redis (response cache); no DATABASE_URL on the hot path → skip PG.
-    - { role: datastore, datastore_pg: false, tags: [litellm] }
-    - { role: litellm,   tags: [litellm] }
+    # No datastore role: no DATABASE_URL (PG off the hot path) and cache is off, so LiteLLM
+    # uses neither PG nor Redis. Same documented parity exception as Portkey/TensorZero.
+    - { role: litellm, tags: [litellm] }
 
 - name: Kong AI Gateway (Lua/OpenResty)
   hosts: kong
