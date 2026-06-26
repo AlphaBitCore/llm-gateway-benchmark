@@ -86,6 +86,12 @@ No `aws configure` is needed on the box — `ControlRole` supplies the credentia
 
 ## Gotchas this codifies
 
+- **`Connection closed by <ip> port 22` on a JUST-deployed box** → not a security-group /
+  CloudFormation problem: you reached sshd (a blocked port would *time out*, not "connection
+  closed"). The box is still running **cloud-init** (AL2023 regenerates its SSH host keys and
+  restarts sshd during init), so the connection drops. Wait ~1–2 min and retry; confirm with
+  SSM `cloud-init status` (→ `done`). Port 22 IS in the template's SG, open to `AdminCidr`.
+  (If instead you get a **timeout**, your IP isn't in `AdminCidr` — see "Wrong IP" below.)
 - **Wrong IP:** the control box's public IP ≠ your laptop's IP ≠ a gateway's IP, and it
   **changes on stop/start**. Get the current one from `scripts/box.sh state`.
 - **`couldn't resolve ansible.posix.authorized_key`** → collections not installed; run

@@ -24,6 +24,11 @@ aws ec2 describe-instances --region us-east-1 \
 ssh -i ~/.ssh/llm-bench-key-abc.pem ec2-user@<CONTROL_PUBLIC_IP>
 ```
 
+> **`Connection closed by … port 22` right after a fresh deploy?** The box is still running
+> cloud-init (it regenerates SSH host keys + restarts sshd during init) — not a security-group
+> issue (you reached sshd; a blocked port would *time out*). Wait ~1–2 min and retry. (A
+> *timeout* instead means your IP isn't in the stack's `AdminCidr` — re-deploy with your IP.)
+
 Everything from here runs **on the control box**.
 
 ---
