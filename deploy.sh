@@ -11,7 +11,7 @@
 #   KEY_NAME=my-key            EC2 key pair name (created if it does not exist)
 #   VPC_ID=vpc-xxxx            target VPC (default VPC is used, or one is created)
 #   SUBNET_ID=subnet-xxxx      public subnet in that VPC (auto-picked if omitted)
-#   ADMIN_CIDR=1.2.3.4/32      who may reach SSH + gateway ports (your IP if omitted)
+#   ADMIN_CIDR=1.2.3.4/32      who may reach SSH (:22) — defaults to 0.0.0.0/0 (open) if omitted
 #   DEPLOY_NEXUS=true ...      per-box toggles (see PLAN output)
 #   GATEWAY_TYPE / AUX_TYPE    instance types (default c6i.4xlarge)
 #   ASSUME_YES=1               skip the confirmation prompt
@@ -384,16 +384,14 @@ else
   ok "security group: the stack will create '${STACK}-sg' ($sg_rules_human)"
 fi
 
-# ---------- 3. admin CIDR (who can reach the boxes) ----------
-if [ -z "$ADMIN_CIDR" ]; then
-  MYIP=$(curl -fsS --max-time 5 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]') || true
-  if [ -n "${MYIP:-}" ]; then
-    ADMIN_CIDR="$MYIP/32"; inf "detected your public IP → ADMIN_CIDR=$ADMIN_CIDR"
-  else
-    warn "could not detect your IP; defaulting ADMIN_CIDR=0.0.0.0/0 (open to the world)"
-    ADMIN_CIDR="0.0.0.0/0"
-  fi
-fi
+# ---------- 3. admin CIDR (who can reach SSH :22) ----------
+# This rig deliberately opens SSH to the WORLD by default: the boxes are throwaway, operators
+# connect from changing IPs, and locking :22 to a single detected IP kept silently breaking SSH
+# after the IP changed / on each redeploy. Pass ADMIN_CIDR=1.2.3.4/32 to lock it to a CIDR.
+ADMIN_CIDR="${ADMIN_CIDR:-0.0.0.0/0}"
+[ "$ADMIN_CIDR" = "0.0.0.0/0" ] \
+  && inf "SSH (:22) open to the world (ADMIN_CIDR=0.0.0.0/0) — pass ADMIN_CIDR=<your-ip>/32 to lock it" \
+  || inf "SSH (:22) allowed from ADMIN_CIDR=$ADMIN_CIDR"
 
 # ---------- 4. plan + confirm ----------
 boxes=""
