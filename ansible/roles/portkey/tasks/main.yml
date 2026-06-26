@@ -100,6 +100,10 @@
       [Service]
       Type=simple
       WorkingDirectory=/opt/portkey
+      # pm2-runtime needs HOME (its PM2_HOME = $HOME/.pm2). systemd starts with a clean
+      # env where HOME is unset, which makes pm2-runtime crash in path.join(undefined) —
+      # set it explicitly or the service crash-loops before binding the port.
+      Environment=HOME=/opt/portkey
       Environment=PORT={{ ports.portkey }}
       # Portkey blocks private-IP custom hosts (SSRF protection): the mock's private
       # IP is in 172.16/12, so it must be allow-listed or the proxy returns
