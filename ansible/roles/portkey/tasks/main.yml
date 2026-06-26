@@ -55,6 +55,39 @@
   when: not portkey_build.stat.exists or (portkey_conf is changed)
   notify: restart portkey
 
+# Run Portkey across ALL cores. The OSS gateway is a single Node process (one event
+# loop ≈ one core), so on a multi-vCPU box it left most CPU idle and capped throughput
+# (measured: ~94% idle, ~1.2k RPS). PM2 cluster mode forks one worker per vCPU sharing
+# the listen socket — fair vs the Go gateways (Nexus/Bifrost) that already use every
+# core. We run pm2-runtime (foreground, no pm2 daemon) under systemd so the unit owns
+# the whole process group and a restart cycles all workers.
+- name: npm global root (to locate pm2-runtime)
+  ansible.builtin.command: npm root -g
+  register: npm_groot
+  changed_when: false
+
+- name: Install PM2 globally (cluster runner)
+  ansible.builtin.command: npm install -g pm2
+  args: { creates: "{{ npm_groot.stdout }}/pm2/bin/pm2-runtime" }
+
+- name: Portkey PM2 ecosystem (cluster across all vCPUs)
+  ansible.builtin.copy:
+    dest: /opt/portkey/ecosystem.config.cjs
+    mode: "0644"
+    content: |
+      // One worker per CPU, sharing the listen socket. env (PORT, TRUSTED_CUSTOM_HOSTS)
+      // is inherited from the systemd unit through pm2-runtime, so it isn't duplicated here.
+      module.exports = {
+        apps: [{
+          name: "portkey",
+          script: "./build/start-server.js",
+          cwd: "/opt/portkey",
+          instances: "max",
+          exec_mode: "cluster",
+        }],
+      }
+  notify: restart portkey
+
 - name: Portkey systemd unit
   ansible.builtin.copy:
     dest: /etc/systemd/system/portkey.service
@@ -71,7 +104,9 @@
       # IP is in 172.16/12, so it must be allow-listed or the proxy returns
       # {"message":"Invalid custom host"}. Keep the localhost defaults too.
       Environment=TRUSTED_CUSTOM_HOSTS={{ mock_host }},localhost,127.0.0.1,::1,host.docker.internal
-      ExecStart=/usr/bin/node /opt/portkey/build/start-server.js
+      # pm2-runtime stays in the foreground (Type=simple) and forks one worker per vCPU
+      # in cluster mode; PORT + TRUSTED_CUSTOM_HOSTS above propagate to every worker.
+      ExecStart=/usr/bin/node {{ npm_groot.stdout }}/pm2/bin/pm2-runtime start /opt/portkey/ecosystem.config.cjs
       Restart=on-failure
       LimitNOFILE=1048576
       [Install]
