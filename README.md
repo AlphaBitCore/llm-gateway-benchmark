@@ -26,6 +26,25 @@ CloudFormation (infra) + Ansible (host-native install) for a fair, reproducible,
   as `scripts/nexus-auth.sh`, so **no Nexus source checkout is needed** — the rig
   deploys from assets only.
 
+> **⚠ Building the Nexus binaries — the artifacts are CPU-microarchitecture-specific.**
+> The Nexus gateway links **libhs (Vectorscan) statically with `FAT_RUNTIME=OFF`** —
+> a single-microarchitecture build, no runtime CPU dispatch (that avoids the
+> `hs_alloc_scratch` IFUNC bug). Consequences when rebuilding `artifacts/`:
+> - The binaries here are built **on the perf rig** (Amazon Linux 2023, glibc 2.34)
+>   via `~/build-vs.sh`, which compiles libhs with `-DBUILD_AVX512=ON
+>   -DBUILD_AVX512VBMI=ON`. They run **only on CPUs with AVX512VBMI** — the c6i /
+>   Ice Lake rigs (itech + abc). On an older CPU they **SIGILL (illegal
+>   instruction)** at first scan.
+> - A binary is therefore **not portable across CPU generations**. If you ever
+>   deploy the same code to an older host (e.g. a Cascade Lake / c5 box with no
+>   AVX512VBMI — like the taskforce10x prod), build a **baseline** libhs there
+>   instead (no `-DBUILD_AVX512*` flags; e.g. an `amazonlinux:2023` toolchain
+>   image with plain `cmake -DFAT_RUNTIME=OFF -DBUILD_SHARED_LIBS=OFF`). Do **not**
+>   copy the rig's AVX512VBMI binaries onto it.
+> - Verify after a build: `strings nexus-ai-gateway | grep -c hs_alloc_scratch`
+>   (>0 = Vectorscan linked) and `ldd nexus-ai-gateway | grep libhs` (empty =
+>   statically linked, correct).
+
 ## 1. Deploy infra
 ```bash
 aws cloudformation deploy \
