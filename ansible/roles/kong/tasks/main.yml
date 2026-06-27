@@ -145,6 +145,29 @@
     status_code: [201, 409]
   notify: restart kong
 
+# --- Audit log: file-log plugin → per-request audit trail on disk ---
+# Fairness parity with the other gateways' "doing real work" feature (nexus audit
+# spool, bifrost enable_logging, tensorzero ClickHouse observability): an ai-proxy
+# that only forwards bytes is the upper bound, NOT a fair comparison. The bundled
+# file-log plugin serializes every proxied request/response (Kong log serializer:
+# route/service, status, latencies, sizes) to one JSON record per line, host-native,
+# no extra datastore. GLOBAL (no service/route) so it audits ALL proxy traffic; PUT
+# by a fixed UUID is an idempotent upsert (a re-run POST would duplicate the global
+# plugin — there's no unique constraint to 409 on). file-log is in `bundled`, so the
+# kong.conf `plugins` line needs no change. Path is under Kong's own prefix logs dir,
+# which the nginx worker already owns + writes — no perms setup, and the real data disk.
+- name: Attach file-log plugin globally (per-request audit trail → disk)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong_admin }}/plugins/{{ kong_audit_plugin_id }}"
+    method: PUT
+    body_format: json
+    body:
+      name: file-log
+      config:
+        path: "{{ kong_audit_log_path }}"
+    status_code: [200, 201]
+  notify: restart kong
+
 # Apply the pending `restart kong` NOW (before the smoke). A route/plugin created via the
 # Admin API only becomes live once the proxy worker rebuilds its router — on a just-started
 # Kong that lagged behind the smoke's short retry window, so the first deploy 404'd with
@@ -171,3 +194,14 @@
   retries: 6
   delay: 5
   until: "r.status == 200 and 'chatcmpl-mock' in (r.content | default(''))"
+
+# Audit-log smoke: the file-log plugin must have written a record for the proxied
+# smoke request — proves the audit trail is live (not just configured), the Kong
+# analogue of the other roles asserting their store/log received the request.
+- name: Smoke — Kong file-log audit must have captured the request
+  ansible.builtin.command: "test -s {{ kong_audit_log_path }}"
+  changed_when: false
+  register: kong_audit_check
+  retries: 5
+  delay: 2
+  until: kong_audit_check.rc == 0

@@ -50,6 +50,18 @@ ports:
   portkey: 8787
   tensorzero: 3000
 
+# --- Kong audit log (file-log plugin) ---
+# Parity with the other gateways' "doing real work" feature (nexus audit spool, bifrost
+# enable_logging, tensorzero ClickHouse observability): a bare ai-proxy that only forwards
+# bytes is the upper-bound, NOT a fair comparison. The bundled file-log plugin serializes
+# every request/response to one JSON audit record per line on disk — Kong's host-native
+# audit trail, no extra datastore. Written under Kong's own prefix logs dir, which the
+# nginx worker already owns + writes (error/access.log) — so no perms dance, real data disk.
+# Fixed UUID so the global plugin upserts idempotently via PUT (a re-run POST /plugins would
+# duplicate it — a global file-log has no unique constraint to 409 on). See the kong role.
+kong_audit_log_path: "/usr/local/kong/logs/audit.log"
+kong_audit_plugin_id: "a0000000-0000-0000-0000-0000000000a1"
+
 # --- Nexus tuning ---
 # Most perf env vars are now SHIPPED AS CODE DEFAULTS by the gateway, and the default IS the
 # rig's optimal value, so they are no longer set here — a stock deploy is zero perf-config.
