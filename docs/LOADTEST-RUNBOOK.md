@@ -227,6 +227,23 @@ own `RUN_ID`, so `results/<gw>-<tier>/report.md` is a standalone per-tier report
 No IPs are hardcoded. It runs unattended (auto-yes on the per-cycle clean/preflight confirm;
 `BENCH_ASSUME_YES=0` to be prompted).
 
+> **Re-running? Move the finished results out of `results/` first — otherwise the
+> second round is SKIPPED.** Each cycle writes to `results/<run-id>/`, and the run ID is
+> **deterministic** — `<gw>-<tier>` (plus `-hooks<h>-bodies<b>` for nexus), **no
+> timestamp** — so a second round reuses the *exact same* paths. To stay resumable after
+> an interruption, `run-tiers.sh` **skips any cycle whose `results/<run-id>/report.md`
+> already exists** (you'll see `>> <run-id> already done — skip`). That's what you want
+> when resuming a half-finished suite; it's a trap when you wanted **fresh** numbers — the
+> already-done cycles are silently skipped and you keep the *old* report. So before a
+> clean re-run, archive (don't delete) the previous round:
+> ```bash
+> mv results results.$(date +%Y%m%d-%H%M)     # archive the whole finished round, then re-run
+> # …or just the gateway you're redoing:
+> mkdir -p results.prev && mv results/nexus-* results.prev/   # then GATEWAY=nexus run-tiers.sh
+> # …or force ONE cycle: delete just its results/<run-id>/ and re-run (run-tiers redoes only that).
+> ```
+> Reports under `results/` are the deliverable — `mv` them aside, don't lose them.
+
 **Long runs — detach so a dropped SSH doesn't kill it.** A full suite is many minutes
 (nexus's matrix, hours). Launch it in the background and tail the log, so closing your
 laptop / losing wifi doesn't SIGHUP it midway:
@@ -454,6 +471,11 @@ machine (pulled from the loadtest box's `/var/log/perf-bench/<run-id>/`):
    gateway-to-gateway (or hooks-off-vs-on) **TTFT delta** — that delta is the
    gateway's own overhead. Absolute p99 is dominated by the mock.
 3. **ITL (inter-token latency)** only matters for `PROFILE=stream`; it's 0 for nonstream.
+
+> **Before a second round, `mv` this round's `results/` aside.** Run IDs are
+> deterministic (no timestamp), so `run-tiers.sh` treats a present
+> `results/<run-id>/report.md` as "already done" and skips it — a re-run with the old
+> results still in place keeps the *stale* report. See the archive snippet in §5.
 
 Run-to-run regression check (non-zero exit on a regression — usable as a CI gate):
 ```bash

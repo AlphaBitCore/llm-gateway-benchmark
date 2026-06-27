@@ -7,6 +7,12 @@
 #   GATEWAY=bifrost scripts/bench/run-tiers.sh
 #   GATEWAY=nexus   scripts/bench/run-tiers.sh                 # full nexus matrix (see below)
 #
+# RUN_IDs are DETERMINISTIC (<gw>-<tier>[-hooks<h>-bodies<b>], no timestamp), and a cycle
+# whose results/<run-id>/report.md already exists is SKIPPED (resume-after-interruption —
+# see _one). So to run a FRESH round, first move the previous results aside, or every
+# finished cycle is skipped and you keep the stale report:
+#   mv results results.$(date +%Y%m%d-%H%M)    # archive, then re-run
+#
 # Tiers (industry-standard shapes): 128 (NVIDIA/vLLM) routing-core · 550 (LLMPerf) chat ·
 # 12.5k long-ctx — each in non-SSE (throughput) and SSE (TTFT) form = 6 tiers.
 #
