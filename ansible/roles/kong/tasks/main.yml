@@ -217,12 +217,11 @@
     url: "http://127.0.0.1:{{ ports.kong_admin }}/plugins/{{ kong_ratelimit_plugin_id }}"
     method: PUT
     body_format: json
-    body:
-      name: rate-limiting
-      config:
-        policy: local
-        limit_by: ip
-        minute: "{{ kong_ratelimit_minute | int }}"
+    # Build the body as ONE Jinja expression (a native dict) so `minute` stays a real JSON NUMBER.
+    # As a YAML mapping, `minute: "{{ x | int }}"` is sent as a STRING (Kong: "minute: expected a
+    # number") — the int filter's result is stringified by the template layer; a nested int inside
+    # a single-expression dict is preserved and body_format=json serializes it as a number.
+    body: "{{ {'name': 'rate-limiting', 'config': {'policy': 'local', 'limit_by': 'ip', 'minute': kong_ratelimit_minute | int}} }}"
     status_code: [200, 201]
   notify: restart kong
 
