@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # control-ssh-setup.sh — give the control box passwordless SSH to every other rig box.
 #
-# Generates an SSH key pair ON the control box (ec2-user's ~/.ssh/id_ed25519, created
-# only if absent), appends its PUBLIC key to ec2-user's authorized_keys on every other
-# box, and drops an ~/.ssh/config on the control box so `ssh nexus` / `ssh mock` … just
+# Reuses an existing SSH key on the control box (ec2-user's ~/.ssh — preferring
+# id_ed25519, then id_ecdsa, then id_rsa, then any other key pair that has a private
+# half), and generates a fresh id_ed25519 only when the box has none. Appends that key's
+# PUBLIC half to ec2-user's authorized_keys on every other box, and drops an
+# ~/.ssh/config on the control box so `ssh nexus` / `ssh mock` … just
 # work (by private IP, in-VPC). After this you `ssh` into the control box once and reach
 # the gateway/mock/loadtest boxes with no -i pem.
 #
@@ -57,16 +59,40 @@ ROWS="$(aws_ ec2 describe-instances \
 CONTROL_ID="$(echo "$ROWS" | awk '$1=="control"{print $2}')"
 [ -n "$CONTROL_ID" ] || { echo "no box tagged Role=control in '$STACK' (deploy with DeployControl=true)" >&2; exit 1; }
 
-# 1) generate the key pair on the control box (idempotent) and read back its public key.
+# 1) pick the control box's SSH key — reuse an existing one (id_ed25519 > id_ecdsa >
+#    id_rsa > first other *.pub that still has its private half), generating a fresh
+#    id_ed25519 only when the box has no usable key at all. Read back the chosen key's
+#    basename (for the ssh-config IdentityFile) and its public half (to authorize on
+#    the other boxes).
 echo "→ ensuring SSH key on control box ($CONTROL_ID)…"
-PUB="$(ssm_run "$CONTROL_ID" '
+KEYOUT="$(ssm_run "$CONTROL_ID" '
 set -e
 runuser -l ec2-user -c "
   mkdir -p ~/.ssh && chmod 700 ~/.ssh
-  [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519 -N \"\" -C gw-bench-control -f ~/.ssh/id_ed25519 >/dev/null
-  cat ~/.ssh/id_ed25519.pub
-"' | grep -m1 '^ssh-ed25519 ')"
+  cd ~/.ssh
+  key=
+  for cand in id_ed25519 id_ecdsa id_rsa; do
+    if [ -f \"\$cand\" ] && [ -f \"\$cand.pub\" ]; then key=\"\$cand\"; break; fi
+  done
+  if [ -z \"\$key\" ]; then
+    for pub in *.pub; do
+      [ -e \"\$pub\" ] || continue
+      priv=\"\${pub%.pub}\"
+      if [ -f \"\$priv\" ]; then key=\"\$priv\"; break; fi
+    done
+  fi
+  if [ -z \"\$key\" ]; then
+    ssh-keygen -t ed25519 -N \"\" -C gw-bench-control -f ~/.ssh/id_ed25519 >/dev/null
+    key=id_ed25519
+  fi
+  echo \"KEYFILE=\$key\"
+  cat \"\$key.pub\"
+"')"
+KEYFILE="$(printf '%s\n' "$KEYOUT" | sed -n 's/^KEYFILE=//p' | head -1)"
+PUB="$(printf '%s\n' "$KEYOUT" | grep -m1 -E '^(ssh-|ecdsa-|sk-)')"
 [ -n "$PUB" ] || { echo "✗ could not obtain control-box public key" >&2; exit 1; }
+[ -n "$KEYFILE" ] || KEYFILE="id_ed25519"
+echo "  control key:        ~/.ssh/$KEYFILE"
 echo "  control public key: $PUB"
 
 # 2) append that public key to ec2-user on every OTHER box (idempotent, append-only).
@@ -88,7 +114,7 @@ echo "→ writing ~/.ssh/config on the control box (host aliases → private IPs
 CFG="# managed by scripts/control-ssh-setup.sh — host aliases for the $STACK rig boxes
 Host *
   User ec2-user
-  IdentityFile ~/.ssh/id_ed25519
+  IdentityFile ~/.ssh/$KEYFILE
   StrictHostKeyChecking no
   UserKnownHostsFile /dev/null
 "
