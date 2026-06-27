@@ -191,6 +191,15 @@
 # the license-counter can hard-block all traffic under load — so it is not a free, reproducible,
 # legitimate feature to benchmark. There is no free Kong equivalent for inline content scanning, so
 # Kong's free "real work" set here is ai-proxy + file-log + rate-limiting (no nexus-hooks analogue).
+# Earlier revisions of this role attached ai-prompt-guard at the fixed UUID below; DELETE it so a
+# box provisioned by an older role converges (idempotent: 404 = already gone). This is the one
+# leftover — ai-rate-limiting-advanced never attached (its config was rejected as enterprise-only).
+- name: Remove the legacy ai-prompt-guard plugin (enterprise; no longer enabled)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong_admin }}/plugins/a0000000-0000-0000-0000-0000000000a2"
+    method: DELETE
+    status_code: [204, 404]
+  notify: restart kong
 
 # --- Rate limiting / quota: rate-limiting → per-request request counting ---
 # Fairness parity with nexus quota: nexus runs quota + credstats write-behind ON by default
