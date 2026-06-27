@@ -173,9 +173,10 @@ thin routing workload (forward to one mock upstream), which rewards runtime/IO e
 (JIT-compiled to near-C). Network I/O uses OpenResty cosockets woven directly into nginx's event
 loop, with upstream keepalive pooling, and SSE is streamed through `body_filter` without buffering
 — hence the lowest TTFT. **Config in THIS rig (not a bare proxy):** ai-proxy routing + OpenAI-schema
-normalization, **file-log** per-request audit, and **ai-rate-limiting-advanced** per-request token
-accounting (local in-memory counters, limit set astronomically high so it never throttles) — all ON
-in both modes; plus **ai-prompt-guard** content scanning swept **guard-off vs guard-on** (the kong
+normalization, **file-log** per-request audit, and **rate-limiting** per-request request counting
+(local in-memory counters, limit set astronomically high so it never throttles — the token-based
+ai-rate-limiting-advanced is enterprise-only in the free build) — all ON in both modes; plus
+**ai-prompt-guard** content scanning swept **guard-off vs guard-on** (the kong
 analogue of nexus hooks-off/on — see the capability matrix and "Kong content scan" section). guard-off
 is the routing+audit+accounting hot path; guard-on adds the regex scan over each request.
 **Honest caveat (kong is LIGHTER than nexus on the real-work axes):** kong's file-log audit is
@@ -250,7 +251,7 @@ capability lists.
 | Gateway | Routing | Audit / logging | Content scanning | Rate limit / quota | Datastore on hot path |
 |---|---|---|---|---|---|
 | **nexus** | ai-gateway | **lossless full-body** audit (NATS JetStream→hub→PG, on-disk spill, never drops) | **5 content hooks**, swept off/on ({nexus_rules}; req+resp; redacts) | quota + credstats **write-behind** (async, on) | PG + Redis + NATS |
-| **kong** | ai-proxy | **file-log** (per-request JSON to disk; best-effort/buffered — not lossless) | **ai-prompt-guard**, swept off/on ({kong_pats}; request-only; blocks, no redact) | **ai-rate-limiting-advanced** (per-request token accounting; local; limit huge → counts, never throttles) | PG |
+| **kong** | ai-proxy | **file-log** (per-request JSON to disk; best-effort/buffered — not lossless) | **ai-prompt-guard**, swept off/on ({kong_pats}; request-only; blocks, no redact) | **rate-limiting** (per-request request counting; local; limit huge → counts, never throttles; ai-rate-limiting-advanced is enterprise-only) | PG |
 | **bifrost** | bifrost proxy | logging ON (PG `logs`) | none | none | PG |
 | **litellm** | litellm proxy | message logging OFF (pure proxy) | none | none | none |
 | **portkey** | portkey proxy | none (no DB, cache off) | none | none | none |
@@ -276,7 +277,7 @@ def kong_detail_md():
     return f"""## Kong content scan (guard-off → guard-on) — what runs
 
 `guard-off` is the bare ai-proxy hot path (route + OpenAI-schema normalization + file-log audit +
-ai-rate-limiting-advanced token accounting — no content inspection). `guard-on` adds the
+rate-limiting request counting — no content inspection). `guard-on` adds the
 **ai-prompt-guard** plugin, which regex-scans each request's chat messages against {kong_pats}
 mirroring what nexus's `pii-scanner` detects: **email, US phone, US SSN** (PII) plus **AWS keys
 (`AKIA…`), OpenAI `sk-…`, GitHub `gh*_…`, Slack `xox*` tokens, generic `api_key/secret/token=…`

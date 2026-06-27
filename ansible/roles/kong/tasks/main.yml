@@ -35,12 +35,12 @@
       proxy_listen = 0.0.0.0:{{ ports.kong }} reuseport backlog=16384
       admin_listen = 0.0.0.0:{{ ports.kong_admin }}
       nginx_worker_processes = auto
-      # ai-proxy isn't loaded by default; it must be listed in `plugins` or the
-      # Admin API rejects it with "plugin 'ai-proxy' not enabled". ai-prompt-guard
-      # (per-request content scan, fair analogue of nexus content hooks — the hooks-on
-      # row) and ai-rate-limiting-advanced (per-request token accounting, analogue of
-      # nexus quota/credstats write-behind) are listed for the same reason.
-      plugins = bundled,ai-proxy,ai-prompt-guard,ai-rate-limiting-advanced
+      # ai-proxy isn't loaded by default; it must be listed in `plugins` or the Admin
+      # API rejects it with "plugin 'ai-proxy' not enabled". ai-prompt-guard (per-request
+      # content scan, fair analogue of nexus content hooks — the hooks-on row) is listed
+      # for the same reason. The rate-limiting + file-log plugins are classic bundled
+      # plugins, already covered by `bundled` (no entry needed).
+      plugins = bundled,ai-proxy,ai-prompt-guard
   register: kong_conf
 
 - name: Kong DB bootstrap (idempotent)
@@ -198,31 +198,31 @@
     status_code: [200, 201]
   notify: restart kong
 
-# --- Rate limiting / quota: ai-rate-limiting-advanced → per-request token accounting ---
+# --- Rate limiting / quota: rate-limiting → per-request request counting ---
 # Fairness parity with nexus quota: nexus runs quota + credstats write-behind ON by default
 # (per-request accounting, async-flushed), so this is a real nexus feature, not a Kong-only
-# add-on. strategy=local keeps counters in node memory (no per-request Redis hop → mirrors
-# nexus's async write-behind, NOT a heavier synchronous store). identifier=ip is always present
-# on this keyless route (default `consumer` would error with no consumer auth). The limit is set
-# astronomically high so it NEVER throttles the stress test — we keep only the per-request token
-# COUNTING work (the fair cost), never the rejection. ai-rate-limiting-advanced is in kong.conf
-# `plugins`. GLOBAL + fixed-UUID PUT = idempotent upsert (like the other plugins).
-- name: Attach ai-rate-limiting-advanced plugin globally (per-request token accounting)
+# add-on. NB: the token-based `ai-rate-limiting-advanced` is ENTERPRISE-ONLY in this free
+# ai-gateway build (Admin API rejects it: "enterprise only plugin"), so we use the FREE, bundled
+# `rate-limiting` plugin instead — it counts REQUESTS per window, which actually maps more closely
+# to nexus's request/credit quota than token-counting would. policy=local keeps counters in node
+# memory (no per-request Redis hop → mirrors nexus's async accounting, not a heavier synchronous
+# store). limit_by=ip is always present on this keyless route (default `consumer` errors with no
+# consumer auth). The minute limit is set astronomically high so it NEVER throttles the stress
+# test — we keep only the per-request COUNTING work (the fair cost), never the rejection.
+# Honest caveat: local request-counting is LIGHTER than nexus quota (no async PG flush). GLOBAL +
+# fixed-UUID PUT = idempotent upsert; `rate-limiting` is a classic bundled plugin (no kong.conf
+# `plugins` entry needed, like file-log).
+- name: Attach rate-limiting plugin globally (per-request request counting)
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ ports.kong_admin }}/plugins/{{ kong_ratelimit_plugin_id }}"
     method: PUT
     body_format: json
     body:
-      name: ai-rate-limiting-advanced
+      name: rate-limiting
       config:
-        strategy: local
-        identifier: ip
-        window_type: sliding
-        tokens_count_strategy: total_tokens
-        llm_providers:
-          - name: "{{ kong_ratelimit_provider }}"
-            limit: ["{{ kong_ratelimit_token_limit | int }}"]
-            window_size: ["{{ kong_ratelimit_window_size | int }}"]
+        policy: local
+        limit_by: ip
+        minute: "{{ kong_ratelimit_minute | int }}"
     status_code: [200, 201]
   notify: restart kong
 

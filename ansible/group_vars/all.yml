@@ -98,24 +98,24 @@ kong_guard_deny_patterns:
   - "(?i)\\bbearer\\s+[a-z0-9._-]{20,}\\b"                        # bearer token in body
   - "-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"          # private key block
 
-# --- Kong rate limiting / quota (ai-rate-limiting-advanced plugin) ---
+# --- Kong rate limiting / quota (rate-limiting plugin) ---
 # Parity with nexus quota accounting: nexus runs NEXUS_QUOTA_WRITE_BEHIND + NEXUS_CREDSTATS_
 # WRITE_BEHIND ON by default (docs/ENV-NOW-DEFAULTED.md) — i.e. per-request quota + credential-
-# stats accounting on the hot path, flushed write-behind (async). ai-rate-limiting-advanced is
-# the Kong analogue: it counts tokens per request and increments a counter.
+# stats accounting on the hot path, flushed write-behind (async). The token-based
+# ai-rate-limiting-advanced is ENTERPRISE-ONLY in this free ai-gateway build, so we use the FREE
+# bundled `rate-limiting` plugin: it counts REQUESTS per window, which maps more closely to nexus's
+# request/credit quota than tokens would.
 # FAIRNESS knobs:
-#   strategy: local  → counters in node memory, NO Redis round-trip per request — this mirrors
-#                      nexus's async write-behind. (strategy: redis would be a per-request network
-#                      hop, HEAVIER than nexus → unfair; don't use it.)
-#   identifier: ip   → always present on our keyless route (the default `consumer` would error
+#   policy: local    → counters in node memory, NO Redis round-trip per request — mirrors nexus's
+#                      async accounting. (policy: redis would be a per-request network hop, HEAVIER
+#                      than nexus → unfair; don't use it.) Honest caveat: local counting is still
+#                      LIGHTER than nexus quota (no async PG flush).
+#   limit_by: ip     → always present on our keyless route (the default `consumer` would error
 #                      "No consumer/credential" since the benchmark sends no consumer auth).
-#   limit huge       → it's a stress test: the limit must NEVER throttle, so we keep only the
-#                      per-request COUNTING work (the fair cost), not the rejection. A trillion
-#                      tokens/hour is unreachable in a 30s stage.
+#   minute huge      → it's a stress test: the limit must NEVER throttle, so we keep only the
+#                      per-request COUNTING work (the fair cost), not the rejection.
 kong_ratelimit_plugin_id: "a0000000-0000-0000-0000-0000000000a3"
-kong_ratelimit_provider: "openai"        # must match the ai-proxy model.provider
-kong_ratelimit_token_limit: 1000000000000   # 1e12 tokens/window — effectively unlimited
-kong_ratelimit_window_size: 3600
+kong_ratelimit_minute: 1000000000        # 1e9 requests/min — effectively unlimited
 
 # --- Nexus tuning ---
 # Most perf env vars are now SHIPPED AS CODE DEFAULTS by the gateway, and the default IS the
