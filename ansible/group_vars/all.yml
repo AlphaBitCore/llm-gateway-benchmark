@@ -80,7 +80,8 @@ kong_audit_plugin_id: "a0000000-0000-0000-0000-0000000000a1"
 # hooks-on — same feature class (content inspection), not the same cost; if anything it flatters
 # Kong. The patterns never match the synthetic 550-token benchmark payload (filler + a UUID; the
 # auth bearer is a header, not message content), so every request is scanned but none is blocked.
-# allow_all_conversation_history + match_all_roles widen the scan (all messages, all roles).
+# (allow_all_conversation_history / match_all_roles are left at defaults — this Kong build rejects
+# setting both true; the single-message benchmark payload is fully covered by the default scan.)
 # Fixed UUID → idempotent PUT upsert (global, like file-log).
 kong_guard_plugin_id: "a0000000-0000-0000-0000-0000000000a2"
 kong_guard_deny_patterns:

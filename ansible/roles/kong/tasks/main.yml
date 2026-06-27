@@ -189,8 +189,12 @@
       name: ai-prompt-guard
       config:
         deny_patterns: "{{ kong_guard_deny_patterns }}"
-        allow_all_conversation_history: true
-        match_all_roles: true
+        # allow_all_conversation_history / match_all_roles are LEFT AT DEFAULTS (both false):
+        # this Kong build (2.0.0-ai-gateway) conditionally rejects match_all_roles=true together
+        # with allow_all_conversation_history=true ("value must be false"). They'd only matter
+        # for multi-turn / multi-role payloads anyway; the benchmark sends a single user message,
+        # which the default (scan the latest user message) covers fully — so every request is
+        # still scanned against deny_patterns.
     status_code: [200, 201]
   notify: restart kong
 
