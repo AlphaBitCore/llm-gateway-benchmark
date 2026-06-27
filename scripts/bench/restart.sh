@@ -20,6 +20,10 @@ ready_url() {
   local gw="$1" port; port="$(gw_port "$gw")"
   case "$gw" in
     nexus) echo "http://127.0.0.1:$port/healthz" ;;   # nexus ai-gateway health (/ready 404s)
+    # kong: `/` on the PROXY port has no route → 404, which `curl -fsS` counts as failure, so the
+    # probe would always time out (false "not ready" WARN, then proceed anyway). Probe the Admin
+    # API /status instead (8001) — returns 200 once kong is up and its DB is reachable.
+    kong)  echo "http://127.0.0.1:8001/status" ;;
     *)     echo "http://127.0.0.1:$port/" ;;
   esac
 }
