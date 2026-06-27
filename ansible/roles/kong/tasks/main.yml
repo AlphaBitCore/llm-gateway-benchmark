@@ -36,11 +36,13 @@
       admin_listen = 0.0.0.0:{{ ports.kong_admin }}
       nginx_worker_processes = auto
       # ai-proxy isn't loaded by default; it must be listed in `plugins` or the Admin
-      # API rejects it with "plugin 'ai-proxy' not enabled". ai-prompt-guard (per-request
-      # content scan, fair analogue of nexus content hooks — the hooks-on row) is listed
-      # for the same reason. The rate-limiting + file-log plugins are classic bundled
-      # plugins, already covered by `bundled` (no entry needed).
-      plugins = bundled,ai-proxy,ai-prompt-guard
+      # API rejects it with "plugin 'ai-proxy' not enabled". The rate-limiting + file-log
+      # plugins are classic bundled plugins, already covered by `bundled` (no entry needed).
+      # NOTE: content scanning (ai-prompt-guard) is NOT enabled — it is an AI Enterprise
+      # plugin in this free ai-gateway build (runs only in an unlicensed warn mode and the
+      # license-counter can hard-block under load), so there is no free, reproducible content-
+      # scan equivalent here. Kong's free "real work" set is ai-proxy + file-log + rate-limiting.
+      plugins = bundled,ai-proxy
   register: kong_conf
 
 - name: Kong DB bootstrap (idempotent)
@@ -183,32 +185,12 @@
     status_code: [200, 201]
   notify: restart kong
 
-# --- Content inspection: ai-prompt-guard plugin → per-request regex scan ---
-# Fairness parity with nexus content hooks (compare to the report's nexus hooks-on row):
-# a per-request content scan is part of "doing real work". PURELY LOCAL — PCRE regex over
-# the chat messages in the nginx worker, NO external/LLM/embedding call (that's the separate
-# ai-semantic-prompt-guard). Honest caveat: regex-only, so LIGHTER than nexus's Vectorscan
-# raw-body hooks — same feature class, not the same cost. deny_patterns won't match the
-# benchmark payload, so every request is scanned but none blocked; scanning all history +
-# roles widens the work toward a full-body scan. ai-prompt-guard is listed in kong.conf
-# `plugins` (like ai-proxy). GLOBAL + fixed-UUID PUT = idempotent upsert (like file-log).
-- name: Attach ai-prompt-guard plugin globally (per-request content scan)
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ ports.kong_admin }}/plugins/{{ kong_guard_plugin_id }}"
-    method: PUT
-    body_format: json
-    body:
-      name: ai-prompt-guard
-      config:
-        deny_patterns: "{{ kong_guard_deny_patterns }}"
-        # allow_all_conversation_history / match_all_roles are LEFT AT DEFAULTS (both false):
-        # this Kong build (2.0.0-ai-gateway) conditionally rejects match_all_roles=true together
-        # with allow_all_conversation_history=true ("value must be false"). They'd only matter
-        # for multi-turn / multi-role payloads anyway; the benchmark sends a single user message,
-        # which the default (scan the latest user message) covers fully — so every request is
-        # still scanned against deny_patterns.
-    status_code: [200, 201]
-  notify: restart kong
+# NOTE: content scanning (ai-prompt-guard) is deliberately NOT enabled. It is an AI Enterprise
+# plugin in this free kong/2.0.0-ai-gateway build: the Admin API accepts the config, but at runtime
+# the worker only runs it in an unlicensed "warn" mode (logs a license violation per request) and
+# the license-counter can hard-block all traffic under load — so it is not a free, reproducible,
+# legitimate feature to benchmark. There is no free Kong equivalent for inline content scanning, so
+# Kong's free "real work" set here is ai-proxy + file-log + rate-limiting (no nexus-hooks analogue).
 
 # --- Rate limiting / quota: rate-limiting → per-request request counting ---
 # Fairness parity with nexus quota: nexus runs quota + credstats write-behind ON by default
@@ -264,13 +246,21 @@
   delay: 5
   until: "r.status == 200 and 'chatcmpl-mock' in (r.content | default(''))"
 
-# Audit-log smoke: the file-log plugin must have written a record for the proxied
-# smoke request — proves the audit trail is live (not just configured), the Kong
-# analogue of the other roles asserting their store/log received the request.
-- name: Smoke — Kong file-log audit must have captured the request
-  ansible.builtin.command: "test -s {{ kong_audit_log_path }}"
+# Audit-log smoke: the file-log plugin must write a record for a proxied request — proves
+# the audit trail is live (not just configured), the Kong analogue of the other roles asserting
+# their store received the request. It SENDS ITS OWN request each attempt (don't just `test -s`):
+# right after the config reload some old nginx workers can still be on the previous file path for
+# a beat, so a single pre-sent request may miss; re-issuing traffic each retry lands on a cycled
+# worker and confirms logging. (The request content matches no deny_pattern, so guard lets it
+# through to the mock and file-log records it.)
+- name: Smoke — Kong file-log audit must capture a proxied request
+  ansible.builtin.shell: |
+    curl -s -o /dev/null -m 10 -X POST http://127.0.0.1:{{ ports.kong }}/v1/chat/completions \
+      -H 'Content-Type: application/json' -H 'Authorization: Bearer {{ mock_api_key }}' \
+      -d '{"model":"{{ mock_model }}","messages":[{"role":"user","content":"MOCK_AUDIT_kong"}]}'
+    test -s {{ kong_audit_log_path }}
   changed_when: false
   register: kong_audit_check
-  retries: 5
-  delay: 2
+  retries: 6
+  delay: 3
   until: kong_audit_check.rc == 0

@@ -64,41 +64,12 @@ ports:
 kong_audit_log_path: "/var/log/kong/audit.log"
 kong_audit_plugin_id: "a0000000-0000-0000-0000-0000000000a1"
 
-# --- Kong content inspection (ai-prompt-guard plugin) ---
-# Parity with nexus content hooks (compare to the report's nexus hooks-on row): a per-request
-# content scan is part of "doing real work". ai-prompt-guard is PURELY LOCAL — PCRE regex over
-# the chat messages in the nginx worker, NO external/LLM/embedding call (that would be the
-# separate ai-semantic-prompt-guard).
-#
-# Patterns mirror what nexus's pii-scanner actually detects (the nexus probe in
-# scripts/bench/setup.sh uses "email … and ssn 123-45-6789"): email / phone / SSN PII plus the
-# common API-key/secret shapes — a true like-for-like detector set, not an arbitrary pile. Kong
-# itself ships NO recommended pattern library (ai-prompt-guard is a generic allow/deny engine),
-# and deny_patterns is capped at 10 entries (≤500 chars each), so this is the curated 10.
-#
-# HONEST asymmetry vs nexus hooks-on (document, don't hide): this is regex (PCRE) not Vectorscan,
-# it scans the REQUEST only (not the response — nexus also runs pii-outbound + response-content-
-# safety) and it BLOCKS rather than REDACTS (no body rewrite). So it is LIGHTER than nexus
-# hooks-on — same feature class (content inspection), not the same cost; if anything it flatters
-# Kong. The patterns never match the synthetic 550-token benchmark payload (filler + a UUID; the
-# auth bearer is a header, not message content), so every request is scanned but none is blocked.
-# (allow_all_conversation_history / match_all_roles are left at defaults — this Kong build rejects
-# setting both true; the single-message benchmark payload is fully covered by the default scan.)
-# Fixed UUID → idempotent PUT upsert (global, like file-log).
-kong_guard_plugin_id: "a0000000-0000-0000-0000-0000000000a2"
-kong_guard_deny_patterns:
-  # PII (mirrors nexus pii-scanner): email, US phone, US SSN
-  - "(?i)\\b[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}\\b"
-  - "\\b(?:\\+?1[-. ]?)?\\(?\\d{3}\\)?[-. ]\\d{3}[-. ]\\d{4}\\b"
-  - "\\b\\d{3}-\\d{2}-\\d{4}\\b"
-  # API keys / secrets (the various api-key shapes)
-  - "\\bAKIA[0-9A-Z]{16}\\b"                                      # AWS access key id
-  - "\\bsk-[A-Za-z0-9]{20,}\\b"                                   # OpenAI-style key
-  - "\\bgh[pousr]_[A-Za-z0-9]{30,}\\b"                            # GitHub token
-  - "\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b"                          # Slack token
-  - "(?i)\\b(api[_-]?key|secret[_-]?key|access[_-]?token|password)\\b\\s*[:=]\\s*\\S+"
-  - "(?i)\\bbearer\\s+[a-z0-9._-]{20,}\\b"                        # bearer token in body
-  - "-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"          # private key block
+# --- Kong content inspection: NOT enabled (no free equivalent) ---
+# Kong's content-scan plugin (ai-prompt-guard) is AI Enterprise in this free ai-gateway build:
+# it only runs in an unlicensed warn mode and the license-counter can hard-block under load, so
+# it is not a free/reproducible feature to benchmark. There is no free Kong analogue of nexus's
+# content hooks, so Kong has no hooks-off/on equivalent — its free "real work" set is ai-proxy
+# (routing) + file-log (audit) + rate-limiting (request counting).
 
 # --- Kong rate limiting / quota (rate-limiting plugin) ---
 # Parity with nexus quota accounting: nexus runs NEXUS_QUOTA_WRITE_BEHIND + NEXUS_CREDSTATS_
