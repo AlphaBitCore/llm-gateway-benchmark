@@ -17,6 +17,23 @@ is_ec2() {
           "http://169.254.169.254/latest/meta-data/instance-id" >/dev/null 2>&1
 }
 
+# Echo the control box's own SSH private key — the SAME one scripts/control-ssh-setup.sh
+# chose and authorized on every rig box (so SSH offers a key the boxes actually accept).
+# Mirror its selection EXACTLY: prefer id_ed25519 > id_ecdsa > id_rsa, else the first other
+# ~/.ssh key that still has both halves. Echo nothing (return 1) if the box has no key.
+pick_control_key() {
+  local cand priv pub
+  for cand in id_ed25519 id_ecdsa id_rsa; do
+    [ -f "$HOME/.ssh/$cand" ] && [ -f "$HOME/.ssh/$cand.pub" ] && { echo "$HOME/.ssh/$cand"; return 0; }
+  done
+  for pub in "$HOME"/.ssh/*.pub; do
+    [ -e "$pub" ] || continue
+    priv="${pub%.pub}"
+    [ -f "$priv" ] && { echo "$priv"; return 0; }
+  done
+  return 1
+}
+
 STACK="${1:?usage: gen-inventory.sh <stack-name> [ssh-key] [region]}"
 REGION="${3:-${AWS_REGION:-us-east-1}}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,15 +41,16 @@ INV="$ROOT/ansible/inventory.ini"
 TARGETS="$ROOT/ansible/host_targets.env"
 
 # The SSH key Ansible logs in with. Off-box (a laptop) you MUST pass the stack .pem as $2.
-# ON the control box, default to ~/.ssh/id_ed25519 — the key scripts/control-ssh-setup.sh
-# generated there and authorized on every rig box — so the stack .pem need not be copied over.
+# ON the control box, default to the key scripts/control-ssh-setup.sh picked there and
+# authorized on every rig box (id_ed25519 / id_ecdsa / id_rsa / …) — so the stack .pem need
+# not be copied over. NOT hardcoded to id_ed25519: control-ssh-setup reuses an existing key
+# if the box already had one, so we resolve the same one here via pick_control_key.
 KEY="${2:-}"
 if [ -z "$KEY" ]; then
-  if is_ec2 && [ -f "$HOME/.ssh/id_ed25519" ]; then
-    KEY="$HOME/.ssh/id_ed25519"
-  else
+  is_ec2 && KEY="$(pick_control_key || true)"
+  if [ -z "$KEY" ]; then
     echo "ssh key required: gen-inventory.sh <stack-name> <ssh-key.pem> [region]" >&2
-    echo "  (on the control box, run scripts/control-ssh-setup.sh first so ~/.ssh/id_ed25519 exists)" >&2
+    echo "  (on the control box, run scripts/control-ssh-setup.sh first so its key exists + is authorized)" >&2
     exit 1
   fi
 fi

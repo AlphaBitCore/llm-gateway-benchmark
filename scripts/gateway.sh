@@ -67,7 +67,8 @@ cfn_apply(){
 }
 
 # Rebuild the inventory + bench targets from the live stack. On the control box gen-inventory
-# defaults the SSH key to ~/.ssh/id_ed25519; off-box export KEY_FILE so it uses the stack .pem.
+# auto-detects the control box's own key (id_ed25519/id_ecdsa/id_rsa/…); off-box export
+# KEY_FILE so it uses the stack .pem.
 regen_inventory(){ AWS_REGION="$REGION" "$ROOT/scripts/gen-inventory.sh" "$STACK" ${KEY_FILE:+"$KEY_FILE"} >/dev/null; }
 
 # After any stack change, make the control box's access + IP state match reality: passwordless SSH

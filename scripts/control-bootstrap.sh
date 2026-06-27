@@ -20,8 +20,24 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STACK="${STACK:-gw-bench}"
 REGION="${REGION:-us-east-1}"
 
+# Does this box have the SSH key control-ssh-setup.sh authorized on the rig boxes? Mirror
+# its selection (and gen-inventory.sh's): id_ed25519 > id_ecdsa > id_rsa > first other key
+# pair. NOT hardcoded to id_ed25519 — control-ssh-setup reuses an existing key if present.
+has_control_key() {
+  local cand pub priv
+  for cand in id_ed25519 id_ecdsa id_rsa; do
+    [ -f "$HOME/.ssh/$cand" ] && [ -f "$HOME/.ssh/$cand.pub" ] && return 0
+  done
+  for pub in "$HOME"/.ssh/*.pub; do
+    [ -e "$pub" ] || continue
+    priv="${pub%.pub}"
+    [ -f "$priv" ] && return 0
+  done
+  return 1
+}
+
 command -v ansible-galaxy >/dev/null || { echo "ansible-core not found — the control box UserData installs it; wait for cloud-init or: sudo dnf -y install ansible-core" >&2; exit 1; }
-[ -f "$HOME/.ssh/id_ed25519" ] || { echo "no ~/.ssh/id_ed25519 — run scripts/control-ssh-setup.sh first (from a machine with AWS creds) so this box's key is generated + authorized" >&2; exit 1; }
+has_control_key || { echo "no usable SSH key in ~/.ssh — run scripts/control-ssh-setup.sh first (from a machine with AWS creds) so this box's key is generated + authorized" >&2; exit 1; }
 
 # Long benchmark runs are launched detached (nohup … &). On systemd, when your LAST SSH
 # session closes, logind tears down the user slice and STOPS user@<uid>.service — killing even
@@ -35,8 +51,9 @@ echo "→ installing pinned Ansible collections (AL2023 ansible-core 2.15-compat
 ansible-galaxy collection install -r "$ROOT/ansible/requirements.yml"
 
 echo "→ generating inventory from stack '$STACK' (control box's own key → private IPs)…"
-# KEY arg omitted on purpose: on EC2 gen-inventory defaults to ~/.ssh/id_ed25519. Region
-# goes through AWS_REGION so the empty $2 slot still triggers that key default.
+# KEY arg omitted on purpose: on EC2 gen-inventory auto-detects the control box's own key
+# (id_ed25519/id_ecdsa/id_rsa/…). Region goes through AWS_REGION so the empty $2 slot still
+# triggers that key default.
 AWS_REGION="$REGION" "$ROOT/scripts/gen-inventory.sh" "$STACK"
 
 cat <<NEXT

@@ -14,11 +14,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$ROOT/ansible/inventory.ini" ] || {
   echo "no ansible/inventory.ini — run scripts/gen-inventory.sh first (it queries the CFN stack)"; exit 1; }
 
-# Locate this box's public key; generate an ed25519 one if there is none.
+# Locate this box's public key; generate an ed25519 one if there is none. Use the SAME
+# preference as gen-inventory.sh / control-ssh-setup.sh (id_ed25519 > id_ecdsa > id_rsa) and
+# require the PRIVATE half too — so we authorize exactly the key gen-inventory will later
+# offer as the IdentityFile (otherwise SSH would present a key the boxes never authorized).
 PUB="${PUBKEY:-}"
 if [ -z "$PUB" ]; then
-  for c in "$HOME/.ssh/id_ed25519.pub" "$HOME/.ssh/id_rsa.pub" "$HOME/.ssh/id_ecdsa.pub"; do
-    [ -f "$c" ] && { PUB="$c"; break; }
+  for c in id_ed25519 id_ecdsa id_rsa; do
+    [ -f "$HOME/.ssh/$c" ] && [ -f "$HOME/.ssh/$c.pub" ] && { PUB="$HOME/.ssh/$c.pub"; break; }
   done
 fi
 if [ -z "$PUB" ] || [ ! -f "$PUB" ]; then
