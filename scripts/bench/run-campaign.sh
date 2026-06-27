@@ -8,11 +8,12 @@
 # Launch it so it CANNOT be killed by an SSH logout (the campaign runs for hours):
 #
 #   # BEST — a transient user service; survives logout (control box has loginctl enable-linger):
-#   systemd-run --user --unit=gw-campaign --working-directory="$PWD" scripts/bench/run-campaign.sh
+#   systemd-run --user --unit=gw-campaign --working-directory="$PWD" \
+#     bash -lc 'GATEWAYS="bifrost litellm kong portkey tensorzero" scripts/bench/run-campaign.sh'
 #   journalctl --user -u gw-campaign -f          # follow;  systemctl --user stop gw-campaign  to stop
 #
 #   # OR — plain nohup (also fine, linger keeps the user manager alive after logout):
-#   nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &
+#   GATEWAYS="bifrost litellm kong portkey tensorzero" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &
 #   tail -f ~/campaign.log
 #
 # Liveness at a glance (HEARTBEAT is refreshed every 30s; STALE == the campaign died):
@@ -33,7 +34,11 @@
 # (/var/log/perf-bench) — only report.md + summaries/csv/prom + monitor/ are archived (all small).
 #
 # Knobs (inline env — no config file, same style as the rest of the bench suite):
-#   GATEWAYS    default "bifrost litellm kong portkey tensorzero"  (nexus excluded by default)
+#   GATEWAYS    REQUIRED — list the gateways to test, e.g. "bifrost litellm kong portkey tensorzero".
+#               NO default on purpose: you name the set every run, so the tested set is always visible
+#               in the command and nothing hidden in the script can run later by accident. nexus is
+#               never implied — it runs ONLY if you put it in GATEWAYS.
+#   SKIP        default ""    (space-separated gateways to drop from GATEWAYS this run, e.g. SKIP="kong")
 #   ROUNDS      default 2     (N rounds → v1 … vN)
 #   ARCHIVE     default ~/results-archive
 #   EXPECT_TIERS default 6    (tiers per round for a non-nexus gw — only used to flag PARTIAL rounds)
@@ -53,7 +58,8 @@ ROOT="$(cd "$BENCH_DIR/../.." && pwd)"
 GW_SH="$ROOT/scripts/gateway.sh"
 INV="${INVENTORY:-$ROOT/ansible/inventory.ini}"
 
-GATEWAYS="${GATEWAYS:-bifrost litellm kong portkey tensorzero}"
+GATEWAYS="${GATEWAYS:-}"   # REQUIRED — no default (see header); name the gateways explicitly each run
+SKIP="${SKIP:-}"
 ROUNDS="${ROUNDS:-2}"
 ARCHIVE="${ARCHIVE:-$HOME/results-archive}"
 EXPECT_TIERS="${EXPECT_TIERS:-6}"
@@ -70,6 +76,11 @@ set_phase(){ mkdir -p "$ARCHIVE"; printf '%s\n' "$*" > "$PHASEFILE"; }
 note(){ mkdir -p "$ARCHIVE"; echo "[$(date +'%Y-%m-%dT%H:%M:%S')] $*" >> "$STATUS"; set_phase "$*"; log "$*"; }
 
 [ -x "$GW_SH" ] || { echo "✗ missing $GW_SH" >&2; exit 1; }
+
+# GATEWAYS is required — no default, so the set under test is always spelled out in the command
+# (nothing baked into the script can run by surprise; nexus runs ONLY if you name it).
+[ -n "$GATEWAYS" ] || { echo "✗ set GATEWAYS explicitly, e.g.:" >&2;
+  echo "    GATEWAYS=\"bifrost litellm kong portkey tensorzero\" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &" >&2; exit 1; }
 
 # Guard: never start a campaign while another generator is live (it would double-load the box).
 existing="$(pgrep -af 'bench/(run-tiers|bench)\.sh' 2>/dev/null | grep -v 'run-campaign' || true)"
@@ -107,6 +118,17 @@ purge_jsonl(){ # <gw>
       || note "warn: could not purge jsonl on the loadtest box (ssh loadtest failed) — its disk may grow"
   fi
 }
+
+# Drop any SKIP'd gateways from the run (nexus is already absent from the default list).
+if [ -n "$SKIP" ]; then
+  _kept=""
+  for gw in $GATEWAYS; do
+    case " $SKIP " in *" $gw "*) note "excluding $gw (SKIP)"; continue ;; esac
+    _kept="$_kept $gw"
+  done
+  GATEWAYS="$(echo $_kept | xargs)"
+fi
+[ -n "$GATEWAYS" ] || { echo "✗ no gateways left to run (check GATEWAYS / SKIP)" >&2; exit 1; }
 
 # Find the campaign gateway that's already up (one-at-a-time model); down any extra so we start clean.
 cur_up=""

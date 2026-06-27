@@ -35,7 +35,7 @@ in the numbered sections below.
 |------------|----------|--------------|
 | **Test one gateway, all tiers** | `GATEWAY=bifrost scripts/bench/run-tiers.sh` | a full cycle per prompt-size tier (128/550/12.5k × non-SSE/SSE) → one `report.md` each → §5 |
 | **Test every deployed gateway** | `scripts/bench/run-all.sh` | run-tiers for each gateway found in the inventory → §5 |
-| **Run the whole campaign hands-off** (every non-nexus gw × N rounds) | `nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &` | per gw: up→provision→run N rounds→purge jsonl→archive to `v<r>/<gw>/`→down, one box at a time; resumable; heartbeat → §5 |
+| **Run the whole campaign hands-off** (chosen gateways × N rounds) | `GATEWAYS="bifrost litellm kong portkey tensorzero" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &` | per gw: up→provision→run N rounds→purge jsonl→archive to `v<r>/<gw>/`→down, one box at a time; resumable; heartbeat → §5 |
 | **Run a stress test** (one full cycle) | `scripts/bench/bench.sh` | clean → setup → restart → health → cooldown → run → verify-audit → report → §5 |
 | **Test a specific gateway** | `GATEWAY=nexus scripts/bench/run-tiers.sh` | any of nexus/bifrost/litellm/kong/portkey/tensorzero → §5 |
 | **Pick the prompt size** | `PROFILE=nonstream-550 scripts/bench/bench.sh` | 6 tiers — `nonstream-128`/`stream-128`, `nonstream-550`/`stream-550`, `nonstream`/`stream`; **run them all**, size decides the bottleneck → §5 |
@@ -282,17 +282,22 @@ each round (they're the disk hog), **archives** the reports to `v<r>/<gw>/`, the
 **down** before the next one — **one box at a time**, so only mock + loadtest + the box under test
 are ever up.
 
+`GATEWAYS` is **required** (no default — so the set under test is always spelled out in the command;
+nexus runs only if you name it).
+
 ```bash
 # launch so an SSH logout can't kill it (the control box has lingering enabled):
-systemd-run --user --unit=gw-campaign --working-directory="$PWD" scripts/bench/run-campaign.sh
+systemd-run --user --unit=gw-campaign --working-directory="$PWD" \
+  bash -lc 'GATEWAYS="bifrost litellm kong portkey tensorzero" scripts/bench/run-campaign.sh'
 journalctl --user -u gw-campaign -f          # follow;  systemctl --user stop gw-campaign  to stop
 # …or plain nohup (also survives logout thanks to lingering):
-nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &
+GATEWAYS="bifrost litellm kong portkey tensorzero" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &
 ```
 
 | knob | default | meaning |
 |------|---------|---------|
-| `GATEWAYS` | `bifrost litellm kong portkey tensorzero` | which gateways (nexus excluded by default) |
+| `GATEWAYS` | **required** (no default) | which gateways to test, e.g. `"bifrost litellm kong portkey tensorzero"` — nexus only if you name it |
+| `SKIP` | (none) | gateways to drop from `GATEWAYS`, e.g. `SKIP="kong"` |
 | `ROUNDS` | `2` | how many rounds → archived as `v1 … vN` |
 | `ARCHIVE` | `~/results-archive` | reports land at `ARCHIVE/v<r>/<gw>/<tier>/report.md` |
 | `KEEP_UP` | `0` | `1` = don't auto-down each gateway after its rounds |
