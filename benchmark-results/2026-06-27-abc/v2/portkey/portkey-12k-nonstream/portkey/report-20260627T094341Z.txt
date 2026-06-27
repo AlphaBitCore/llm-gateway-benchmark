@@ -1,0 +1,52 @@
+====================================================================================================
+ LLM GATEWAY LOAD TEST REPORT
+====================================================================================================
+ Generated : 2026-06-27T09:47:41Z
+ Model     : closed-loop = fixed concurrency per stage (throughput ceiling; weight = share of the VU pool);
+             open-loop  = fixed arrival rate per stage, latency coordinated-omission-corrected (honest tails vs offered load)
+ Warmup    : 10s excluded from steady-state stats
+ Cache     : mode=bust (UUID-front cache-bust threads each conversation + joins server records)
+ Scenarios : bench-nonstream(w=100,openai-chat,non-stream,sized)
+ Raw       : results-20260627T094341Z.jsonl
+----------------------------------------------------------------------------------------------------
+ STAGE 1  —  concurrency 50  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ bench-nonstr    75159   3757.9 100.0 |        9       39       56       86 |        9       39 |      0.0      0.0 | 240508.8  200:75159
+----------------------------------------------------------------------------------------------------
+ STAGE 2  —  concurrency 100  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ bench-nonstr    99198   4959.9 100.0 |       18       34       63      101 |       18       34 |      0.0      0.0 | 317433.6  200:99198
+----------------------------------------------------------------------------------------------------
+ STAGE 3  —  concurrency 200  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ bench-nonstr   248854   4977.1 100.0 |       39       66      100      133 |       39       66 |      0.0      0.0 | 318533.1  200:248854
+----------------------------------------------------------------------------------------------------
+ STAGE 4  —  concurrency 400  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ bench-nonstr   249897   4997.9 100.0 |       77      117      150      182 |       77      117 |      0.0      0.0 | 319868.2  200:249897
+----------------------------------------------------------------------------------------------------
+ STAGE 5  —  concurrency 800  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ bench-nonstr   239056   4781.1 100.0 |      161      221      250      284 |      161      221 |      0.0      0.0 | 305991.7  200:239056
+----------------------------------------------------------------------------------------------------
+ AGGREGATE
+----------------------------------------------------------------------------------------------------
+ Total turns      : 912164   (successful 912164, 100.00%)
+ Completion tokens: 58378496
+ (latencies in ms; per-stage percentiles above are the meaningful view for a step test)
+----------------------------------------------------------------------------------------------------
+ GENERATOR HEALTH (is the load tester itself the bottleneck?)
+----------------------------------------------------------------------------------------------------
+ FD limit (this host) : 1048576
+ JSONL records dropped: 0 
+ Generator-side errors: none (port/FD exhaustion not observed → results reflect the SERVER, not the generator)
+----------------------------------------------------------------------------------------------------
+ THRESHOLDS
+----------------------------------------------------------------------------------------------------
+ (none configured)
+====================================================================================================

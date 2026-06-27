@@ -1,0 +1,70 @@
+====================================================================================================
+ LLM GATEWAY LOAD TEST REPORT
+====================================================================================================
+ Generated : 2026-06-27T08:54:16Z
+ Model     : closed-loop = fixed concurrency per stage (throughput ceiling; weight = share of the VU pool);
+             open-loop  = fixed arrival rate per stage, latency coordinated-omission-corrected (honest tails vs offered load)
+ Warmup    : 15s excluded from steady-state stats
+ Cache     : mode=bust (UUID-front cache-bust threads each conversation + joins server records)
+ Scenarios : chat-550-stream(w=100,openai-chat,stream,sized)
+ Raw       : results-20260627T084915Z.jsonl
+----------------------------------------------------------------------------------------------------
+ STAGE 1  —  concurrency 50  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ chat-550-str    23926   1595.1 100.0 |       31       36       40       46 |       30       36 |      0.0      0.0 | 239260.0  200:23926
+----------------------------------------------------------------------------------------------------
+ STAGE 2  —  concurrency 100  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ chat-550-str    38299   2553.3 100.0 |       38       53       64       81 |       37       52 |      0.0      0.0 | 382990.0  200:38299
+----------------------------------------------------------------------------------------------------
+ STAGE 3  —  concurrency 200  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ chat-550-str    45854   3056.9 100.0 |       62       95      121      160 |       62       95 |      0.0      0.0 | 458540.0  200:45854
+----------------------------------------------------------------------------------------------------
+ STAGE 4  —  concurrency 400  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ chat-550-str    46149   3076.6 100.0 |       84      260      304      376 |       83      260 |      0.0      0.0 | 461490.0  200:46149
+----------------------------------------------------------------------------------------------------
+ STAGE 5  —  concurrency 800  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ chat-550-str   138964   3088.1 100.0 |       84      653      702      772 |       83      653 |      0.0      0.0 | 463213.3  200:138964
+----------------------------------------------------------------------------------------------------
+ STAGE 6  —  concurrency 1200  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ chat-550-str   139940   3109.8 100.0 |       84     1042     1085     1159 |       84     1042 |      0.0      0.0 | 466466.7  200:139940
+----------------------------------------------------------------------------------------------------
+ STAGE 7  —  concurrency 1600  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ chat-550-str   139971   3110.5 100.0 |       84     1438     1487     1552 |       83     1438 |      0.0      0.0 | 466570.0  200:139971
+----------------------------------------------------------------------------------------------------
+ AGGREGATE
+----------------------------------------------------------------------------------------------------
+ Total turns      : 573103   (successful 573103, 100.00%)
+ Completion tokens: 85965450
+ (latencies in ms; per-stage percentiles above are the meaningful view for a step test)
+----------------------------------------------------------------------------------------------------
+ GENERATOR HEALTH (is the load tester itself the bottleneck?)
+----------------------------------------------------------------------------------------------------
+ FD limit (this host) : 1048576
+ JSONL records dropped: 0 
+ Generator-side errors: none (port/FD exhaustion not observed → results reflect the SERVER, not the generator)
+----------------------------------------------------------------------------------------------------
+ THRESHOLDS
+----------------------------------------------------------------------------------------------------
+error rate <= 2.00%
+   stage 1 (c50): PASS
+   stage 2 (c100): PASS
+   stage 3 (c200): PASS
+   stage 4 (c400): PASS
+   stage 5 (c800): PASS
+   stage 6 (c1200): PASS
+   stage 7 (c1600): PASS
+ OVERALL: PASS
+====================================================================================================

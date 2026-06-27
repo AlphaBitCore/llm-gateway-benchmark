@@ -1,0 +1,42 @@
+# HELP loadtest_rps achieved throughput req/s
+# TYPE loadtest_rps gauge
+loadtest_rps{stage="1",load="c50"} 6674.5
+loadtest_rps{stage="2",load="c100"} 2706.35
+loadtest_rps{stage="3",load="c200"} 9815.12
+loadtest_rps{stage="4",load="c400"} 14072.52
+loadtest_rps{stage="5",load="c800"} 8183.88
+# HELP loadtest_error_rate fraction of failed requests
+# TYPE loadtest_error_rate gauge
+loadtest_error_rate{stage="1",load="c50"} 0
+loadtest_error_rate{stage="2",load="c100"} 0.0016442810427328425
+loadtest_error_rate{stage="3",load="c200"} 0.3430095607593183
+loadtest_error_rate{stage="4",load="c400"} 0.5424899023060546
+loadtest_error_rate{stage="5",load="c800"} 0.4144831058128907
+# HELP loadtest_lat_p50_ms latency p50 ms
+# TYPE loadtest_lat_p50_ms gauge
+loadtest_lat_p50_ms{stage="1",load="c50"} 3.672
+loadtest_lat_p50_ms{stage="2",load="c100"} 9.888
+loadtest_lat_p50_ms{stage="3",load="c200"} 13.6
+loadtest_lat_p50_ms{stage="4",load="c400"} 5.104
+loadtest_lat_p50_ms{stage="5",load="c800"} 54.912
+# HELP loadtest_lat_p99_ms latency p99 ms
+# TYPE loadtest_lat_p99_ms gauge
+loadtest_lat_p99_ms{stage="1",load="c50"} 57.984
+loadtest_lat_p99_ms{stage="2",load="c100"} 146.944
+loadtest_lat_p99_ms{stage="3",load="c200"} 129.28
+loadtest_lat_p99_ms{stage="4",load="c400"} 169.472
+loadtest_lat_p99_ms{stage="5",load="c800"} 523.264
+# HELP loadtest_lat_p999_ms latency p99.9 ms
+# TYPE loadtest_lat_p999_ms gauge
+loadtest_lat_p999_ms{stage="1",load="c50"} 89.344
+loadtest_lat_p999_ms{stage="2",load="c100"} 53346.304
+loadtest_lat_p999_ms{stage="3",load="c200"} 349.184
+loadtest_lat_p999_ms{stage="4",load="c400"} 956.416
+loadtest_lat_p999_ms{stage="5",load="c800"} 45744.128
+# HELP loadtest_ttft_p95_ms time-to-first-token p95 ms
+# TYPE loadtest_ttft_p95_ms gauge
+loadtest_ttft_p95_ms{stage="1",load="c50"} 7.408
+loadtest_ttft_p95_ms{stage="2",load="c100"} 34.944
+loadtest_ttft_p95_ms{stage="3",load="c200"} 65.152
+loadtest_ttft_p95_ms{stage="4",load="c400"} 108.288
+loadtest_ttft_p95_ms{stage="5",load="c800"} 257.536

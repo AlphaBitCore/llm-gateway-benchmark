@@ -1,0 +1,41 @@
+[2026-06-27T04:07:08] === CAMPAIGN START — gateways:[bifrost litellm kong portkey tensorzero]  rounds:2 (v1..v2)  archive:/home/ec2-user/results-archive ===
+[2026-06-27T04:07:08] >>> GATEWAY bifrost — rounds to run: v[2]
+[2026-06-27T04:07:08] bifrost v2/2 — running the tier suite (this takes a while)…
+[2026-06-27T04:54:26] bifrost v2 — DONE: 6 tiers → /home/ec2-user/results-archive/v2/bifrost
+[2026-06-27T04:54:26] bifrost — all rounds done; bringing the box down
+[2026-06-27T04:55:56] >>> GATEWAY litellm — rounds to run: v[1 2]
+[2026-06-27T04:58:32] litellm v1/2 — running the tier suite (this takes a while)…
+[2026-06-27T05:46:32] litellm v1 — DONE: 6 tiers → /home/ec2-user/results-archive/v1/litellm
+[2026-06-27T05:46:32] litellm v2/2 — running the tier suite (this takes a while)…
+[2026-06-27T06:34:24] litellm v2 — DONE: 6 tiers → /home/ec2-user/results-archive/v2/litellm
+[2026-06-27T06:34:24] litellm — all rounds done; bringing the box down
+[2026-06-27T06:35:54] >>> GATEWAY kong — rounds to run: v[1 2]
+[2026-06-27T06:37:57] kong v1/2 — running the tier suite (this takes a while)…
+[2026-06-27T07:28:59] kong v1 — DONE: 6 tiers → /home/ec2-user/results-archive/v1/kong
+[2026-06-27T07:28:59] kong v2/2 — running the tier suite (this takes a while)…
+[2026-06-27T08:20:02] kong v2 — DONE: 6 tiers → /home/ec2-user/results-archive/v2/kong
+[2026-06-27T08:20:02] kong — all rounds done; bringing the box down
+[2026-06-27T08:21:31] >>> GATEWAY portkey — rounds to run: v[1 2]
+[2026-06-27T08:23:59] portkey v1/2 — running the tier suite (this takes a while)…
+[2026-06-27T09:10:23] portkey v1 — DONE: 6 tiers → /home/ec2-user/results-archive/v1/portkey
+[2026-06-27T09:10:23] portkey v2/2 — running the tier suite (this takes a while)…
+[2026-06-27T09:56:46] portkey v2 — DONE: 6 tiers → /home/ec2-user/results-archive/v2/portkey
+[2026-06-27T09:56:46] portkey — all rounds done; bringing the box down
+[2026-06-27T09:58:21] >>> GATEWAY tensorzero — rounds to run: v[1 2]
+[2026-06-27T10:07:09] tensorzero v1/2 — running the tier suite (this takes a while)…
+[2026-06-27T11:01:41] tensorzero v1 — DONE: 6 tiers → /home/ec2-user/results-archive/v1/tensorzero
+[2026-06-27T11:01:41] tensorzero v2/2 — running the tier suite (this takes a while)…
+[2026-06-27T11:56:24] tensorzero v2 — DONE: 6 tiers → /home/ec2-user/results-archive/v2/tensorzero
+[2026-06-27T11:56:24] tensorzero — all rounds done; bringing the box down
+[2026-06-27T11:57:54] === CAMPAIGN COMPLETE — reports under /home/ec2-user/results-archive/v<r>/<gw>/ ===
+[2026-06-27T11:57:54]   v1/bifrost: 6 tiers
+[2026-06-27T11:57:54]   v1/litellm: 6 tiers
+[2026-06-27T11:57:54]   v1/kong: 6 tiers
+[2026-06-27T11:57:54]   v1/portkey: 6 tiers
+[2026-06-27T11:57:54]   v1/tensorzero: 6 tiers
+[2026-06-27T11:57:54]   v2/bifrost: 6 tiers
+[2026-06-27T11:57:54]   v2/litellm: 6 tiers
+[2026-06-27T11:57:54]   v2/kong: 6 tiers
+[2026-06-27T11:57:54]   v2/portkey: 6 tiers
+[2026-06-27T11:57:54]   v2/tensorzero: 6 tiers
+[2026-06-27T11:57:54] ALL GOOD.

@@ -1,0 +1,510 @@
+{
+  "aggregate": {
+    "completion_tokens": 78363648,
+    "successful": 306108,
+    "total_turns": 306108
+  },
+  "cache_mode": "bust",
+  "generated": "2026-06-27T10:59:38Z",
+  "generator_health": {
+    "fd_limit": 1048576,
+    "fd_warning": "",
+    "generator_errors": {},
+    "sink_dropped": 0
+  },
+  "pass": true,
+  "results_file": "results-20260627T105537Z.jsonl",
+  "stages": [
+    {
+      "stage": 1,
+      "concurrency": 50,
+      "open_loop": false,
+      "duration_s": 30,
+      "total": {
+        "label": "ALL",
+        "requests": 18125,
+        "ok": 18125,
+        "throughput_rps": 906.25,
+        "error_rate": 0,
+        "latency_ms": {
+          "Min": 3.928,
+          "Mean": 55.10402703448276,
+          "P50": 50.048,
+          "P90": 60.032,
+          "P95": 69.888,
+          "P99": 89.856,
+          "P999": 139.776,
+          "Max": 160.05
+        },
+        "ttft_ms": {
+          "Min": 1.19,
+          "Mean": 4.29451244137931,
+          "P50": 3.432,
+          "P90": 5.968,
+          "P95": 7.088,
+          "P99": 29.376,
+          "P999": 80.128,
+          "Max": 90.931
+        },
+        "inter_token_ms": {
+          "Min": 0.005,
+          "Mean": 0.15099867586206897,
+          "P50": 0.1855,
+          "P90": 0.2235,
+          "P95": 0.2295,
+          "P99": 0.257,
+          "P999": 0.289,
+          "Max": 0.322
+        },
+        "prompt_tokens": 217663125,
+        "completion_tokens": 4640000,
+        "output_tokens_per_s": 232000,
+        "status_codes": {
+          "200": 18125
+        },
+        "errors": {},
+        "pass": true
+      },
+      "scenarios": [
+        {
+          "label": "bench-stream",
+          "requests": 18125,
+          "ok": 18125,
+          "throughput_rps": 906.25,
+          "error_rate": 0,
+          "latency_ms": {
+            "Min": 3.928,
+            "Mean": 55.10402703448276,
+            "P50": 50.048,
+            "P90": 60.032,
+            "P95": 69.888,
+            "P99": 89.856,
+            "P999": 139.776,
+            "Max": 160.05
+          },
+          "ttft_ms": {
+            "Min": 1.19,
+            "Mean": 4.29451244137931,
+            "P50": 3.432,
+            "P90": 5.968,
+            "P95": 7.088,
+            "P99": 29.376,
+            "P999": 80.128,
+            "Max": 90.931
+          },
+          "inter_token_ms": {
+            "Min": 0.005,
+            "Mean": 0.15099867586206897,
+            "P50": 0.1855,
+            "P90": 0.2235,
+            "P95": 0.2295,
+            "P99": 0.257,
+            "P999": 0.289,
+            "Max": 0.322
+          },
+          "prompt_tokens": 217663125,
+          "completion_tokens": 4640000,
+          "output_tokens_per_s": 232000,
+          "status_codes": {
+            "200": 18125
+          },
+          "errors": {},
+          "pass": true
+        }
+      ]
+    },
+    {
+      "stage": 2,
+      "concurrency": 100,
+      "open_loop": false,
+      "duration_s": 30,
+      "total": {
+        "label": "ALL",
+        "requests": 33105,
+        "ok": 33105,
+        "throughput_rps": 1655.25,
+        "error_rate": 0,
+        "latency_ms": {
+          "Min": 4.149,
+          "Mean": 60.42764585410059,
+          "P50": 60.032,
+          "P90": 69.888,
+          "P95": 80.128,
+          "P99": 89.856,
+          "P999": 100.096,
+          "Max": 110.071
+        },
+        "ttft_ms": {
+          "Min": 1.194,
+          "Mean": 4.718661048180033,
+          "P50": 4.464,
+          "P90": 7.376,
+          "P95": 8.352,
+          "P99": 11.104,
+          "P999": 17.856,
+          "Max": 52.673
+        },
+        "inter_token_ms": {
+          "Min": 0.005,
+          "Mean": 0.18108702612898353,
+          "P50": 0.2125,
+          "P90": 0.257,
+          "P95": 0.279,
+          "P99": 0.309,
+          "P999": 0.363,
+          "Max": 0.402
+        },
+        "prompt_tokens": 397557945,
+        "completion_tokens": 8474880,
+        "output_tokens_per_s": 423744,
+        "status_codes": {
+          "200": 33105
+        },
+        "errors": {},
+        "pass": true
+      },
+      "scenarios": [
+        {
+          "label": "bench-stream",
+          "requests": 33105,
+          "ok": 33105,
+          "throughput_rps": 1655.25,
+          "error_rate": 0,
+          "latency_ms": {
+            "Min": 4.149,
+            "Mean": 60.42764585410059,
+            "P50": 60.032,
+            "P90": 69.888,
+            "P95": 80.128,
+            "P99": 89.856,
+            "P999": 100.096,
+            "Max": 110.071
+          },
+          "ttft_ms": {
+            "Min": 1.194,
+            "Mean": 4.718661048180033,
+            "P50": 4.464,
+            "P90": 7.376,
+            "P95": 8.352,
+            "P99": 11.104,
+            "P999": 17.856,
+            "Max": 52.673
+          },
+          "inter_token_ms": {
+            "Min": 0.005,
+            "Mean": 0.18108702612898353,
+            "P50": 0.2125,
+            "P90": 0.257,
+            "P95": 0.279,
+            "P99": 0.309,
+            "P999": 0.363,
+            "Max": 0.402
+          },
+          "prompt_tokens": 397557945,
+          "completion_tokens": 8474880,
+          "output_tokens_per_s": 423744,
+          "status_codes": {
+            "200": 33105
+          },
+          "errors": {},
+          "pass": true
+        }
+      ]
+    },
+    {
+      "stage": 3,
+      "concurrency": 200,
+      "open_loop": false,
+      "duration_s": 60,
+      "total": {
+        "label": "ALL",
+        "requests": 93146,
+        "ok": 93146,
+        "throughput_rps": 1862.92,
+        "error_rate": 0,
+        "latency_ms": {
+          "Min": 8.167,
+          "Mean": 107.30746715908359,
+          "P50": 100.096,
+          "P90": 160.256,
+          "P95": 179.712,
+          "P99": 220.672,
+          "P999": 300.032,
+          "Max": 419.979
+        },
+        "ttft_ms": {
+          "Min": 1.362,
+          "Mean": 7.717294462456788,
+          "P50": 6.64,
+          "P90": 13.152,
+          "P95": 16.96,
+          "P99": 25.792,
+          "P999": 52.096,
+          "Max": 85.764
+        },
+        "inter_token_ms": {
+          "Min": 0.008,
+          "Mean": 0.36948474437979084,
+          "P50": 0.353,
+          "P90": 0.562,
+          "P95": 0.642,
+          "P99": 0.818,
+          "P999": 1.124,
+          "Max": 1.549
+        },
+        "prompt_tokens": 1118590314,
+        "completion_tokens": 23845376,
+        "output_tokens_per_s": 476907.52,
+        "status_codes": {
+          "200": 93146
+        },
+        "errors": {},
+        "pass": true
+      },
+      "scenarios": [
+        {
+          "label": "bench-stream",
+          "requests": 93146,
+          "ok": 93146,
+          "throughput_rps": 1862.92,
+          "error_rate": 0,
+          "latency_ms": {
+            "Min": 8.167,
+            "Mean": 107.30746715908359,
+            "P50": 100.096,
+            "P90": 160.256,
+            "P95": 179.712,
+            "P99": 220.672,
+            "P999": 300.032,
+            "Max": 419.979
+          },
+          "ttft_ms": {
+            "Min": 1.362,
+            "Mean": 7.717294462456788,
+            "P50": 6.64,
+            "P90": 13.152,
+            "P95": 16.96,
+            "P99": 25.792,
+            "P999": 52.096,
+            "Max": 85.764
+          },
+          "inter_token_ms": {
+            "Min": 0.008,
+            "Mean": 0.36948474437979084,
+            "P50": 0.353,
+            "P90": 0.562,
+            "P95": 0.642,
+            "P99": 0.818,
+            "P999": 1.124,
+            "Max": 1.549
+          },
+          "prompt_tokens": 1118590314,
+          "completion_tokens": 23845376,
+          "output_tokens_per_s": 476907.52,
+          "status_codes": {
+            "200": 93146
+          },
+          "errors": {},
+          "pass": true
+        }
+      ]
+    },
+    {
+      "stage": 4,
+      "concurrency": 400,
+      "open_loop": false,
+      "duration_s": 60,
+      "total": {
+        "label": "ALL",
+        "requests": 85441,
+        "ok": 85441,
+        "throughput_rps": 1708.82,
+        "error_rate": 0,
+        "latency_ms": {
+          "Min": 10.085,
+          "Mean": 233.81504261420162,
+          "P50": 200.192,
+          "P90": 402.432,
+          "P95": 484.352,
+          "P99": 710.656,
+          "P999": 1110.016,
+          "Max": 1344.16
+        },
+        "ttft_ms": {
+          "Min": 1.432,
+          "Mean": 7.600260741330275,
+          "P50": 6.416,
+          "P90": 13.6,
+          "P95": 17.344,
+          "P99": 27.072,
+          "P999": 42.112,
+          "Max": 156.919
+        },
+        "inter_token_ms": {
+          "Min": 0.01,
+          "Mean": 0.8616720075841808,
+          "P50": 0.75,
+          "P90": 1.5,
+          "P95": 1.812,
+          "P99": 2.696,
+          "P999": 4.208,
+          "Max": 5.2
+        },
+        "prompt_tokens": 1026060969,
+        "completion_tokens": 21872896,
+        "output_tokens_per_s": 437457.92,
+        "status_codes": {
+          "200": 85441
+        },
+        "errors": {},
+        "pass": true
+      },
+      "scenarios": [
+        {
+          "label": "bench-stream",
+          "requests": 85441,
+          "ok": 85441,
+          "throughput_rps": 1708.82,
+          "error_rate": 0,
+          "latency_ms": {
+            "Min": 10.085,
+            "Mean": 233.81504261420162,
+            "P50": 200.192,
+            "P90": 402.432,
+            "P95": 484.352,
+            "P99": 710.656,
+            "P999": 1110.016,
+            "Max": 1344.16
+          },
+          "ttft_ms": {
+            "Min": 1.432,
+            "Mean": 7.600260741330275,
+            "P50": 6.416,
+            "P90": 13.6,
+            "P95": 17.344,
+            "P99": 27.072,
+            "P999": 42.112,
+            "Max": 156.919
+          },
+          "inter_token_ms": {
+            "Min": 0.01,
+            "Mean": 0.8616720075841808,
+            "P50": 0.75,
+            "P90": 1.5,
+            "P95": 1.812,
+            "P99": 2.696,
+            "P999": 4.208,
+            "Max": 5.2
+          },
+          "prompt_tokens": 1026060969,
+          "completion_tokens": 21872896,
+          "output_tokens_per_s": 437457.92,
+          "status_codes": {
+            "200": 85441
+          },
+          "errors": {},
+          "pass": true
+        }
+      ]
+    },
+    {
+      "stage": 5,
+      "concurrency": 800,
+      "open_loop": false,
+      "duration_s": 60,
+      "total": {
+        "label": "ALL",
+        "requests": 76291,
+        "ok": 76291,
+        "throughput_rps": 1525.82,
+        "error_rate": 0,
+        "latency_ms": {
+          "Min": 11.86,
+          "Mean": 520.5934964805809,
+          "P50": 392.192,
+          "P90": 1077.248,
+          "P95": 1372.16,
+          "P99": 2011.136,
+          "P999": 2531.328,
+          "Max": 2775.369
+        },
+        "ttft_ms": {
+          "Min": 1.386,
+          "Mean": 7.649046663433433,
+          "P50": 5.84,
+          "P90": 14.432,
+          "P95": 18.88,
+          "P99": 30.528,
+          "P999": 86.272,
+          "Max": 177.086
+        },
+        "inter_token_ms": {
+          "Min": 0.017,
+          "Mean": 1.9539902478667208,
+          "P50": 1.468,
+          "P90": 4.056,
+          "P95": 5.168,
+          "P99": 7.664,
+          "P999": 9.76,
+          "Max": 10.72
+        },
+        "prompt_tokens": 916178619,
+        "completion_tokens": 19530496,
+        "output_tokens_per_s": 390609.92,
+        "status_codes": {
+          "200": 76291
+        },
+        "errors": {},
+        "pass": true
+      },
+      "scenarios": [
+        {
+          "label": "bench-stream",
+          "requests": 76291,
+          "ok": 76291,
+          "throughput_rps": 1525.82,
+          "error_rate": 0,
+          "latency_ms": {
+            "Min": 11.86,
+            "Mean": 520.5934964805809,
+            "P50": 392.192,
+            "P90": 1077.248,
+            "P95": 1372.16,
+            "P99": 2011.136,
+            "P999": 2531.328,
+            "Max": 2775.369
+          },
+          "ttft_ms": {
+            "Min": 1.386,
+            "Mean": 7.649046663433433,
+            "P50": 5.84,
+            "P90": 14.432,
+            "P95": 18.88,
+            "P99": 30.528,
+            "P999": 86.272,
+            "Max": 177.086
+          },
+          "inter_token_ms": {
+            "Min": 0.017,
+            "Mean": 1.9539902478667208,
+            "P50": 1.468,
+            "P90": 4.056,
+            "P95": 5.168,
+            "P99": 7.664,
+            "P999": 9.76,
+            "Max": 10.72
+          },
+          "prompt_tokens": 916178619,
+          "completion_tokens": 19530496,
+          "output_tokens_per_s": 390609.92,
+          "status_codes": {
+            "200": 76291
+          },
+          "errors": {},
+          "pass": true
+        }
+      ]
+    }
+  ],
+  "warmup": "10s"
+}

@@ -38,12 +38,27 @@ def monitor_peaks(run_dir):
     f = glob.glob(os.path.join(run_dir, "monitor", "*.csv"))
     if not f:
         return {}
-    rows = [r for r in csv.DictReader(open(f[0])) if r.get("cpu_busy_pct")]
+    rows = list(csv.DictReader(open(f[0])))
     if not rows:
         return {}
-    pk = lambda k: max(float(r[k]) for r in rows if r.get(k))
-    return {"cpu_pk": pk("cpu_busy_pct"), "mem_pk": pk("mem_used_pct"),
-            "diskwr_pk": pk("disk_wr_kbps") / 1024.0, "nettx_pk": pk("net_tx_kbps") / 1024.0}
+
+    def _num(x):
+        try:
+            return float(x)
+        except (TypeError, ValueError):
+            return None   # tolerate empty / "." / non-numeric cells in the monitor CSV
+
+    def pk(k):
+        vals = [v for r in rows for v in (_num(r.get(k)),) if v is not None]
+        return max(vals) if vals else None
+
+    res = {}
+    for key, col, div in (("cpu_pk", "cpu_busy_pct", 1.0), ("mem_pk", "mem_used_pct", 1.0),
+                          ("diskwr_pk", "disk_wr_kbps", 1024.0), ("nettx_pk", "net_tx_kbps", 1024.0)):
+        v = pk(col)
+        if v is not None:
+            res[key] = v / div
+    return res
 
 
 def rule_count():
@@ -94,6 +109,88 @@ def load(run_dir, name):
     )
     info.update(monitor_peaks(run_dir))
     return info
+
+
+def discover(results):
+    """Find every run dir (one holding <gw>/summary-*.json) under `results`, handling BOTH a
+    flat results/ dir AND the v<r>/<gw>/<gw>-<tier>/ archive layout. Each info dict is tagged
+    with its round ('v1','v2',… or '' when flat). Data is read straight from the JSON summaries."""
+    runs, seen = [], set()
+    for sj in sorted(glob.glob(os.path.join(results, "**", "summary-*.json"), recursive=True)):
+        run_dir = os.path.dirname(os.path.dirname(sj))      # <run>/<gw>/summary.json → <run>
+        if run_dir in seen:
+            continue
+        seen.add(run_dir)
+        info = load(run_dir, os.path.basename(run_dir))
+        if not info:
+            continue
+        parts = os.path.relpath(run_dir, results).split(os.sep)
+        info["round"] = parts[0] if parts and parts[0][:1] == "v" and parts[0][1:].isdigit() else ""
+        runs.append(info)
+    return runs
+
+
+GW_LABEL = {"bifrost": "bifrost (Go)", "litellm": "litellm (Python)", "kong": "kong (OpenResty/Lua)",
+            "portkey": "portkey (Node)", "tensorzero": "tensorzero (Rust)", "nexus": "nexus (Go)"}
+GW_PREF = ["nexus", "kong", "bifrost", "tensorzero", "portkey", "litellm"]
+
+
+def emit_multi(run_list):
+    """Cross-gateway comparison from the v<r>/<gw> archive — every gateway, every tier, both
+    rounds, all from the JSON summaries. nexus (if present) is shown at its bare hooks-off/
+    bodies-off baseline so the cross-gateway row stays apples-to-apples."""
+    idx, gws = {}, set()
+    for r in run_list:
+        gws.add(r["gw"])
+        if r["gw"] == "nexus" and not ((r.get("hooks") in (None, "off")) and (r.get("bodies") in (None, "off"))):
+            continue   # nexus's full hooks/bodies matrix belongs in the nexus section, not the cross-gw table
+        idx.setdefault((r["tier"], r["prof"]), {}).setdefault(r["gw"], {})[r.get("round") or "v1"] = r
+    order = [g for g in GW_PREF if g in gws] + sorted(g for g in gws if g not in GW_PREF)
+    zh = ZH
+    o = ["# 网关基准测试 — 跨网关对比\n" if zh else "# Gateway Benchmark — Cross-Gateway Comparison\n"]
+    o.append((f"数据来源:`{RESULTS}` · 网关:{', '.join(order)} · 同机型、同一共享 mock 上游、相同并发阶梯。"
+              "**峰值 = 最后一档(最高并发)**;列出 v1/v2 两轮以示稳定性。延迟单位 ms。\n") if zh else
+             (f"Source: `{RESULTS}` · gateways: {', '.join(order)} · same instance type, one shared mock "
+              "upstream, identical closed-loop stage ladders. **Peak = last (highest-concurrency) stage**; "
+              "both rounds (v1/v2) shown for run-to-run variance. Latency/TTFT/ITL in ms.\n"))
+    PROF = {"nonstream": ("非流式" if zh else "non-streaming"), "stream": ("流式" if zh else "streaming")}
+    for tier in ["128", "550", "12k"]:
+        for prof in ["nonstream", "stream"]:
+            cell = idx.get((tier, prof))
+            if not cell:
+                continue
+            o.append(f"\n## {tier}-token {PROF[prof]}\n")
+            o.append("| gateway | v1 RPS | v2 RPS | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |")
+            o.append("|---|--:|--:|--:|--:|--:|--:|--:|")
+            peak_rps = lambda g: max((v["rps"] for v in cell[g].values()), default=0)
+            ranked = sorted(cell, key=lambda g: -peak_rps(g))
+            for g in ranked:
+                rr = cell[g]
+                v1, v2 = rr.get("v1"), rr.get("v2")
+                pk = max(rr.values(), key=lambda v: v["rps"])     # peak round = latency/ttft representative
+                o.append("| {gw} | {r1} | {r2} | {ok:.1f} | {l50:.0f} | {l99:.0f} | {t95:.0f} | {itl:.1f} |".format(
+                    gw=GW_LABEL.get(g, g),
+                    r1=n(v1["rps"]) if v1 else "—", r2=n(v2["rps"]) if v2 else "—",
+                    ok=pk["ok"], l50=pk["lat50"], l99=pk["lat99"], t95=pk["ttft95"], itl=pk["itl95"]))
+            def rps_label(g):
+                pk = max(cell[g].values(), key=lambda v: v["rps"])
+                lab = f"{g} {n(pk['rps'])}"
+                if pk["ok"] < 99.5:          # flag throughput achieved while dropping requests
+                    lab += f" (⚠ {pk['ok']:.0f}% ok)"
+                return lab
+            o.append(("\n排名(峰值 RPS):" if zh else "\nRanking (peak RPS): ")
+                     + " > ".join(rps_label(g) for g in ranked))
+    o.append("\n## " + ("说明与公平性注脚" if zh else "Notes & fairness") + "\n")
+    tz = [r for r in run_list if r["gw"] == "tensorzero" and r["tier"] == "12k" and r["prof"] == "nonstream"]
+    if any(r["ok"] < 99.5 or r["lat99"] > 50000 for r in tz):
+        o.append("- **tensorzero @ 12k non-streaming is unstable** (low ok% and/or multi-second p99 tail), "
+                 "consistent with its observability (synchronous ClickHouse writes) choking on ~50 KB bodies. "
+                 "tensorzero ran with observability ON; the others did not — a documented caveat.")
+    o.append("- **litellm** is a Python proxy (far lower throughput by design); its high latency at peak is "
+             "queueing at saturation, not errors.")
+    o.append("- These gateways run essentially bare (best-effort or no audit). **nexus** (lossless full audit "
+             "+ optional content scanning) is reported separately once that run completes.")
+    print("\n".join(o))
 
 
 def n(x):     # integer with thousands sep
@@ -343,17 +440,20 @@ def emit_zh(runs, bif, nex):
 
 
 def main():
-    runs = {}
-    for run_dir in sorted(glob.glob(os.path.join(RESULTS, "*"))):
-        if os.path.isdir(run_dir):
-            r = load(run_dir, os.path.basename(run_dir))
-            if r:
-                runs[r["name"]] = r
-    if not runs:
+    run_list = discover(RESULTS)
+    if not run_list:
         sys.exit(f"no parseable runs under {RESULTS!r}")
+    runs = {r["name"]: r for r in run_list}          # legacy keyed-by-name (used by the nexus section)
+    nex = {nm: r for nm, r in runs.items() if r["gw"] == "nexus"}
+
+    # Cross-gateway report (all gateways, both rounds, straight from the JSON summaries) — the
+    # default when nexus hasn't been run yet. The detailed Nexus-vs-Bifrost analysis below kicks
+    # in automatically once nexus runs are present in the result set.
+    if not nex:
+        emit_multi(run_list)
+        return
 
     bif = {f"{r['tier']}-{r['prof']}": r for r in runs.values() if r["gw"] == "bifrost"}
-    nex = {nm: r for nm, r in runs.items() if r["gw"] == "nexus"}
     if ZH:
         emit_zh(runs, bif, nex)
         return
