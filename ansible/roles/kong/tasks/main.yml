@@ -157,9 +157,21 @@
 # no extra datastore. GLOBAL (no service/route) so it audits ALL proxy traffic; PUT
 # by a fixed UUID is an idempotent upsert (a re-run POST would duplicate the global
 # plugin — there's no unique constraint to 409 on). file-log is in `bundled`, so the
-# kong.conf `plugins` line needs no change. Path is under Kong's own prefix logs dir,
-# which the nginx worker already owns + writes — no perms setup, and the real data disk.
-- name: Attach file-log plugin globally (per-request audit trail → disk)
+# kong.conf `plugins` line needs no change.
+#
+# Perms: the file-log plugin opens its file from the nginx WORKER (runs as `nobody`), NOT via the
+# root master like access/error.log (those fds are opened by the root master and inherited) — so
+# the worker CANNOT create a file in the root-owned /usr/local/kong/logs (it fails silently; the
+# request still 200s, the audit.log just never appears). Give it a dedicated dir it can write to.
+# 0777 on this throwaway-rig log dir (non-sensitive request metadata) lets the worker create the
+# file regardless of which user it runs as; clean.sh truncates it between runs so it can't fill disk.
+- name: Audit log dir for kong file-log (must be writable by the nginx worker)
+  ansible.builtin.file:
+    path: "{{ kong_audit_log_path | dirname }}"
+    state: directory
+    mode: "0777"
+
+- name: Attach file-log plugin globally (per-request audit trail to disk)
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ ports.kong_admin }}/plugins/{{ kong_audit_plugin_id }}"
     method: PUT

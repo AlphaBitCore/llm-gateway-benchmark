@@ -55,11 +55,13 @@ ports:
 # enable_logging, tensorzero ClickHouse observability): a bare ai-proxy that only forwards
 # bytes is the upper-bound, NOT a fair comparison. The bundled file-log plugin serializes
 # every request/response to one JSON audit record per line on disk — Kong's host-native
-# audit trail, no extra datastore. Written under Kong's own prefix logs dir, which the
-# nginx worker already owns + writes (error/access.log) — so no perms dance, real data disk.
+# audit trail, no extra datastore. Written under a dedicated dir the kong role makes
+# worker-writable: the file-log plugin opens its file from the nginx WORKER (runs as
+# `nobody`), NOT via the root master like access/error.log, so it can't create a file in
+# the root-owned /usr/local/kong/logs — it needs a directory it can write to (see the role).
 # Fixed UUID so the global plugin upserts idempotently via PUT (a re-run POST /plugins would
 # duplicate it — a global file-log has no unique constraint to 409 on). See the kong role.
-kong_audit_log_path: "/usr/local/kong/logs/audit.log"
+kong_audit_log_path: "/var/log/kong/audit.log"
 kong_audit_plugin_id: "a0000000-0000-0000-0000-0000000000a1"
 
 # --- Kong content inspection (ai-prompt-guard plugin) ---

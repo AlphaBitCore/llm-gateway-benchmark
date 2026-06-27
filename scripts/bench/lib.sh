@@ -74,7 +74,7 @@ PORT_kong="8000";         PATH_kong="/v1/chat/completions";              MODEL_k
 KONG_ADMIN_PORT="8001"; KONG_GUARD_PLUGIN_ID="a0000000-0000-0000-0000-0000000000a2"
 # kong file-log audit trail on disk — the clean stage truncates this between runs so high-RPS
 # logging can't fill the disk. MUST match ansible group_vars kong_audit_log_path.
-KONG_AUDIT_LOG="/usr/local/kong/logs/audit.log"
+KONG_AUDIT_LOG="/var/log/kong/audit.log"
 PORT_portkey="8787";      PATH_portkey="/v1/chat/completions";           MODEL_portkey="$MOCK_MODEL"
 PORT_tensorzero="3000";   PATH_tensorzero="/openai/v1/chat/completions"; MODEL_tensorzero="tensorzero::model_name::$MOCK_MODEL"
 # auth (mock ignores the key; nexus mints/reads a real VK on the box). litellm now enforces
