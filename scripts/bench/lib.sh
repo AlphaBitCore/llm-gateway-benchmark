@@ -68,6 +68,13 @@ PORT_nexus="3050";        PATH_nexus="/v1/chat/completions";             MODEL_n
 PORT_bifrost="8080";      PATH_bifrost="/v1/chat/completions";           MODEL_bifrost="mock-provider/$MOCK_MODEL"
 PORT_litellm="4000";      PATH_litellm="/v1/chat/completions";           MODEL_litellm="$MOCK_MODEL"
 PORT_kong="8000";         PATH_kong="/v1/chat/completions";              MODEL_kong="$MOCK_MODEL"
+# kong Admin API + the ai-prompt-guard plugin UUID the bench toggles per run (guard off/on,
+# mirroring nexus HookConfig). MUST match ansible group_vars ports.kong_admin / kong_guard_plugin_id
+# — duplicated by necessity (Ansible provisions the plugin; the bench flips its `enabled` flag).
+KONG_ADMIN_PORT="8001"; KONG_GUARD_PLUGIN_ID="a0000000-0000-0000-0000-0000000000a2"
+# kong file-log audit trail on disk — the clean stage truncates this between runs so high-RPS
+# logging can't fill the disk. MUST match ansible group_vars kong_audit_log_path.
+KONG_AUDIT_LOG="/usr/local/kong/logs/audit.log"
 PORT_portkey="8787";      PATH_portkey="/v1/chat/completions";           MODEL_portkey="$MOCK_MODEL"
 PORT_tensorzero="3000";   PATH_tensorzero="/openai/v1/chat/completions"; MODEL_tensorzero="tensorzero::model_name::$MOCK_MODEL"
 # auth (mock ignores the key; nexus mints/reads a real VK on the box). litellm now enforces
@@ -96,6 +103,7 @@ STAGES="${STAGES:-50:30s,100:30s,200:30s,400:30s,800:60s}"   # loadtest --stages
 PROFILE="${PROFILE:-nonstream-550}"                 # bench.sh single-profile runs (run-tiers does all 6)
 NEXUS_HOOKS="${NEXUS_HOOKS:-off}"                   # nexus only: content scanning off|on
 NEXUS_AUDIT_BODIES="${NEXUS_AUDIT_BODIES:-off}"     # nexus only: capture full request+response bodies off|on
+KONG_GUARD="${KONG_GUARD:-off}"                     # kong only: ai-prompt-guard content scanning off|on (mirrors NEXUS_HOOKS)
 
 # load_env — retained as a no-op so existing call sites keep working. There is no bench.env
 # anymore: rig constants + run knobs all live in this file; vary a run inline (GATEWAY=…).

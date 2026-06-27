@@ -17,12 +17,14 @@ load_env
 # recipes (not a knob):
 #   DEEP_CLEAN_STOP_<gw>   systemd services to stop before / restart (reverse order) after.
 #   DEEP_CLEAN_PURGE_<gw>  optional shell to drop a DURABLE backlog (nexus only).
-# nexus is the only one with a durable backlog: its async audit (gw -> in-heap queue ->
-# NATS JetStream NEXUS_EVENTS -> hub -> PG, plus an on-disk spill spool the recovery
-# sweeper replays) survives a plain TRUNCATE and even deleting the JetStream store dir
-# (nats restores it on restart), so we `nats stream purge` it + wipe the spill spool
-# (needs the `nats` CLI from the nexus Ansible role; NEXUS_AUTH is left intact). The rest
-# buffer only in-process, so stopping the service is enough.
+# Two gateways have a DURABLE on-disk backlog a plain TRUNCATE won't clear:
+#   nexus — its async audit (gw -> in-heap queue -> NATS JetStream NEXUS_EVENTS -> hub -> PG,
+#     plus an on-disk spill spool the recovery sweeper replays) survives a TRUNCATE and even
+#     deleting the JetStream store dir (nats restores it on restart), so we `nats stream purge`
+#     it + wipe the spill spool (needs the `nats` CLI from the nexus role; NEXUS_AUTH intact).
+#   kong — its file-log audit trail is a growing file on disk (not a PG table); left alone it
+#     fills the disk across high-RPS runs, so we truncate it every clean (recipe below).
+# The rest buffer only in-process, so stopping the service is enough.
 # NOTE: only nexus is verified on a live box; the rest are best-effort (service name from
 # their role + the in-process-buffer assumption) — re-verify when those boxes are deployed.
 : "${DEEP_CLEAN_STOP_nexus:=nexus-ai-gateway nexus-hub}"
@@ -30,6 +32,12 @@ load_env
 : "${DEEP_CLEAN_STOP_bifrost:=bifrost}"
 : "${DEEP_CLEAN_STOP_litellm:=litellm}"
 : "${DEEP_CLEAN_STOP_kong:=kong}"
+# kong's durable backlog is its file-log audit trail on disk (not a PG table). At tens of
+# thousands of RPS this grows fast and would fill the disk across runs, so purge it every clean —
+# truncate to 0 (kong is already stopped by DEEP_CLEAN_STOP_kong, so there's no concurrent writer).
+# truncate -s 0 (vs rm) PRESERVES the file's inode/owner so the kong worker keeps appending after
+# restart; guarded with [ -f ] so a missing file is a no-op (kong recreates it, correctly owned).
+: "${DEEP_CLEAN_PURGE_kong:=[ -f $KONG_AUDIT_LOG ] && sudo truncate -s 0 $KONG_AUDIT_LOG || true}"
 : "${DEEP_CLEAN_STOP_portkey:=portkey}"
 : "${DEEP_CLEAN_STOP_tensorzero:=tensorzero}"
 

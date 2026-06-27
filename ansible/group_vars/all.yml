@@ -62,6 +62,60 @@ ports:
 kong_audit_log_path: "/usr/local/kong/logs/audit.log"
 kong_audit_plugin_id: "a0000000-0000-0000-0000-0000000000a1"
 
+# --- Kong content inspection (ai-prompt-guard plugin) ---
+# Parity with nexus content hooks (compare to the report's nexus hooks-on row): a per-request
+# content scan is part of "doing real work". ai-prompt-guard is PURELY LOCAL — PCRE regex over
+# the chat messages in the nginx worker, NO external/LLM/embedding call (that would be the
+# separate ai-semantic-prompt-guard).
+#
+# Patterns mirror what nexus's pii-scanner actually detects (the nexus probe in
+# scripts/bench/setup.sh uses "email … and ssn 123-45-6789"): email / phone / SSN PII plus the
+# common API-key/secret shapes — a true like-for-like detector set, not an arbitrary pile. Kong
+# itself ships NO recommended pattern library (ai-prompt-guard is a generic allow/deny engine),
+# and deny_patterns is capped at 10 entries (≤500 chars each), so this is the curated 10.
+#
+# HONEST asymmetry vs nexus hooks-on (document, don't hide): this is regex (PCRE) not Vectorscan,
+# it scans the REQUEST only (not the response — nexus also runs pii-outbound + response-content-
+# safety) and it BLOCKS rather than REDACTS (no body rewrite). So it is LIGHTER than nexus
+# hooks-on — same feature class (content inspection), not the same cost; if anything it flatters
+# Kong. The patterns never match the synthetic 550-token benchmark payload (filler + a UUID; the
+# auth bearer is a header, not message content), so every request is scanned but none is blocked.
+# allow_all_conversation_history + match_all_roles widen the scan (all messages, all roles).
+# Fixed UUID → idempotent PUT upsert (global, like file-log).
+kong_guard_plugin_id: "a0000000-0000-0000-0000-0000000000a2"
+kong_guard_deny_patterns:
+  # PII (mirrors nexus pii-scanner): email, US phone, US SSN
+  - "(?i)\\b[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}\\b"
+  - "\\b(?:\\+?1[-. ]?)?\\(?\\d{3}\\)?[-. ]\\d{3}[-. ]\\d{4}\\b"
+  - "\\b\\d{3}-\\d{2}-\\d{4}\\b"
+  # API keys / secrets (the various api-key shapes)
+  - "\\bAKIA[0-9A-Z]{16}\\b"                                      # AWS access key id
+  - "\\bsk-[A-Za-z0-9]{20,}\\b"                                   # OpenAI-style key
+  - "\\bgh[pousr]_[A-Za-z0-9]{30,}\\b"                            # GitHub token
+  - "\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b"                          # Slack token
+  - "(?i)\\b(api[_-]?key|secret[_-]?key|access[_-]?token|password)\\b\\s*[:=]\\s*\\S+"
+  - "(?i)\\bbearer\\s+[a-z0-9._-]{20,}\\b"                        # bearer token in body
+  - "-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"          # private key block
+
+# --- Kong rate limiting / quota (ai-rate-limiting-advanced plugin) ---
+# Parity with nexus quota accounting: nexus runs NEXUS_QUOTA_WRITE_BEHIND + NEXUS_CREDSTATS_
+# WRITE_BEHIND ON by default (docs/ENV-NOW-DEFAULTED.md) — i.e. per-request quota + credential-
+# stats accounting on the hot path, flushed write-behind (async). ai-rate-limiting-advanced is
+# the Kong analogue: it counts tokens per request and increments a counter.
+# FAIRNESS knobs:
+#   strategy: local  → counters in node memory, NO Redis round-trip per request — this mirrors
+#                      nexus's async write-behind. (strategy: redis would be a per-request network
+#                      hop, HEAVIER than nexus → unfair; don't use it.)
+#   identifier: ip   → always present on our keyless route (the default `consumer` would error
+#                      "No consumer/credential" since the benchmark sends no consumer auth).
+#   limit huge       → it's a stress test: the limit must NEVER throttle, so we keep only the
+#                      per-request COUNTING work (the fair cost), not the rejection. A trillion
+#                      tokens/hour is unreachable in a 30s stage.
+kong_ratelimit_plugin_id: "a0000000-0000-0000-0000-0000000000a3"
+kong_ratelimit_provider: "openai"        # must match the ai-proxy model.provider
+kong_ratelimit_token_limit: 1000000000000   # 1e12 tokens/window — effectively unlimited
+kong_ratelimit_window_size: 3600
+
 # --- Nexus tuning ---
 # Most perf env vars are now SHIPPED AS CODE DEFAULTS by the gateway, and the default IS the
 # rig's optimal value, so they are no longer set here — a stock deploy is zero perf-config.

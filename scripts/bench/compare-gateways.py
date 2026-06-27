@@ -74,11 +74,39 @@ def rule_count():
         return None, None
 
 
+def kong_guard_rules():
+    """Count the ai-prompt-guard deny patterns from ansible group_vars (NO yaml dependency —
+    plain line parse) so the report's kong rule count never hardcodes a stale number. Returns
+    the count or None when run outside the repo / the var is absent."""
+    gv = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                      "..", "..", "ansible", "group_vars", "all.yml")
+    try:
+        n, inblock = 0, False
+        for line in open(gv):
+            s = line.rstrip("\n")
+            if s.startswith("kong_guard_deny_patterns:"):
+                inblock = True
+                continue
+            if inblock:
+                t = s.strip()
+                if t.startswith("- "):
+                    n += 1
+                elif t == "" or t.startswith("#"):
+                    continue
+                else:                       # dedented to the next top-level key → block ended
+                    break
+        return n or None
+    except Exception:
+        return None
+
+
 def parse_name(name):
     p = name.split("-")
     hooks = next((x[5:] for x in p if x.startswith("hooks")), None)
     bodies = next((x[6:] for x in p if x.startswith("bodies")), None)
-    return {"gw": p[0], "tier": p[1], "prof": p[2], "hooks": hooks, "bodies": bodies, "name": name}
+    guard = next((x[5:] for x in p if x.startswith("guard")), None)   # kong: guardoff|guardon
+    return {"gw": p[0], "tier": p[1], "prof": p[2],
+            "hooks": hooks, "bodies": bodies, "guard": guard, "name": name}
 
 
 def load(run_dir, name):
@@ -140,17 +168,21 @@ ANALYSIS = """
 Grounded in each project's official docs + open-source code (see References). The benchmark is a
 thin routing workload (forward to one mock upstream), which rewards runtime/IO efficiency.
 
-**kong (OpenResty/Lua) — throughput leader, on a thin config.** Kong runs on nginx's master/worker
-C event loop (epoll, one worker per core, no thread-per-request, no GC), with request logic in
-LuaJIT (JIT-compiled to near-C). Network I/O uses OpenResty cosockets woven directly into nginx's
-event loop, with upstream keepalive pooling, and SSE is streamed through `body_filter` without
-buffering — hence the lowest TTFT. **Fairness caveat:** it was benchmarked as AI Proxy → one
-upstream, i.e. routing + OpenAI-schema normalization only. Kong's PII sanitizer runs as a *separate
-external NLP service* (~600 MB), and its "AI audit log" rides best-effort, in-memory-queued logging
-(http-log) — **not durable/lossless** (queued content is lost on crash/power-loss). So ~29k RPS is a
-*bare-routing* number; enabling guardrails/PII (extra network hops) or durable full-body audit would
-drop it substantially — directly analogous to nexus hooks-on. Kong is fast here partly because, in
-this config, it does less mandatory hot-path work than a full audit+scan gateway.
+**kong (OpenResty/Lua) — throughput leader.** Kong runs on nginx's master/worker C event loop
+(epoll, one worker per core, no thread-per-request, no GC), with request logic in LuaJIT
+(JIT-compiled to near-C). Network I/O uses OpenResty cosockets woven directly into nginx's event
+loop, with upstream keepalive pooling, and SSE is streamed through `body_filter` without buffering
+— hence the lowest TTFT. **Config in THIS rig (not a bare proxy):** ai-proxy routing + OpenAI-schema
+normalization, **file-log** per-request audit, and **ai-rate-limiting-advanced** per-request token
+accounting (local in-memory counters, limit set astronomically high so it never throttles) — all ON
+in both modes; plus **ai-prompt-guard** content scanning swept **guard-off vs guard-on** (the kong
+analogue of nexus hooks-off/on — see the capability matrix and "Kong content scan" section). guard-off
+is the routing+audit+accounting hot path; guard-on adds the regex scan over each request.
+**Honest caveat (kong is LIGHTER than nexus on the real-work axes):** kong's file-log audit is
+best-effort/buffered (not durable/lossless like nexus's spill-backed pipeline), and ai-prompt-guard
+scans the REQUEST only and BLOCKS rather than REDACTS (nexus hooks scan request+response with
+Vectorscan and rewrite the body). So kong's guard-on is a *lighter* content inspection than nexus
+hooks-on — read the two as the same feature class, not identical cost.
 
 **bifrost (Go) — fast non-streaming, weaker streaming.** Go's goroutine-per-connection over an epoll
 netpoller multiplexes short request/forward/response bursts cheaply across cores → non-streaming
@@ -201,6 +233,66 @@ it is noted as such.*
 """
 
 
+def capabilities_md():
+    """The honest per-gateway feature matrix for THIS rig — what each gateway actually does on the
+    hot path (enabled features, not the products' full capability lists). Counts are read live from
+    the repo (nexus rule packs, kong deny patterns) so they never go stale."""
+    nrx, npk = rule_count()
+    kn = kong_guard_rules()
+    nexus_rules = f"~{nrx} Vectorscan rules / {npk} packs" if nrx else "multi-pattern Vectorscan"
+    kong_pats = f"{kn} PCRE patterns" if kn else "a PCRE deny set"
+    return f"""## What each gateway has enabled (feature parity)
+
+Every gateway forwards to the same mock upstream; what differs is the per-request "real work" each
+does on the hot path. This is the enabled-feature matrix for THIS rig, not the products' full
+capability lists.
+
+| Gateway | Routing | Audit / logging | Content scanning | Rate limit / quota | Datastore on hot path |
+|---|---|---|---|---|---|
+| **nexus** | ai-gateway | **lossless full-body** audit (NATS JetStream→hub→PG, on-disk spill, never drops) | **5 content hooks**, swept off/on ({nexus_rules}; req+resp; redacts) | quota + credstats **write-behind** (async, on) | PG + Redis + NATS |
+| **kong** | ai-proxy | **file-log** (per-request JSON to disk; best-effort/buffered — not lossless) | **ai-prompt-guard**, swept off/on ({kong_pats}; request-only; blocks, no redact) | **ai-rate-limiting-advanced** (per-request token accounting; local; limit huge → counts, never throttles) | PG |
+| **bifrost** | bifrost proxy | logging ON (PG `logs`) | none | none | PG |
+| **litellm** | litellm proxy | message logging OFF (pure proxy) | none | none | none |
+| **portkey** | portkey proxy | none (no DB, cache off) | none | none | none |
+| **tensorzero** | tensorzero proxy | **observability ON** (full inference rows → ClickHouse) | none | none | ClickHouse |
+
+**Two gateways are swept on a content-scan axis**, so both the bare and the scanning number are
+shown: **nexus hooks-off vs hooks-on** and **kong guard-off vs guard-on**. For a bare cross-gateway
+comparison use the `*-off` rows (apples-to-apples); the `*-on` rows are the cost of inline content
+inspection. **Honest asymmetries (not hidden):** nexus audit is lossless + full-body and its hooks
+scan BOTH request and response and REDACT; kong's file-log is best-effort and ai-prompt-guard scans
+the REQUEST only, uses regex (not Vectorscan), and BLOCKS rather than redacts — so kong guard-on is
+a *lighter* content scan than nexus hooks-on. tensorzero ran observability-ON while
+bifrost/litellm/portkey ran essentially bare. Treat each `*-on`/observability figure as that
+gateway's own feature cost, not a like-for-like across vendors.
+"""
+
+
+def kong_detail_md():
+    """Explain exactly which rules kong's guard-on enables (mirrors the nexus hooks detail), so the
+    report spells out the content-scan work on both sides."""
+    kn = kong_guard_rules()
+    kong_pats = f"{kn} PCRE deny patterns" if kn else "a PCRE deny-pattern set"
+    return f"""## Kong content scan (guard-off → guard-on) — what runs
+
+`guard-off` is the bare ai-proxy hot path (route + OpenAI-schema normalization + file-log audit +
+ai-rate-limiting-advanced token accounting — no content inspection). `guard-on` adds the
+**ai-prompt-guard** plugin, which regex-scans each request's chat messages against {kong_pats}
+mirroring what nexus's `pii-scanner` detects: **email, US phone, US SSN** (PII) plus **AWS keys
+(`AKIA…`), OpenAI `sk-…`, GitHub `gh*_…`, Slack `xox*` tokens, generic `api_key/secret/token=…`
+assignments, bearer tokens, and PEM private-key blocks** (secret-leak). On a deny match it returns
+HTTP 400; a setup-time probe (an SSN payload) asserts this actually fires before a guard-on run, the
+Kong analogue of nexus's PII-redaction gate. The benchmark's synthetic payload never matches a deny
+pattern, so real load passes — the measured cost is the per-request scan itself, not rejections.
+
+**Honest vs nexus hooks-on:** ai-prompt-guard is PCRE (not a Vectorscan multi-pattern automaton),
+scans the REQUEST only (nexus also scans the response via `pii-outbound-scanner` +
+`response-content-safety`), and BLOCKS rather than REDACTS (no body rewrite). So kong guard-on is a
+*lighter* content scan than nexus hooks-on — same feature class, lower cost; do not read the two
+cost deltas as identical work.
+"""
+
+
 def emit_multi(run_list):
     """Cross-gateway comparison from the v<r>/<gw> archive — every gateway, every tier, both
     rounds, all from the JSON summaries. nexus (if present) is shown at its bare hooks-off/
@@ -209,13 +301,20 @@ def emit_multi(run_list):
     for r in run_list:
         gw = r["gw"]
         gws.add(gw)
-        # nexus is split into its hooks-off / hooks-on variants (bodies-on = the campaign default) so
-        # both compliance modes get their own row; every other gateway is a single row.
-        key = ("nexus-h" + (r.get("hooks") or "off")) if gw == "nexus" else gw
+        # nexus splits into hooks-off / hooks-on and kong into guard-off / guard-on, so both the
+        # bare and the content-scanning row appear per tier; every other gateway is a single row.
+        if gw == "nexus":
+            key = "nexus-h" + (r.get("hooks") or "off")
+        elif gw == "kong":
+            key = "kong-g" + (r.get("guard") or "off")
+        else:
+            key = gw
         idx.setdefault((r["tier"], r["prof"]), {}).setdefault(key, {})[r.get("round") or "v1"] = r
     order = [g for g in GW_PREF if g in gws] + sorted(g for g in gws if g not in GW_PREF)
-    LABEL = {"nexus-hoff": "nexus (hooks-off)", "nexus-hon": "nexus (hooks-on)"}
-    SHORT = {"nexus-hoff": "nexus(h-off)", "nexus-hon": "nexus(h-on)"}
+    LABEL = {"nexus-hoff": "nexus (hooks-off)", "nexus-hon": "nexus (hooks-on)",
+             "kong-goff": "kong (guard-off)", "kong-gon": "kong (guard-on)"}
+    SHORT = {"nexus-hoff": "nexus(h-off)", "nexus-hon": "nexus(h-on)",
+             "kong-goff": "kong(g-off)", "kong-gon": "kong(g-on)"}
     lab = lambda k: LABEL.get(k, GW_LABEL.get(k, k))
     short = lambda k: SHORT.get(k, k)
     o = ["# Gateway Benchmark — Cross-Gateway Comparison\n"]
@@ -224,6 +323,7 @@ def emit_multi(run_list):
              "both rounds (v1/v2) shown for run-to-run variance. Latency/TTFT/ITL in ms. The **vs litellm** "
              "column expresses peak throughput as a multiple of litellm — the slowest gateway, used as the "
              "baseline (1.0×).\n")
+    o.append(capabilities_md())
     PROF = {"nonstream": "non-streaming", "stream": "streaming"}
     for tier in ["128", "550", "12k"]:
         for prof in ["nonstream", "stream"]:
@@ -279,8 +379,30 @@ def emit_multi(run_list):
         o.append("- These gateways run essentially bare (best-effort or no audit). **nexus** (lossless full "
                  "audit + optional content scanning, shown as hooks-off / hooks-on rows) is added once its "
                  "run completes.")
+    has_kong = any(k.startswith("kong-g") for cell in idx.values() for k in cell)
+    if has_kong:
+        o.append("- **kong** appears as two rows per tier — **guard-off** (ai-proxy + file-log audit + token "
+                 "accounting, no content scan) and **guard-on** (adds ai-prompt-guard regex scanning). file-log "
+                 "audit + rate-limiting stay ON in both, so guard-off↔guard-on isolates the scan cost — the "
+                 "kong analogue of nexus hooks-off↔hooks-on. guard-off is the apples-to-apples cross-gateway row.")
     o.append("- **⭐️** = best (highest peak RPS among runs that held ≥99.5% ok). **vs litellm** = peak RPS "
              "as a multiple of litellm (baseline 1.0×).")
+    # Kong guard cost (off→on) per tier, computed from the data when both rows are present.
+    kong_costs = []
+    for tier in ["128", "550", "12k"]:
+        for prof in ["nonstream", "stream"]:
+            cell = idx.get((tier, prof)) or {}
+            off, on = cell.get("kong-goff"), cell.get("kong-gon")
+            if off and on:
+                ov = max(off.values(), key=lambda v: v["rps"])["rps"]
+                nv = max(on.values(), key=lambda v: v["rps"])["rps"]
+                if ov:
+                    kong_costs.append(f"{tier}-{prof} {(nv/ov-1)*100:+.0f}% ({n(ov)}→{n(nv)})")
+    if kong_costs:
+        o.append("\n**Kong ai-prompt-guard cost (guard off→on, peak RPS):** " + " · ".join(kong_costs)
+                 + ". (request-only regex scan — lighter than nexus hooks-on; see below.)")
+    if has_kong:
+        o.append(kong_detail_md())
     o.append(ANALYSIS)
     print("\n".join(o))
 
@@ -320,6 +442,7 @@ def main():
              "(c6i.4xlarge), shared mock, identical stage ladders. **Throughput/latency = peak "
              "stage = the last (highest-concurrency) stage** (matches report.sh / the per-run "
              "report.md). Resource peaks = max over the run's monitor/<gw>.csv samples.\n")
+    o.append(capabilities_md())
 
     cols = ("| {label:<34} | {rps:>9} | {tok:>9} | {l50:>6} | {l95:>6} | {l99:>6} | "
             "{t50:>6} | {t95:>6} | {t99:>6} | {itl:>6} | {ok:>5} |")

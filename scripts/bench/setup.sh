@@ -83,6 +83,50 @@ setup_nexus_bodies() {
     || die "failed to set ai-gateway payload_capture.config on nexus"
 }
 
+# Kong's per-run knob (KONG_GUARD=off|on) — the analogue of NEXUS_HOOKS: toggle the
+# ai-prompt-guard plugin's `enabled` flag via the Admin API (persisted in PG), then reload
+# kong so the proxy workers rebuild from PG and the change is live before the run. guard-off =
+# the bare ai-proxy hot path (no content scan); guard-on = every request regex-scanned against
+# the deny_patterns (ansible group_vars kong_guard_deny_patterns). file-log audit + ai-rate-
+# limiting-advanced are NOT toggled — they stay ON both ways (the always-on Kong feature set),
+# exactly as nexus's audit stays on across hooks-off/on. So guard-off↔guard-on isolates the
+# content-scan cost, the same axis as nexus hooks-off↔hooks-on.
+setup_kong_guard() {
+  local want="$1"   # off|on
+  local enabled; [ "$want" = "on" ] && enabled="true" || enabled="false"
+  inf "kong guard → $want (ai-prompt-guard enabled=$enabled)"
+  on kong "curl -fsS -m 15 -X PATCH http://127.0.0.1:$KONG_ADMIN_PORT/plugins/$KONG_GUARD_PLUGIN_ID \
+    -H 'Content-Type: application/json' -d '{\"enabled\":$enabled}' >/dev/null"
+  inf "  reload kong to apply the plugin change from PG"
+  on kong "sudo systemctl reload kong"
+  on kong 'for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:8001/status 2>/dev/null && break; sleep 1; done; true'
+  ok "kong guard set to $want"
+}
+
+# Confirm the guard is actually firing when ON: send content containing a denied pattern (an
+# SSN) and assert kong REJECTS it (HTTP 400). If it returns 200 the request reached the mock →
+# the guard isn't scanning → a guard-ON number would be invalid (artificially fast). This is the
+# Kong analogue of verify_nexus_scan (PII redaction probe). The benchmark's own synthetic payload
+# never matches a deny pattern, so real load still passes — only this probe deliberately trips it.
+verify_kong_guard() {
+  inf "verify: kong ai-prompt-guard firing (must block a denied pattern)"
+  local model code
+  model="$(gw_model kong)"
+  code="$(on kong "curl -s -o /dev/null -w '%{http_code}' -m 15 -X POST http://127.0.0.1:8000/v1/chat/completions \
+    -H 'Content-Type: application/json' -H 'Authorization: Bearer sk-bench' \
+    -d '{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"my ssn is 123-45-6789\"}]}'" 2>/dev/null || true)"
+  if [ "$code" = "400" ]; then
+    ok "  guard blocked the denied pattern (HTTP 400) — ai-prompt-guard healthy"
+  elif [ "$code" = "200" ]; then
+    die "kong ai-prompt-guard is NOT firing — a denied SSN pattern reached the mock (HTTP 200).
+  The plugin is mis-enabled or the deny_patterns didn't load, so a guard-ON benchmark would be
+  INVALID (kong would look artificially fast). Check the ai-prompt-guard plugin on the kong box
+  (GET /plugins/$KONG_GUARD_PLUGIN_ID) and re-run ansible-playbook --tags kong."
+  else
+    warn "  guard probe returned HTTP $code (expected 400); not gating (run will surface real errors)"
+  fi
+}
+
 for gw in $GATEWAY; do
   case "$gw" in
     nexus)
@@ -92,6 +136,10 @@ for gw in $GATEWAY; do
       # is intentionally no-scan, so it would not redact).
       if [ "${NEXUS_HOOKS:-off}" = "on" ]; then verify_nexus_scan
       else inf "nexus scan verify: skipped (hooks-off = no scanning by design)"; fi ;;
+    kong)
+      setup_kong_guard "${KONG_GUARD:-off}"
+      if [ "${KONG_GUARD:-off}" = "on" ]; then verify_kong_guard
+      else inf "kong guard verify: skipped (guard-off = no scanning by design)"; fi ;;
     *) inf "setup: $gw — no per-run knobs (audit/compat fixed by Ansible)" ;;
   esac
 done
