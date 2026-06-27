@@ -180,8 +180,10 @@ def emit_multi(run_list):
                     vs = f"{peak_rps(g) / base_rps:.1f}×"
                 else:
                     vs = "—"
+                if g == best:                       # ⭐️ marks the best valid throughput, in the vs-litellm cell
+                    vs = "⭐️ " + vs
                 o.append("| {gw} | {r1} | {r2} | {vs} | {ok:.1f} | {l50:.0f} | {l99:.0f} | {t95:.0f} | {itl:.1f} |".format(
-                    gw=("⭐️ " if g == best else "") + lab(g), vs=vs,
+                    gw=lab(g), vs=vs,
                     r1=n(v1["rps"]) if v1 else "—", r2=n(v2["rps"]) if v2 else "—",
                     ok=pk["ok"], l50=pk["lat50"], l99=pk["lat99"], t95=pk["ttft95"], itl=pk["itl95"]))
             def rps_label(g):

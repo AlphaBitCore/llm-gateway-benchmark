@@ -7,7 +7,7 @@ Source: `benchmark-results/2026-06-27-abc` · gateways: kong, bifrost, tensorzer
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| ⭐️ kong (OpenResty/Lua) | 28,882 | 28,554 | 18.9× | 100.0 | 46 | 134 | 116 | 0.0 |
+| kong (OpenResty/Lua) | 28,882 | 28,554 | ⭐️ 18.9× | 100.0 | 46 | 134 | 116 | 0.0 |
 | bifrost (Go) | 27,144 | 27,590 | 18.1× | 100.0 | 53 | 129 | 103 | 0.0 |
 | tensorzero (Rust) | 25,658 | 26,292 | 17.2× | 100.0 | 61 | 107 | 38 | 0.0 |
 | portkey (Node) | 9,606 | 9,683 | 6.3× | 100.0 | 160 | 252 | 221 | 0.0 |
@@ -19,7 +19,7 @@ Ranking (peak RPS): kong 28,882 > bifrost 27,590 > tensorzero 26,292 > portkey 9
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| ⭐️ kong (OpenResty/Lua) | 11,824 | 11,580 | 62.8× | 100.0 | 99 | 575 | 419 | 0.0 |
+| kong (OpenResty/Lua) | 11,824 | 11,580 | ⭐️ 62.8× | 100.0 | 99 | 575 | 419 | 0.0 |
 | tensorzero (Rust) | 4,890 | 4,775 | 26.0× | 100.0 | 292 | 727 | 26 | 7.7 |
 | portkey (Node) | 4,230 | 4,288 | 22.8× | 100.0 | 392 | 429 | 417 | 0.0 |
 | bifrost (Go) | 3,647 | 3,643 | 19.4× | 100.0 | 253 | 1774 | 1298 | 0.4 |
@@ -31,7 +31,7 @@ Ranking (peak RPS): kong 11,824 > tensorzero 4,890 > portkey 4,288 > bifrost 3,6
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| ⭐️ kong (OpenResty/Lua) | 25,986 | 25,799 | 17.1× | 100.0 | 51 | 140 | 123 | 0.0 |
+| kong (OpenResty/Lua) | 25,986 | 25,799 | ⭐️ 17.1× | 100.0 | 51 | 140 | 123 | 0.0 |
 | bifrost (Go) | 22,806 | 22,871 | 15.1× | 100.0 | 64 | 168 | 126 | 0.0 |
 | tensorzero (Rust) | 13,045 | 13,570 | 8.9× | 99.7 | 85 | 228 | 146 | 0.0 |
 | portkey (Node) | 9,023 | 9,043 | 6.0× | 100.0 | 170 | 267 | 233 | 0.0 |
@@ -43,7 +43,7 @@ Ranking (peak RPS): kong 25,986 > bifrost 22,871 > tensorzero 13,570 > portkey 9
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| ⭐️ kong (OpenResty/Lua) | 7,066 | 7,114 | 69.5× | 100.0 | 153 | 907 | 686 | 0.0 |
+| kong (OpenResty/Lua) | 7,066 | 7,114 | ⭐️ 69.5× | 100.0 | 153 | 907 | 686 | 0.0 |
 | portkey (Node) | 3,110 | 3,153 | 30.8× | 100.0 | 83 | 1470 | 1421 | 0.0 |
 | tensorzero (Rust) | 1,728 | 1,631 | 16.9× | 100.0 | 825 | 2187 | 21 | 7.4 |
 | bifrost (Go) | 1,218 | 1,228 | 12.0× | 100.0 | 879 | 4899 | 3564 | 2.6 |
@@ -55,7 +55,7 @@ Ranking (peak RPS): kong 7,114 > portkey 3,153 > tensorzero 1,728 > bifrost 1,22
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| ⭐️ kong (OpenResty/Lua) | 11,992 | 11,841 | 8.4× | 100.0 | 62 | 141 | 111 | 0.0 |
+| kong (OpenResty/Lua) | 11,992 | 11,841 | ⭐️ 8.4× | 100.0 | 62 | 141 | 111 | 0.0 |
 | bifrost (Go) | 8,903 | 9,087 | 6.3× | 100.0 | 82 | 218 | 162 | 0.0 |
 | tensorzero (Rust) | 1,255 | 8,184 | 5.7× | 58.6 | 55 | 523 | 258 | 0.0 |
 | portkey (Node) | 4,801 | 4,781 | 3.4× | 100.0 | 161 | 246 | 217 | 0.0 |
@@ -67,7 +67,7 @@ Ranking (peak RPS): kong 11,992 > bifrost 9,087 > tensorzero 8,184 (⚠ 59% ok) 
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| ⭐️ kong (OpenResty/Lua) | 8,147 | 8,067 | 38.7× | 100.0 | 81 | 413 | 271 | 0.0 |
+| kong (OpenResty/Lua) | 8,147 | 8,067 | ⭐️ 38.7× | 100.0 | 81 | 413 | 271 | 0.0 |
 | portkey (Node) | 3,089 | 3,084 | 14.7× | 100.0 | 267 | 310 | 286 | 0.0 |
 | tensorzero (Rust) | 1,526 | 1,514 | 7.2× | 100.0 | 392 | 2011 | 19 | 5.2 |
 | bifrost (Go) | 1,346 | 1,337 | 6.4× | 100.0 | 228 | 2695 | 1987 | 0.2 |
