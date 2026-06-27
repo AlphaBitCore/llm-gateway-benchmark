@@ -121,6 +121,14 @@ nexus_pprof_cpu_seconds: 30
 # on a core-rich box, where the adaptive (=0) CPU probe can't see memory-bw contention.
 # =1 = OFF/full-speed drain (only right for a DEDICATED Hub box). The live itech box runs
 # =1, which is SUBOPTIMAL here — do NOT copy it; the default (unset) is the best setting.
+# NOTE: NEXUS_HOOK_UNION_PRESCAN is deliberately LEFT UNSET (= ON, the optimal posture).
+# It folds the enabled content hooks' raw-body prescans into ONE Vectorscan pass instead
+# of one cgo scan per hook — measured +~25% gateway RPS at the saturated tiers
+# (12k-nonstream-hooks-on-bodies-on, 100% success). Set NEXUS_HOOK_UNION_PRESCAN=0 ONLY
+# for an A/B baseline (reverts to the per-hook loop). The artifacts/linux-amd64 binaries
+# are built -tags vectorscan against a libhs compiled with -DBUILD_AVX512=ON
+# (avx512vbmi present on the c6i) — ~8-14% extra scan-cost cut at zero coverage risk;
+# rebuild libhs with AVX512 only on hosts that report avx512vbmi.
 # Inter-service shared secrets (INTERNAL_SERVICE_TOKEN, CREDENTIAL_ENCRYPTION_KEY,
 # etc.) are generated on the box once into /etc/nexus/secrets.env (openssl rand -hex
 # 32) — never committed. See the nexus role. The gateway entropy-checks the master
