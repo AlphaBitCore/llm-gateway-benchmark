@@ -35,6 +35,7 @@ in the numbered sections below.
 |------------|----------|--------------|
 | **Test one gateway, all tiers** | `GATEWAY=bifrost scripts/bench/run-tiers.sh` | a full cycle per prompt-size tier (128/550/12.5k × non-SSE/SSE) → one `report.md` each → §5 |
 | **Test every deployed gateway** | `scripts/bench/run-all.sh` | run-tiers for each gateway found in the inventory → §5 |
+| **Run the whole campaign hands-off** (every non-nexus gw × N rounds) | `nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &` | per gw: up→provision→run N rounds→purge jsonl→archive to `v<r>/<gw>/`→down, one box at a time; resumable; heartbeat → §5 |
 | **Run a stress test** (one full cycle) | `scripts/bench/bench.sh` | clean → setup → restart → health → cooldown → run → verify-audit → report → §5 |
 | **Test a specific gateway** | `GATEWAY=nexus scripts/bench/run-tiers.sh` | any of nexus/bifrost/litellm/kong/portkey/tensorzero → §5 |
 | **Pick the prompt size** | `PROFILE=nonstream-550 scripts/bench/bench.sh` | 6 tiers — `nonstream-128`/`stream-128`, `nonstream-550`/`stream-550`, `nonstream`/`stream`; **run them all**, size decides the bottleneck → §5 |
@@ -271,6 +272,45 @@ tail -f ~/bifrost-tiers.log      # Ctrl-C just stops tailing; the run keeps goin
 > # and confirm exactly one (or zero) run-tiers remains:
 > ssh <control-ip> "pgrep -af run-tiers"
 > ```
+
+#### Fully hands-off — every gateway × N rounds in one command
+
+When you want the **whole matrix unattended** — every non-nexus gateway, repeated for run-to-run
+variance — `scripts/bench/run-campaign.sh` does it end-to-end. For each gateway it brings the box
+**up + provisions**, runs the full tier suite **N times**, **deletes the per-request `.jsonl`** after
+each round (they're the disk hog), **archives** the reports to `v<r>/<gw>/`, then brings the box
+**down** before the next one — **one box at a time**, so only mock + loadtest + the box under test
+are ever up.
+
+```bash
+# launch so an SSH logout can't kill it (the control box has lingering enabled):
+systemd-run --user --unit=gw-campaign --working-directory="$PWD" scripts/bench/run-campaign.sh
+journalctl --user -u gw-campaign -f          # follow;  systemctl --user stop gw-campaign  to stop
+# …or plain nohup (also survives logout thanks to lingering):
+nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &
+```
+
+| knob | default | meaning |
+|------|---------|---------|
+| `GATEWAYS` | `bifrost litellm kong portkey tensorzero` | which gateways (nexus excluded by default) |
+| `ROUNDS` | `2` | how many rounds → archived as `v1 … vN` |
+| `ARCHIVE` | `~/results-archive` | reports land at `ARCHIVE/v<r>/<gw>/<tier>/report.md` |
+| `KEEP_UP` | `0` | `1` = don't auto-down each gateway after its rounds |
+| `CLEAN_LOADTEST_JSONL` | `1` | also purge `.jsonl` on the loadtest box over ssh |
+| `FORCE` | `0` | `1` = start even if another run is live (DANGEROUS — double-loads the box) |
+
+**It runs for hours — check it's alive / how far it got:**
+```bash
+cat ~/results-archive/HEARTBEAT            # refreshed every 30s; a STALE mtime means it died
+cat ~/results-archive/CAMPAIGN_STATUS.txt  # full timeline of up / round / archive / down
+```
+
+- **Resumable.** A round already in `ARCHIVE/v<r>/<gw>/` is skipped; a gateway whose every round is
+  archived is skipped without touching its box. Re-run after a crash/stop and it continues.
+- **Disk-safe.** Only `report.md` + summaries/csv/prom + `monitor/` are kept (all small); the giant
+  `results-*.jsonl` are deleted each round on both the control box and the loadtest box.
+- It **won't start** if another `run-tiers`/`bench.sh` is already running (would double-load the box;
+  `FORCE=1` overrides — don't).
 
 #### The manual way — one cycle, full control
 
