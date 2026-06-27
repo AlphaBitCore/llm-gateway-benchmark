@@ -150,12 +150,13 @@ for gw in $GATEWAYS; do
   if [ -z "$pending" ]; then note ">>> $gw — all $ROUNDS round(s) already archived — skip"; continue; fi
 
   note ">>> GATEWAY $gw — rounds to run: v[$pending]"
-  # Free whatever box is up, then bring this one up + provision (down old → up new).
+  # Free any OTHER box that's up, then bring this one up + provision (down old → up new).
   if [ -n "$cur_up" ] && [ "$cur_up" != "$gw" ]; then "$GW_SH" down "$cur_up" || note "warn: down $cur_up failed"; cur_up=""; fi
-  if [ "$cur_up" != "$gw" ]; then
-    if "$GW_SH" up "$gw"; then cur_up="$gw"
-    else note "ERROR: $gw failed to come up — skipping it"; "$GW_SH" down "$gw" >/dev/null 2>&1 || true; cur_up=""; overall_fail=1; continue; fi
-  fi
+  # ALWAYS run gateway.sh up (idempotent: CFN no-op + Ansible re-provision) — do NOT skip when the box
+  # is already "up" in the inventory. A pre-existing box can be up-but-unprovisioned/stale (e.g. a left-
+  # over nexus box with no services); skipping provisioning there benchmarks an empty box → 0 reports.
+  if "$GW_SH" up "$gw"; then cur_up="$gw"
+  else note "ERROR: $gw failed to come up — skipping it"; "$GW_SH" down "$gw" >/dev/null 2>&1 || true; cur_up=""; overall_fail=1; continue; fi
 
   for r in $pending; do
     dest="$ARCHIVE/v$r/$gw"
