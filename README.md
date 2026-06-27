@@ -79,8 +79,9 @@ Nothing persists except the IaC in git. Delete when idle to control cost.
   documented exception — ClickHouse-native, run with observability off).
 - **Same mock + same stages** for all; each gateway addresses the mock per its own
   routing rules — see per-gateway gotchas below.
-- **Nexus runs 100% durable audit** (`AI_GATEWAY_AUDIT_LOSS_MODE=block`); when
-  comparing RPS, note who persists what (Bifrost default drops ~99% of logs).
+- **Nexus runs 100% durable audit** (code default `AI_GATEWAY_AUDIT_LOSS_MODE=spillblock`,
+  zero-loss — no env needed); when comparing RPS, note who persists what
+  (Bifrost default drops ~99% of logs).
 - Not directly comparable to competitors' *single-box* published numbers — this is
   a fair head-to-head *between* these gateways (each isolated, shared remote mock).
 

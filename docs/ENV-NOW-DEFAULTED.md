@@ -17,7 +17,7 @@ rig.
 |---|---|---|---|
 | `NEXUS_AUDIT_WIRE` | `binary` (gw→hub binary TLV; Hub dual-reads) | `json` | `packages/ai-gateway/internal/platform/audit/writer.go` |
 | `AI_GATEWAY_AUDIT_CODEC` | `s2` | `zstd` | `packages/shared/audit/compress.go` |
-| `AI_GATEWAY_AUDIT_LOSS_MODE` | `spill` (non-blocking overflow → durable disk spool) | `block` / `drop` (empty/unknown → `block`) | `packages/ai-gateway/internal/platform/audit` |
+| `AI_GATEWAY_AUDIT_LOSS_MODE` | `spillblock` (zero-loss: durable disk spool off the request path, then bounded back-pressure only if the spool itself saturates — spill's throughput with no drop window) | `block` (hard back-pressure) / `spill` / `drop` (lossy opt-outs; empty/unknown → `block`) | `packages/ai-gateway/internal/config` (default) + `…/internal/platform/audit` |
 | `NEXUS_QUOTA_WRITE_BEHIND` | **on** | `0` (strict synchronous per-request) | `packages/ai-gateway/cmd/ai-gateway/wiring/quota.go` |
 | `NEXUS_CREDSTATS_WRITE_BEHIND` | **on** | `0` | `packages/ai-gateway/cmd/ai-gateway/wiring/boot.go` |
 | `NEXUS_EVENTS_MAX_BYTES` | `auto` = **15% of total RAM** (logs a WARN at boot with the chosen value) | fixed size e.g. `32GB` | `packages/shared/transport/mq/streams.go` |

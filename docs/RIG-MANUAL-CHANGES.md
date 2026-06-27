@@ -25,8 +25,9 @@ Legend: ✅ already in `ansible/roles/nexus` (verified) · ⚠️ NEW (needs cod
 
 ## DB / config / TLS (all ✅ in the role, recorded for completeness)
 - ✅ `traffic_event.ingress_format` column — created by `prisma db push` from the
-  synced schema (the binaries write it; missing column → audit insert fails under
-  `AI_GATEWAY_AUDIT_LOSS_MODE=block` → requests stall).
+  synced schema (the binaries write it; missing column → audit insert fails, and
+  under a back-pressure loss mode — the default `spillblock`, or `block` — the
+  request path eventually stalls once the spool/buffer fills).
 - ✅ Self-signed TLS cert trusted: `cp /etc/nginx/ssl/bench.crt
   /etc/pki/ca-trust/source/anchors/ && update-ca-trust` then restart services.
   Without it the CP's JWKS fetch (`https://<node>/.well-known/jwks.json`, derived
