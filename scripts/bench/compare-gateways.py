@@ -282,8 +282,10 @@ nexus was benchmarked in a separate session on the same rig and instance type as
 - **Compute:** one AWS `c6i.4xlarge` (16 vCPU) per gateway, Amazon Linux 2023; plus one shared
   mock-provider box and one load-generator box, same subnet/AZ, `us-east-1`.
 - **Storage:** identical `gp3` root volume on every box, reconciled to **1000 MiB/s** — the same for
-  all gateways. High disk-write IO on audit-carrying gateways (nexus spill+WAL, kong file-log) is the
-  expected cost of durable logging under load, not a hardware asymmetry; the volume spec is identical.
+  all gateways. Any gateway that persists data drives high disk-write IO under load — nexus
+  (audit spill + PG WAL), tensorzero (ClickHouse inference rows), bifrost (PG `logs`), kong (file-log)
+  — which is the expected cost of durable logging/observability, not a hardware asymmetry; the volume
+  spec is identical for every box (litellm/portkey persist nothing, so their disk IO is minimal).
 - **Upstream:** a mock provider returning an OpenAI-format **echo**. It responds instantly and, for
   streaming, emits all token chunks back-to-back with **no inter-token delay**.
 - **Scaling:** every gateway was run across all cores where the product supports it (litellm uvicorn
