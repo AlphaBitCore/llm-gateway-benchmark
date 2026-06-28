@@ -18,6 +18,10 @@
     mode: "0755"
     owner: root
     group: root
+  # Restart on a binary change too — without this, re-running the role with a new
+  # artifact copies the binary but leaves the OLD process running (only the unit-file
+  # task notified restart before), so an updated mock would silently not take effect.
+  notify: restart mock
 
 - name: "Install mock systemd unit (multi-box: reachable from the VPC subnet)"
   ansible.builtin.copy:
