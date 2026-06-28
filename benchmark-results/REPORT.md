@@ -25,6 +25,11 @@ nexus was benchmarked in a separate session on the same rig and instance type as
   streaming, emits all token chunks back-to-back with **no inter-token delay**.
 - **Scaling:** every gateway was run across all cores where the product supports it (litellm uvicorn
   workers = vCPUs; portkey PM2 cluster = one worker per vCPU; kong nginx workers = auto; etc.).
+- **Datastores standardized:** every PG-using gateway (nexus, bifrost, kong) gets host-native
+  PostgreSQL installed and tuned by the *same* Ansible role with the *same* settings
+  (`synchronous_commit/fsync/full_page_writes off`, `shared_buffers 1GB`, identical `max_wal_size`) —
+  so nexus's audit PG and bifrost's logging PG run on an identical config. tensorzero uses its own
+  ClickHouse; litellm/portkey use no datastore (documented parity exceptions).
 - **Load:** the project's Go load generator, closed-loop (fixed concurrency per stage), 15 s warmup
   excluded. **Two rounds per cell (v1/v2)** — n=2 is indicative, not statistically powered.
 
