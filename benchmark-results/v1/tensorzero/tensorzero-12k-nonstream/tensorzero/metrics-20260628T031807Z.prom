@@ -1,0 +1,42 @@
+# HELP loadtest_rps achieved throughput req/s
+# TYPE loadtest_rps gauge
+loadtest_rps{stage="1",load="c50"} 6999.15
+loadtest_rps{stage="2",load="c100"} 14248.7
+loadtest_rps{stage="3",load="c200"} 10655.18
+loadtest_rps{stage="4",load="c400"} 10771.62
+loadtest_rps{stage="5",load="c800"} 8705.72
+# HELP loadtest_error_rate fraction of failed requests
+# TYPE loadtest_error_rate gauge
+loadtest_error_rate{stage="1",load="c50"} 0
+loadtest_error_rate{stage="2",load="c100"} 0.6591162702562339
+loadtest_error_rate{stage="3",load="c200"} 0.36793184160192505
+loadtest_error_rate{stage="4",load="c400"} 0.5936117315686962
+loadtest_error_rate{stage="5",load="c800"} 0.41704534489967515
+# HELP loadtest_lat_p50_ms latency p50 ms
+# TYPE loadtest_lat_p50_ms gauge
+loadtest_lat_p50_ms{stage="1",load="c50"} 3.496
+loadtest_lat_p50_ms{stage="2",load="c100"} 0.586
+loadtest_lat_p50_ms{stage="3",load="c200"} 12.64
+loadtest_lat_p50_ms{stage="4",load="c400"} 3.192
+loadtest_lat_p50_ms{stage="5",load="c800"} 46.464
+# HELP loadtest_lat_p99_ms latency p99 ms
+# TYPE loadtest_lat_p99_ms gauge
+loadtest_lat_p99_ms{stage="1",load="c50"} 56.704
+loadtest_lat_p99_ms{stage="2",load="c100"} 59.008
+loadtest_lat_p99_ms{stage="3",load="c200"} 97.024
+loadtest_lat_p99_ms{stage="4",load="c400"} 117.504
+loadtest_lat_p99_ms{stage="5",load="c800"} 261.632
+# HELP loadtest_lat_p999_ms latency p99.9 ms
+# TYPE loadtest_lat_p999_ms gauge
+loadtest_lat_p999_ms{stage="1",load="c50"} 62.848
+loadtest_lat_p999_ms{stage="2",load="c100"} 143.872
+loadtest_lat_p999_ms{stage="3",load="c200"} 265.216
+loadtest_lat_p999_ms{stage="4",load="c400"} 402.432
+loadtest_lat_p999_ms{stage="5",load="c800"} 21168.128
+# HELP loadtest_ttft_p95_ms time-to-first-token p95 ms
+# TYPE loadtest_ttft_p95_ms gauge
+loadtest_ttft_p95_ms{stage="1",load="c50"} 5.584
+loadtest_ttft_p95_ms{stage="2",load="c100"} 21.312
+loadtest_ttft_p95_ms{stage="3",load="c200"} 48.512
+loadtest_ttft_p95_ms{stage="4",load="c400"} 78.592
+loadtest_ttft_p95_ms{stage="5",load="c800"} 155.136

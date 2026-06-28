@@ -26,3 +26,7 @@ scripts/bench/bench.env
 
 # never commit real .env under artifacts (secrets); keep .env.example
 artifacts/**/.env
+
+# Python bytecode
+__pycache__/
+*.pyc

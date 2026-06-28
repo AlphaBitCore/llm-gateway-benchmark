@@ -1,0 +1,116 @@
+loadtest → 1 scenario(s), 7 stage(s), peak conc 1600, FD 1048576
+results → /var/log/perf-bench/kong-128-nonstream/kong/results-20260627T173902Z.jsonl
+
+stage load       dur         reqs     rps    ok% |   lat_p50   lat_p95   lat_p99  lat_p999 |  ttft_p50  ttft_p95 |  itl_p50  itl_p95
+  [stage 1 + 10s] rps  14504.0  p50       3  p99      18  err   0.0%
+  [stage 1 + 20s] rps  14524.9  p50       3  p99      19  err   0.0%
+  [stage 1 + 30s] rps  13870.9  p50       3  p99      21  err   0.0%
+1     c50        30s       210838 14055.9 100.0% |         3         6        20        39 |         3         6 |      0.0      0.0
+  [stage 2 + 10s] rps  17314.2  p50       4  p99      33  err   0.0%
+  [stage 2 + 20s] rps  17353.7  p50       5  p99      33  err   0.0%
+  [stage 2 + 30s] rps  17355.8  p50       5  p99      32  err   0.0%
+2     c100       30s       259924 17328.3 100.0% |         5        11        33        60 |         5        11 |      0.0      0.0
+  [stage 3 + 10s] rps  18987.2  p50       9  p99      59  err   0.0%
+  [stage 3 + 20s] rps  19277.2  p50       9  p99      57  err   0.0%
+  [stage 3 + 30s] rps  19486.6  p50       9  p99      56  err   0.0%
+3     c200       30s       291719 19447.9 100.0% |         9        17        56        76 |         9        17 |      0.0      0.0
+  [stage 4 + 10s] rps  19918.9  p50      17  p99      84  err   0.0%
+  [stage 4 + 20s] rps  20272.1  p50      17  p99      84  err   0.0%
+  [stage 4 + 30s] rps  20236.9  p50      17  p99      82  err   0.0%
+4     c400       30s       303785 20252.3 100.0% |        17        35        83       102 |        17        35 |      0.0      0.0
+  [stage 5 + 10s] rps  20995.0  p50      32  p99     111  err   0.0%
+  [stage 5 + 20s] rps  21018.0  p50      32  p99     111  err   0.0%
+  [stage 5 + 30s] rps  20970.0  p50      31  p99     110  err   0.0%
+  [stage 5 + 40s] rps  20798.2  p50      33  p99     112  err   0.0%
+  [stage 5 + 50s] rps  20767.2  p50      32  p99     112  err   0.0%
+  [stage 5 + 60s] rps  20817.6  p50      33  p99     111  err   0.0%
+5     c800       60s       938239 20849.8 100.0% |        32        93       111       122 |        32        93 |      0.0      0.0
+  [stage 6 + 10s] rps  20695.6  p50      51  p99     139  err   0.0%
+  [stage 6 + 20s] rps  20781.7  p50      51  p99     142  err   0.0%
+  [stage 6 + 30s] rps  20826.3  p50      50  p99     142  err   0.0%
+  [stage 6 + 40s] rps  20789.7  p50      50  p99     142  err   0.0%
+  [stage 6 + 50s] rps  20796.3  p50      50  p99     139  err   0.0%
+  [stage 6 + 60s] rps  20840.4  p50      50  p99     139  err   0.0%
+6     c1200      60s       936712 20815.8 100.0% |        50       122       141       148 |        50       122 |      0.0      0.0
+  [stage 7 + 10s] rps  20930.0  p50      65  p99     172  err   0.1%
+  [stage 7 + 20s] rps  20853.2  p50      66  p99     175  err   0.0%
+  [stage 7 + 30s] rps  20932.3  p50      67  p99     176  err   0.0%
+  [stage 7 + 40s] rps  20918.8  p50      68  p99     176  err   0.0%
+  [stage 7 + 50s] rps  20773.2  p50      68  p99     175  err   0.0%
+  [stage 7 + 60s] rps  20893.5  p50      67  p99     175  err   0.0%
+7     c1600      60s       939701 20882.2 100.0% |        67       150       176       187 |        67       150 |      0.0      0.0
+
+====================================================================================================
+ LLM GATEWAY LOAD TEST REPORT
+====================================================================================================
+ Generated : 2026-06-27T17:44:02Z
+ Model     : closed-loop = fixed concurrency per stage (throughput ceiling; weight = share of the VU pool);
+             open-loop  = fixed arrival rate per stage, latency coordinated-omission-corrected (honest tails vs offered load)
+ Warmup    : 15s excluded from steady-state stats
+ Cache     : mode=bust (UUID-front cache-bust threads each conversation + joins server records)
+ Scenarios : overhead-128-nonstream(w=100,openai-chat,non-stream,sized)
+ Raw       : results-20260627T173902Z.jsonl
+----------------------------------------------------------------------------------------------------
+ STAGE 1  —  concurrency 50  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ overhead-128   210838  14055.9 100.0 |        3        6       20       39 |        3        6 |      0.0      0.0 | 1068980.1  200:210838
+----------------------------------------------------------------------------------------------------
+ STAGE 2  —  concurrency 100  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ overhead-128   259924  17328.3 100.0 |        5       11       33       60 |        5       11 |      0.0      0.0 | 1317688.4  200:259924
+----------------------------------------------------------------------------------------------------
+ STAGE 3  —  concurrency 200  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ overhead-128   291719  19447.9 100.0 |        9       17       56       76 |        9       17 |      0.0      0.0 | 1478885.0  200:291719
+----------------------------------------------------------------------------------------------------
+ STAGE 4  —  concurrency 400  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ overhead-128   303785  20252.3 100.0 |       17       35       83      102 |       17       35 |      0.0      0.0 | 1540109.0  200:303785
+----------------------------------------------------------------------------------------------------
+ STAGE 5  —  concurrency 800  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ overhead-128   938239  20849.8 100.0 |       32       93      111      122 |       32       93 |      0.0      0.0 | 1585488.9  200:938239
+----------------------------------------------------------------------------------------------------
+ STAGE 6  —  concurrency 1200  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ overhead-128   936712  20815.8 100.0 |       50      122      141      148 |       50      122 |      0.0      0.0 | 1583004.8  200:936712
+----------------------------------------------------------------------------------------------------
+ STAGE 7  —  concurrency 1600  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ overhead-128   939701  20882.2 100.0 |       67      150      176      187 |       67      150 |      0.0      0.0 | 1588007.7  200:939701
+----------------------------------------------------------------------------------------------------
+ AGGREGATE
+----------------------------------------------------------------------------------------------------
+ Total turns      : 3880918   (successful 3880918, 100.00%)
+ Completion tokens: 295127496
+ (latencies in ms; per-stage percentiles above are the meaningful view for a step test)
+----------------------------------------------------------------------------------------------------
+ GENERATOR HEALTH (is the load tester itself the bottleneck?)
+----------------------------------------------------------------------------------------------------
+ FD limit (this host) : 1048576
+ JSONL records dropped: 0 
+ Generator-side errors: none (port/FD exhaustion not observed → results reflect the SERVER, not the generator)
+----------------------------------------------------------------------------------------------------
+ THRESHOLDS
+----------------------------------------------------------------------------------------------------
+error rate <= 2.00%
+   stage 1 (c50): PASS
+   stage 2 (c100): PASS
+   stage 3 (c200): PASS
+   stage 4 (c400): PASS
+   stage 5 (c800): PASS
+   stage 6 (c1200): PASS
+   stage 7 (c1600): PASS
+ OVERALL: PASS
+====================================================================================================
+report : /var/log/perf-bench/kong-128-nonstream/kong/report-20260627T173902Z.txt
+summary: /var/log/perf-bench/kong-128-nonstream/kong/summary-20260627T173902Z.json
+csv    : /var/log/perf-bench/kong-128-nonstream/kong/report-20260627T173902Z.csv
+prom   : /var/log/perf-bench/kong-128-nonstream/kong/metrics-20260627T173902Z.prom

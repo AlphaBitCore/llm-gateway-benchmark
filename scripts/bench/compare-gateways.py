@@ -89,19 +89,28 @@ def load(run_dir, name):
     stages = d.get("stages", [])
     if not stages:
         return None
-    last = stages[-1]["total"]                                       # rig peak = last stage
-    maxs = max(stages, key=lambda s: s["total"]["throughput_rps"])   # true throughput ceiling
-    lat, ttft, itl = last["latency_ms"], last["ttft_ms"], last["inter_token_ms"]
     info = parse_name(name)
+    maxs = max(stages, key=lambda s: s["total"]["throughput_rps"])   # true throughput ceiling (knee)
+    # REPRESENTATIVE STAGE — the one the headline rps/latency/ttft come from. Non-streaming keeps
+    # saturating to the last (highest-concurrency) stage, so the last stage is its peak. Streaming
+    # throughput, by contrast, is NOISY at saturation: past the knee, per-stage SSE RPS bounces
+    # ~10-15% run-to-run (token-delivery timing / GC / scheduling), so taking the last stage made
+    # the report show large FAKE v1-vs-v2 variation while the knee (c100-c400) matched within <1%.
+    # So for streaming we report the MAX-throughput (knee) stage — stable + reproducible — and the
+    # last/saturated stage is no longer the headline. This makes the numbers stable across rounds.
+    rep_stage = maxs if info["prof"] == "stream" else stages[-1]
+    rep = rep_stage["total"]
+    lat, ttft, itl = rep["latency_ms"], rep["ttft_ms"], rep["inter_token_ms"]
     info.update(
-        rps=last["throughput_rps"],
-        tok_s=last.get("output_tokens_per_s", 0),
+        rps=rep["throughput_rps"],
+        tok_s=rep.get("output_tokens_per_s", 0),
         lat50=lat["P50"], lat95=lat["P95"], lat99=lat["P99"],
         ttft50=ttft["P50"], ttft95=ttft["P95"], ttft99=ttft["P99"],
         itl95=itl["P95"],
-        ok=100.0 * (1 - last.get("error_rate", 0)),
-        conc=stages[-1]["concurrency"],
+        ok=100.0 * (1 - rep.get("error_rate", 0)),
+        conc=rep_stage["concurrency"],
         max_rps=maxs["total"]["throughput_rps"], max_conc=maxs["concurrency"],
+        last_rps=stages[-1]["total"]["throughput_rps"], last_conc=stages[-1]["concurrency"],
         passed=d.get("pass", False),
         fd_ok=d.get("generator_health", {}).get("fd_limit", 0) >= (1 << 20),
     )
@@ -257,10 +266,12 @@ def emit_multi(run_list):
     short = lambda k: SHORT.get(k, k)
     o = ["# Gateway Benchmark — Cross-Gateway Comparison\n"]
     o.append(f"Source: `{RESULTS}` · gateways: {', '.join(order)} · same instance type, one shared mock "
-             "upstream, identical closed-loop stage ladders. **Peak = last (highest-concurrency) stage**; "
-             "both rounds (v1/v2) shown for run-to-run variance. Latency/TTFT/ITL in ms. The **vs litellm** "
-             "column expresses peak throughput as a multiple of litellm — the slowest gateway, used as the "
-             "baseline (1.0×).\n")
+             "upstream, identical closed-loop stage ladders. **Peak metric:** non-streaming = the last "
+             "(highest-concurrency) stage; **streaming = the max-throughput (knee) stage** — SSE throughput "
+             "is noisy at saturation, so the knee is the stable, reproducible number (the last stage bounces "
+             "~10-15% run-to-run while the knee matches within ~1%). Both rounds (v1/v2) shown for run-to-run "
+             "variance. Latency/TTFT/ITL in ms. The **vs litellm** column expresses peak throughput as a "
+             "multiple of litellm — the slowest gateway, used as the baseline (1.0×).\n")
     o.append(capabilities_md())
     PROF = {"nonstream": "non-streaming", "stream": "streaming"}
     for tier in ["128", "550", "12k"]:
@@ -346,10 +357,11 @@ def main():
     runs = {r["name"]: r for r in run_list}          # legacy keyed-by-name (used by the nexus section)
     nex = {nm: r for nm, r in runs.items() if r["gw"] == "nexus"}
 
-    # Cross-gateway report (all gateways, both rounds, straight from the JSON summaries) — the
-    # default when nexus hasn't been run yet. The detailed Nexus-vs-Bifrost analysis below kicks
-    # in automatically once nexus runs are present in the result set.
-    if not nex:
+    # Cross-gateway report (all gateways, both rounds, nexus split into hooks-off/on rows) is the
+    # DEFAULT — it's the deliverable. The legacy Nexus-vs-Bifrost deep-dive (hooks/audit-cost
+    # sections) expects bodies-off nexus runs, which this campaign doesn't produce (bodies are
+    # hardwired ON), so it's opt-in via NEXUS_DEEP=1 rather than auto-triggering on nexus presence.
+    if not nex or not os.environ.get("NEXUS_DEEP"):
         emit_multi(run_list)
         return
 
@@ -358,9 +370,10 @@ def main():
 
     o.append("# Nexus vs Bifrost — benchmark comparison\n")
     o.append(f"Source: `{RESULTS}` · {len(nex)} Nexus + {len(bif)} Bifrost runs · same instance "
-             "(c6i.4xlarge), shared mock, identical stage ladders. **Throughput/latency = peak "
-             "stage = the last (highest-concurrency) stage** (matches report.sh / the per-run "
-             "report.md). Resource peaks = max over the run's monitor/<gw>.csv samples.\n")
+             "(c6i.4xlarge), shared mock, identical stage ladders. **Peak stage:** non-streaming = the "
+             "last (highest-concurrency) stage; streaming = the max-throughput (knee) stage (SSE saturation "
+             "RPS is noisy run-to-run, so the knee is the stable number). Resource peaks = max over the "
+             "run's monitor/<gw>.csv samples.\n")
     o.append(capabilities_md())
 
     cols = ("| {label:<34} | {rps:>9} | {tok:>9} | {l50:>6} | {l95:>6} | {l99:>6} | "
