@@ -123,7 +123,42 @@ Ranking (peak RPS): nexus(h-off) 9,035 > kong 6,938 > nexus(h-on) 4,983 > portke
 ## Why each gateway performs as it does
 
 Grounded in each project's official docs + open-source code (see References). The benchmark is a
-thin routing workload (forward to one mock upstream), which rewards runtime/IO efficiency.
+thin routing workload (forward to one mock upstream), which rewards runtime/IO efficiency. The
+nexus notes below were checked against the nexus ai-gateway source, not inferred — see the
+"Methodology & fairness caveats" section for what the numbers do and do not measure.
+
+**nexus (Go) — fastest in this rig at its hooks-off baseline; the lead is real, with two honest
+caveats.** Nexus is the only gateway here that runs lossless full-body audit on every request AND
+has an optional inline content-scan axis, yet at hooks-off it still tops every tier. Verified in
+source (no benchmark/mock special-casing, no canned/cached responses, response cache off):
+(1) **Streaming is a true chunk-by-chunk SSE relay** — each upstream chunk is written and flushed
+immediately with hold-back off, no full-body buffering, so first-byte latency is ~one upstream read
++ flush; per-chunk allocation is minimized (pooled SSE scanner, `strings.Builder`).
+(2) **Audit is off the request path** — each request enqueues one event to a bounded in-heap queue
+→ NATS JetStream (spill loss-mode, never back-pressures), and full-body capture is a pooled memcpy
+*after* the client write; so the lossless-audit guarantee costs memory + disk IO, not request
+latency (the 12k bodies-on data point showed ~0% throughput cost, paid as host memory). (3) Go's
+goroutine/epoll model + a data-sized upstream keepalive pool. This is legitimate engineering, not a
+shortcut. **It is NOT "generating tokens faster"** — nothing here generates tokens (the mock echoes
+instantly); nexus simply has the lowest SSE-relay overhead, which an instant upstream rewards
+heavily (see caveats).
+
+**Why nexus hooks-on costs so much — and exactly what it measures.** hooks-off→hooks-on enables 5
+content hooks (PII scan, keyword block, content-safety — on BOTH request and response) whose ~423
+rules compile into Vectorscan automata matched in one SIMD pass per body per hook (not a per-rule
+loop). Per request that adds: a full-body Vectorscan prefilter over every byte; and, when content
+*can* match, gjson extraction of the scannable text (~21% CPU by the code's own note), a structured
+per-hook scan, RE2/Luhn precise validation, and body redaction. Streaming pays extra: it holds back
+and re-normalizes the cumulative stream at checkpoints, so it can no longer flush the first byte
+immediately — which is why hooks-on erases nexus's streaming-TTFT edge. The cost scales with body
+size (128→550→12k) and is heaviest on streaming (scan-as-you-stream vs once at the end). **Honest
+scope of the hooks-on number:** the benchmark payload is benign filler, so the prefilter abstains
+*before* the expensive extraction/redaction — every request still pays the full-body multi-pass
+Vectorscan (so all rules are evaluated), but the gjson-extract + structured-scan + redaction path is
+skipped. So hooks-on here is the **benign-traffic cost** (the production common case, since real
+traffic is overwhelmingly non-violating) and a **lower bound** for a rule-tripping workload, which
+would cost more. No other gateway in this set runs an equivalent inline content scan, so hooks-on is
+nexus doing work the others don't — the apples-to-apples cross-gateway row is hooks-off.
 
 **kong (OpenResty/Lua) — throughput leader.** Kong runs on nginx's master/worker C event loop
 (epoll, one worker per core, no thread-per-request, no GC), with request logic in LuaJIT
@@ -172,6 +207,33 @@ format translation, routing, callbacks), so one worker ≈ one core — matching
 ~1.1–1.5k RPS/instance. At saturation, requests **queue in the event loop** (ok% stays ~100%), so
 TTFT balloons to multiple seconds rather than erroring. Scaling needs more worker *processes*
 (horizontal) — the standard GIL workaround.
+
+## Methodology & fairness caveats
+
+These apply equally to every gateway; read the numbers through them.
+
+- **The upstream is a trivial instant echo (shared by all gateways).** The mock returns immediately
+  and, for streaming, emits all token chunks back-to-back with **no inter-token delay** (rig-wide
+  default; no `MOCK_STREAM_DELAY_MS` set). So every figure isolates *gateway overhead* against a
+  zero-latency upstream — which is the point of a gateway benchmark and is identical for all. Two
+  consequences: (a) **streaming TTFT/ITL measure SSE-relay overhead, not token cadence** — ITL≈0 for
+  everyone because the upstream doesn't pace tokens; the streaming ranking reflects how cheaply a
+  gateway forwards chunks, not generation speed. With a paced upstream every gateway's streaming TTFT
+  would rise toward the pacing delay and the gaps would compress. (b) For the same reason, streaming
+  throughput ≈ non-streaming. The streaming RANKING is meaningful (relay efficiency); the absolute
+  "fast" TTFT values are an artifact of the unpaced mock, not any one gateway.
+- **Apples-to-apples = each gateway's bare row.** nexus carries lossless full-body audit always-on
+  (compare cross-gateway on **hooks-off**); nexus **hooks-on** and **tensorzero observability-on**
+  are each doing real work the bare proxies don't, so those rows are feature-cost rows, not
+  like-for-like. kong here runs file-log audit + request-count rate-limiting (no content scan; its
+  scanner is enterprise-only); bifrost runs logging-on; litellm/portkey run bare.
+- **hooks-on is the benign-traffic path** (see the nexus note): every request pays the full-body
+  Vectorscan, but benign content abstains before extraction/redaction — a realistic lower bound, not
+  the worst-case match+redact cost.
+- **Peak = knee for streaming, last stage for non-streaming** (see the header) — streaming
+  saturation RPS is noisy run-to-run; the knee is the stable number.
+- Vendor self-benchmarks below come from each project's own setups and are **not** directly
+  comparable to this rig — cited for mechanism, not head-to-head figures.
 
 ## References
 
