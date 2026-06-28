@@ -218,6 +218,16 @@ content that actually matched rules would cost more. So hooks-on here is a benig
 lower bound), which is realistic since production traffic is overwhelmingly non-violating. No other
 gateway here runs an equivalent inline scan — hooks-on is extra work, not a like-for-like row.
 
+**nexus throughput (and its lead) declines as prompt size grows — honestly, by design.** At 128
+tokens nexus(hooks-off) leads the field by a wide margin; by the 12k tier its margin narrows sharply
+(e.g. 128 non-streaming ~78% over kong vs ~21% at 12k). Two causes, both deliberate: (1) the audit
+persists larger request+response bodies (more bytes to spool / PG-WAL / store as the body grows), and
+(2) with hooks-on the Vectorscan content scan is linear in body size, so a 12k body costs far more to
+scan than a 128 one. The nexus team's position is that this is the **expected, worth-paying cost of
+durable audit + inline compliance** at scale — not a regression — and the rig shows exactly what that
+cost is so a reader can decide for their own workload. (Reader's note: this is the team's framing of a
+real tradeoff, stated as such.)
+
 **kong (OpenResty/Lua).** nginx master/worker C event loop (epoll, worker-per-core, no
 thread-per-request); the C core is not garbage-collected, though request logic runs in LuaJIT, which
 has its own incremental GC. OpenResty cosockets + upstream keepalive pooling. In this rig kong ran
