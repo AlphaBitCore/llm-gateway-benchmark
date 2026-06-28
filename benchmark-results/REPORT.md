@@ -1,6 +1,62 @@
 # Gateway Benchmark — Cross-Gateway Comparison
 
-Source: `benchmark-results` · gateways: nexus, kong, bifrost, tensorzero, portkey, litellm · same instance type, one shared mock upstream, identical closed-loop stage ladders. **Peak metric:** non-streaming = the last (highest-concurrency) stage; **streaming = the max-throughput (knee) stage** — SSE throughput is noisy at saturation, so the knee is the stable, reproducible number (the last stage bounces ~10-15% run-to-run while the knee matches within ~1%). Both rounds (v1/v2) shown for run-to-run variance. Latency/TTFT/ITL in ms. The **vs litellm** column expresses peak throughput as a multiple of litellm — the slowest gateway, used as the baseline (1.0×).
+Source: `benchmark-results` · gateways: nexus, kong, bifrost, tensorzero, portkey, litellm · two rounds (v1/v2) · latency/TTFT/ITL in ms. **Read the Disclosure and "How to read these numbers" below before the tables** — they define the peak metric (non-streaming = last stage; streaming = knee), the `vs litellm` baseline, and why the streaming TTFT figures measure relay overhead, not token cadence.
+
+## Disclosure (read first)
+
+This benchmark rig, the shared mock upstream, the load generator, and this report's generator are
+built and operated by the **nexus** team; **nexus is one of the gateways under test**. This report is
+published together with the full rig (github.com/AlphaBitCore): the CloudFormation templates, the
+Ansible roles that install/tune every gateway (`ansible/roles/<gateway>`), the load profiles, and the
+raw per-stage results (`v1/`, `v2/`) are all in the repo, so anyone can **fully reproduce or contest**
+these numbers — `./deploy.sh` (CloudFormation) → `ansible-playbook site.yml` → `scripts/bench/run-campaign.sh`.
+nexus was benchmarked in a separate session on the same rig and instance type as the other gateways.
+
+## Test environment
+
+- **Compute:** one AWS `c6i.4xlarge` (16 vCPU) per gateway, Amazon Linux 2023; plus one shared
+  mock-provider box and one load-generator box, same subnet/AZ, `us-east-1`.
+- **Storage:** identical `gp3` root volume on every box, reconciled to **1000 MiB/s** — the same for
+  all gateways. High disk-write IO on audit-carrying gateways (nexus spill+WAL, kong file-log) is the
+  expected cost of durable logging under load, not a hardware asymmetry; the volume spec is identical.
+- **Upstream:** a mock provider returning an OpenAI-format **echo**. It responds instantly and, for
+  streaming, emits all token chunks back-to-back with **no inter-token delay**.
+- **Scaling:** every gateway was run across all cores where the product supports it (litellm uvicorn
+  workers = vCPUs; portkey PM2 cluster = one worker per vCPU; kong nginx workers = auto; etc.).
+- **Load:** the project's Go load generator, closed-loop (fixed concurrency per stage), 15 s warmup
+  excluded. **Two rounds per cell (v1/v2)** — n=2 is indicative, not statistically powered.
+
+## How to read these numbers (important — applies to every gateway)
+
+- **Streaming TTFT/ITL measure gateway relay overhead, NOT token cadence.** Because the mock does not
+  pace tokens, ITL≈0 for every gateway and streaming TTFT (single-digit-to-tens of ms) reflects only
+  how fast a gateway forwards the first chunk — not user-perceived latency. Against a real (slow)
+  model these gaps compress sharply and the ranking can change. Streaming RPS likewise ≈ non-streaming
+  for the same reason. The streaming *ranking* (relay efficiency) is meaningful; the absolute "fast"
+  streaming TTFT values are an artifact of the unpaced mock.
+- **No row is a truly bare proxy across gateways.** Each runs its own real work: nexus = routing +
+  virtual-key auth + quota + **asynchronous off-path** audit; bifrost = PG logging; tensorzero =
+  ClickHouse observability; kong = file-log + rate-limiting; litellm/portkey = closest to bare. A
+  large part of why nexus's hot-path number stays high is that its audit is async/off-path, whereas
+  some competitors' logging sits nearer the request path. So cross-gateway throughput reflects these
+  **architectural choices**, not a "same work" test; "hooks-off" is nexus's minimal-feature row, not a
+  bare proxy.
+- **Peak metric differs by profile** (to be reproducible, not to flatter): non-streaming = the last
+  (saturated) stage; streaming = the max-throughput (knee) stage, because streaming saturation RPS is
+  noisy run-to-run (~10–15%) while the knee is stable (~1%). Consequence: each streaming row's latency
+  columns are measured at that gateway's **own knee concurrency** (which differs per gateway), so do
+  not compare streaming latencies cross-profile against the non-streaming (saturated) latencies.
+- **`vs litellm`** multiples use the **slowest** gateway as the 1.0× baseline, so they are
+  upper-bound-flattering and shrink against any faster baseline; absolute RPS is in the tables.
+- **nexus appears as two rows** (hooks-off / hooks-on) only because it is the one gateway with a free
+  content-scan axis to sweep — a presentation asymmetry, not extra credit.
+
+## Glossary
+
+RPS = requests/sec at the peak stage · TTFT = time to first response byte (≈first token) · ITL =
+inter-token latency · p50/p99 = latency percentiles (ms) · knee = the max-throughput stage ·
+hooks-off/on = nexus content scanning disabled/enabled · bodies-on = nexus capturing full
+request+response bodies in the audit.
 
 ## What each gateway has enabled (feature parity)
 
@@ -17,15 +73,19 @@ capability lists.
 | **portkey** | portkey proxy | none (no DB, cache off) | none | none | none |
 | **tensorzero** | tensorzero proxy | **observability ON** (full inference rows → ClickHouse) | none | none | ClickHouse |
 
-**Nexus is swept on a content-scan axis** (the only gateway with a free one), so both the bare and
-the scanning number are shown: **nexus hooks-off vs hooks-on**. For a bare cross-gateway comparison
-use the `nexus hooks-off` row (apples-to-apples); the `hooks-on` row is the cost of inline content
-inspection. **Honest asymmetries (not hidden):** nexus audit is lossless + full-body and its hooks
-scan BOTH request and response and REDACT. kong's file-log is best-effort, and kong has NO content
-scanning at all — ai-prompt-guard is AI Enterprise in the free build, so there is no free,
-reproducible nexus-hooks analogue (kong's free real-work set is routing + audit + request counting).
-tensorzero ran observability-ON while bifrost/litellm/portkey ran essentially bare. Treat each
-`*-on`/observability figure as that gateway's own feature cost, not a like-for-like across vendors.
+**nexus is the only gateway with a free content-scan axis to sweep**, so both its rows are shown:
+**hooks-off vs hooks-on**. Use the `hooks-off` row for cross-gateway comparison (it is nexus's
+minimal-feature row — still routing + virtual-key auth + quota + async audit, not a bare proxy); the
+`hooks-on` row is the added cost of inline content inspection.
+
+**Asymmetries to keep in mind (none hidden):** the feature each gateway runs differs in KIND and in
+where it sits relative to the request path. nexus audit is lossless + full-body but **asynchronous
+and off the request path**, so it costs little hot-path latency; bifrost's PG logging and tensorzero's
+ClickHouse observability sit nearer the hot path and cost more there. kong runs best-effort file-log
+(not durable) + request-count rate-limiting and has no content scanning (its scanner is enterprise-
+only — not tested). litellm/portkey are closest to bare. So a `*-on`/observability figure is that
+gateway's own feature cost; the cross-gateway numbers reflect these architectural choices, not a
+"same work" comparison.
 
 
 ## 128-token non-streaming
@@ -114,126 +174,80 @@ Ranking (peak RPS): nexus(h-off) 9,035 > kong 6,938 > nexus(h-on) 4,983 > portke
 
 ## Notes & fairness
 
-- **tensorzero @ 12k non-streaming is unstable** (low ok% and/or multi-second p99 tail), consistent with its observability (synchronous ClickHouse writes) choking on ~50 KB bodies. tensorzero ran with observability ON; the others did not — a documented caveat.
-- **litellm** is a Python proxy (far lower throughput by design); its high latency at peak is queueing at saturation, not errors.
-- **nexus** appears as two rows per tier — **hooks-off** (lossless full request/response audit, no content scanning) and **hooks-on** (audit + content/compliance scanning of the request and response); both run with body capture ON. The other gateways run essentially bare (best-effort or no audit), so hooks-off is the apples-to-apples row.
+- **tensorzero @ 12k non-streaming is unstable** (low ok% and/or multi-second p99 tail), consistent with ClickHouse ingest of ~50 KB inference rows becoming the bottleneck at that body size (inferred). tensorzero ran observability ON with async batched writes (bounded: flush 500 ms / 1000 rows) — not synchronous, not the unbounded default; the others ran no equivalent observability sink — a documented caveat.
+- **litellm** is a Python proxy (far lower throughput by design, run with workers = vCPUs); its high latency at peak is event-loop queueing at saturation, not errors.
+- **nexus** appears as two rows per tier — **hooks-off** (its minimal-feature row: routing + virtual-key auth + quota + async off-path full-body audit, no content scanning) and **hooks-on** (adds inline content/compliance scanning of request and response); both with body capture ON. Use hooks-off for cross-gateway comparison, remembering it is not a bare proxy and nexus's audit is async/off-path (see "How to read these numbers").
 - **kong** runs ai-proxy + file-log audit + rate-limiting (request counting), but has NO content scanning — ai-prompt-guard is AI Enterprise in the free build, so kong has no hooks-off/on equivalent (single row per tier).
 - **⭐️** = best (highest peak RPS among runs that held ≥99.5% ok). **vs litellm** = peak RPS as a multiple of litellm (baseline 1.0×).
 
 ## Why each gateway performs as it does
 
-Grounded in each project's official docs + open-source code (see References). The benchmark is a
-thin routing workload (forward to one mock upstream), which rewards runtime/IO efficiency. The
-nexus notes below were checked against the nexus ai-gateway source, not inferred — see the
-"Methodology & fairness caveats" section for what the numbers do and do not measure.
+nexus mechanisms were checked against the nexus ai-gateway source; **competitor mechanisms are
+inferred from each project's public docs/code (labelled "inferred"), not verified in their source.**
+The workload is thin routing to one instant mock upstream, which rewards runtime/IO efficiency and
+suppresses anything (real-model latency, cross-provider schema translation) that would otherwise
+dominate — see "How to read these numbers" at the top.
 
-**nexus (Go) — fastest in this rig at its hooks-off baseline; the lead is real, with two honest
-caveats.** Nexus is the only gateway here that runs lossless full-body audit on every request AND
-has an optional inline content-scan axis, yet at hooks-off it still tops every tier. Verified in
+**nexus (Go) — highest peak RPS here, at its hooks-off configuration.** hooks-off is not a bare
+proxy: it runs routing + OpenAI-schema handling + virtual-key auth + quota accounting + lossless
+full-body audit. It leads because the per-request hot path is kept cheap by design, verified in
 source (no benchmark/mock special-casing, no canned/cached responses, response cache off):
-(1) **Streaming is a true chunk-by-chunk SSE relay** — each upstream chunk is written and flushed
-immediately with hold-back off, no full-body buffering, so first-byte latency is ~one upstream read
-+ flush; per-chunk allocation is minimized (pooled SSE scanner, `strings.Builder`).
-(2) **Audit is off the request path** — each request enqueues one event to a bounded in-heap queue
-→ NATS JetStream (spill loss-mode, never back-pressures), and full-body capture is a pooled memcpy
-*after* the client write; so the lossless-audit guarantee costs memory + disk IO, not request
-latency (the 12k bodies-on data point showed ~0% throughput cost, paid as host memory). (3) Go's
-goroutine/epoll model + a data-sized upstream keepalive pool. This is legitimate engineering, not a
-shortcut. **It is NOT "generating tokens faster"** — nothing here generates tokens (the mock echoes
-instantly); nexus simply has the lowest SSE-relay overhead, which an instant upstream rewards
-heavily (see caveats).
+(1) streaming is a true chunk-by-chunk SSE relay — each upstream chunk is written and flushed
+immediately (no full-body buffering), with pooled scanner/builder allocation; (2) **audit is
+asynchronous and off the request path** — one enqueue to a bounded in-heap queue → NATS JetStream
+(spill mode, never back-pressures), and full-body capture is a pooled copy *after* the client write,
+so durability is paid in memory + disk IO, not request latency (in our 12k full-capture run,
+throughput stayed within run-to-run variance of the no-capture run). This is an architecture choice,
+not a handicap nexus overcomes: its logging is off-path, where some competitors' logging sits nearer
+the hot path. **It is not "generating tokens faster"** — nothing generates tokens (the mock echoes
+instantly); nexus has the lowest SSE-relay overhead, which a zero-latency upstream rewards heavily.
+**Scope:** the rig exercises the OpenAI→OpenAI path; nexus's cross-provider spec translation (a
+legitimate real feature) was not exercised and would add some cost — but every gateway here forwards
+in OpenAI schema to the mock, so none pays translation, which keeps that comparison fair.
 
-**Why nexus hooks-on costs so much — and exactly what it measures.** hooks-off→hooks-on enables 5
-content hooks (PII scan, keyword block, content-safety — on BOTH request and response) whose ~423
-rules compile into Vectorscan automata matched in one SIMD pass per body per hook (not a per-rule
-loop). Per request that adds: a full-body Vectorscan prefilter over every byte; and, when content
-*can* match, gjson extraction of the scannable text (~21% CPU by the code's own note), a structured
-per-hook scan, RE2/Luhn precise validation, and body redaction. Streaming pays extra: it holds back
-and re-normalizes the cumulative stream at checkpoints, so it can no longer flush the first byte
-immediately — which is why hooks-on erases nexus's streaming-TTFT edge. The cost scales with body
-size (128→550→12k) and is heaviest on streaming (scan-as-you-stream vs once at the end). **Honest
-scope of the hooks-on number:** the benchmark payload is benign filler, so the prefilter abstains
-*before* the expensive extraction/redaction — every request still pays the full-body multi-pass
-Vectorscan (so all rules are evaluated), but the gjson-extract + structured-scan + redaction path is
-skipped. So hooks-on here is the **benign-traffic cost** (the production common case, since real
-traffic is overwhelmingly non-violating) and a **lower bound** for a rule-tripping workload, which
-would cost more. No other gateway in this set runs an equivalent inline content scan, so hooks-on is
-nexus doing work the others don't — the apples-to-apples cross-gateway row is hooks-off.
+**nexus hooks-on — the cost of inline content scanning.** Enabling the 5 content hooks (PII /
+keyword / content-safety, on request AND response) drops RPS sharply: ~423 rules compile into
+Vectorscan automata (one SIMD pass per body per hook, not a per-rule loop), so every request runs a
+full-body scan over all rules; streaming additionally holds back and re-normalizes the stream at
+checkpoints, which erases nexus's streaming-TTFT edge. Cost grows with body size and is heaviest on
+streaming. **Scope:** the benchmark payload is benign, so the prescan finds nothing and abstains
+before the heavier extraction/redaction — every request still runs the full-body Vectorscan, but
+content that actually matched rules would cost more. So hooks-on here is a benign-traffic figure (a
+lower bound), which is realistic since production traffic is overwhelmingly non-violating. No other
+gateway here runs an equivalent inline scan — hooks-on is extra work, not a like-for-like row.
 
-**kong (OpenResty/Lua) — throughput leader.** Kong runs on nginx's master/worker C event loop
-(epoll, one worker per core, no thread-per-request, no GC), with request logic in LuaJIT
-(JIT-compiled to near-C). Network I/O uses OpenResty cosockets woven directly into nginx's event
-loop, with upstream keepalive pooling, and SSE is streamed through `body_filter` without buffering
-— hence the lowest TTFT. **Config in THIS rig (not a bare proxy):** ai-proxy routing + OpenAI-schema
-normalization, **file-log** per-request audit, and **rate-limiting** per-request request counting
-(local in-memory counters, limit set astronomically high so it never throttles — the token-based
-ai-rate-limiting-advanced is enterprise-only in the free build). **No content scanning:**
-ai-prompt-guard is AI Enterprise in this free ai-gateway build (runs only in an unlicensed warn
-mode that can hard-block under load), so there is no free, reproducible analogue of nexus's content
-hooks — kong has no hooks-off/on axis. **Honest caveat (kong is LIGHTER than nexus on the real-work
-axes):** kong's file-log audit is best-effort/buffered (not durable/lossless like nexus's
-spill-backed pipeline), and kong does no inline content inspection at all, whereas nexus hooks-on
-scans request+response with Vectorscan and rewrites the body. So kong's headline RPS reflects
-routing + best-effort audit + request counting only.
+**kong (OpenResty/Lua).** nginx master/worker C event loop (epoll, worker-per-core, no
+thread-per-request); the C core is not garbage-collected, though request logic runs in LuaJIT, which
+has its own incremental GC. OpenResty cosockets + upstream keepalive pooling. In this rig kong ran
+ai-proxy routing + OpenAI-schema normalization + file-log per-request audit + the free `rate-limiting`
+plugin (local request counting, limit set so high it never throttles). Content scanning was NOT
+enabled — ai-prompt-guard requires Kong AI Enterprise — so kong has no hooks-off/on axis and we make
+no claim about that feature. kong's file-log audit is best-effort/buffered (not durable/lossless), so
+on the audit axis it does less durable work than nexus.
 
-**bifrost (Go) — fast non-streaming, weaker streaming.** Go's goroutine-per-connection over an epoll
-netpoller multiplexes short request/forward/response bursts cheaply across cores → non-streaming
-throughput competitive with Kong. It uses fasthttp + a channel-based provider queue + pre-spawned
-worker pool + `sync.Pool` object reuse. Streaming is the weak spot (~1.2–3.6k RPS, TTFT 200–600 ms):
-each SSE chunk needs an explicit `http.Flusher` flush plus channel hops, the `sync.Pool` reuse helps
-little on a connection held open for the whole generation, and thousands of long-lived streams create
-resident goroutines + continuous small-object allocation, so Go's GC-assist steals handler CPU and
-inflates tail latency. Their published "<100 µs overhead" benchmark is mocked, **non-streaming,
-small-body only** — it does not cover the streaming path.
+**bifrost (Go).** Goroutine-per-connection over an epoll netpoller; non-streaming throughput is
+competitive with kong. Streaming is weaker (knee ~1.3–3.6k RPS; streaming TTFT runs from tens of ms
+at the knee to ~1.3 s at the 128-stream saturation tail): each SSE chunk needs an explicit flush plus
+channel hops, and many long-lived streams add resident goroutines + allocation, so Go's GC-assist can
+steal handler CPU and inflate tails (inferred). Ran with PG logging on.
 
-**tensorzero (Rust) — lowest TTFT, but observability sinks the 12k tier.** Rust on Tokio/Axum has no
-GC, so tails stay flat and streaming TTFT is the best of the field (6–26 ms). The 12.5k non-streaming
-instability traces to its **observability write path**: TensorZero logs full request+response rows to
-ClickHouse; by default the batching queue is **unbounded in memory**, so at ~50 KB bodies ClickHouse
-ingest becomes the bottleneck and rows pile up → memory pressure and multi-second stalls (our 120 s
-p99 tail); with a bounded queue the full-queue path drops rows and errors (our ~41% failure round).
-Their headline "sub-1 ms p99 at 10k QPS" benchmark explicitly **disabled observability** and used a
-tiny body. We ran it **observability-ON** while the other gateways ran bare — a documented caveat.
+**tensorzero (Rust).** Tokio/Axum, no GC; streaming TTFT is among the lowest (knee p50 ~5 ms, p95
+~10–19 ms). It ran with **observability ON and async batched writes (bounded: flush 500 ms / 1000
+rows)** — not synchronous, not the unbounded default. Even so, the 12k non-streaming tier degraded
+(one round 58% ok, the other 0 RPS / multi-second p99), consistent with ClickHouse ingest of ~50 KB
+inference rows becoming the bottleneck at that body size (inferred). This is the cost of
+full-inference-row observability at large bodies; no other gateway here ran an equivalent
+observability sink.
 
-**portkey (Node) — solid mid-tier.** Node/V8/libuv on the Hono framework: V8's JIT makes hot JS
-near-native (well ahead of Python), but a Node process is a **single-threaded event loop** with
-heavier JS object/JSON handling and GC jitter, and the gateway ships **no built-in
-clustering/worker_threads** — so one process uses ~one core. On a multi-core box that single-loop
-ceiling is the most likely reason it caps around 1/3 of Kong/Bifrost.
+**portkey (Node).** V8/libuv on Hono. In this rig portkey ran under **PM2 cluster mode, one worker
+per vCPU** (all cores) — it was not single-core-bound here. It still caps around ~1/3–1/2 of
+kong/bifrost, consistent with per-worker JS/JSON + GC overhead and shared-socket accept (hypothesis;
+per-core utilization not measured).
 
-**litellm (Python) — slowest, by language.** LiteLLM Proxy is FastAPI + Uvicorn (async). Async IO
-overlaps upstream calls, but **CPython's GIL serializes the per-request CPU work** (JSON parse,
-format translation, routing, callbacks), so one worker ≈ one core — matching their own published
-~1.1–1.5k RPS/instance. At saturation, requests **queue in the event loop** (ok% stays ~100%), so
-TTFT balloons to multiple seconds rather than erroring. Scaling needs more worker *processes*
-(horizontal) — the standard GIL workaround.
-
-## Methodology & fairness caveats
-
-These apply equally to every gateway; read the numbers through them.
-
-- **The upstream is a trivial instant echo (shared by all gateways).** The mock returns immediately
-  and, for streaming, emits all token chunks back-to-back with **no inter-token delay** (rig-wide
-  default; no `MOCK_STREAM_DELAY_MS` set). So every figure isolates *gateway overhead* against a
-  zero-latency upstream — which is the point of a gateway benchmark and is identical for all. Two
-  consequences: (a) **streaming TTFT/ITL measure SSE-relay overhead, not token cadence** — ITL≈0 for
-  everyone because the upstream doesn't pace tokens; the streaming ranking reflects how cheaply a
-  gateway forwards chunks, not generation speed. With a paced upstream every gateway's streaming TTFT
-  would rise toward the pacing delay and the gaps would compress. (b) For the same reason, streaming
-  throughput ≈ non-streaming. The streaming RANKING is meaningful (relay efficiency); the absolute
-  "fast" TTFT values are an artifact of the unpaced mock, not any one gateway.
-- **Apples-to-apples = each gateway's bare row.** nexus carries lossless full-body audit always-on
-  (compare cross-gateway on **hooks-off**); nexus **hooks-on** and **tensorzero observability-on**
-  are each doing real work the bare proxies don't, so those rows are feature-cost rows, not
-  like-for-like. kong here runs file-log audit + request-count rate-limiting (no content scan; its
-  scanner is enterprise-only); bifrost runs logging-on; litellm/portkey run bare.
-- **hooks-on is the benign-traffic path** (see the nexus note): every request pays the full-body
-  Vectorscan, but benign content abstains before extraction/redaction — a realistic lower bound, not
-  the worst-case match+redact cost.
-- **Peak = knee for streaming, last stage for non-streaming** (see the header) — streaming
-  saturation RPS is noisy run-to-run; the knee is the stable number.
-- Vendor self-benchmarks below come from each project's own setups and are **not** directly
-  comparable to this rig — cited for mechanism, not head-to-head figures.
+**litellm (Python).** FastAPI + Uvicorn, run with **workers = vCPUs** (multi-process). CPython's GIL
+serializes each worker's per-request CPU; even multi-worker, the per-box ceiling is ~1.5k RPS,
+matching the vendor's published per-instance figures. At saturation requests queue in the event loop
+(ok% stays ~100%, TTFT grows) rather than erroring. Further scaling is horizontal (more boxes).
 
 ## References
 
