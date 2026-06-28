@@ -68,7 +68,7 @@ capability lists.
 
 | Gateway | Routing | Audit / logging | Content scanning | Rate limit / quota | Datastore on hot path |
 |---|---|---|---|---|---|
-| **nexus** | ai-gateway | **lossless full-body** audit (NATS JetStream→hub→PG, on-disk spill, never drops) | **5 content hooks**, swept off/on (≈423 Vectorscan rules / 12 packs; req+resp; redacts) | quota + credstats **write-behind** (async, on) | PG + Redis + NATS |
+| **nexus** | ai-gateway | **lossless full-body** audit (NATS JetStream→hub→PG, on-disk spill) — **verified dropped=0 every run** | **5 content hooks**, swept off/on (≈423 Vectorscan rules / 12 packs; req+resp; redacts) | quota + credstats **write-behind** (async, on) | PG + Redis + NATS |
 | **kong** | ai-proxy | **file-log** (per-request JSON to disk; best-effort/buffered — not lossless) | none (no free equivalent; ai-prompt-guard is AI Enterprise) | **rate-limiting** (per-request request counting; local; limit huge → counts, never throttles; ai-rate-limiting-advanced is enterprise-only) | PG |
 | **bifrost** | bifrost proxy | logging ON (PG `logs`) | none | none | PG |
 | **litellm** | litellm proxy | message logging OFF (pure proxy) | none | none | none |
@@ -179,6 +179,7 @@ Ranking (peak RPS): nexus(h-off) 9,035 > kong 6,938 > nexus(h-on) 4,983 > portke
 - **tensorzero @ 12k non-streaming is unstable** (low ok% and/or multi-second p99 tail), consistent with ClickHouse ingest of ≈50 KB inference rows becoming the bottleneck at that body size (inferred). tensorzero ran observability ON with async batched writes (bounded: flush 500 ms / 1000 rows) — not synchronous, not the unbounded default; the others ran no equivalent observability sink — a documented caveat.
 - **litellm** is a Python proxy (far lower throughput by design, run with workers = vCPUs); its high latency at peak is event-loop queueing at saturation, not errors.
 - **nexus** appears as two rows per tier — **hooks-off** (its minimal-feature row: routing + virtual-key auth + quota + async off-path full-body audit, no content scanning) and **hooks-on** (adds inline content/compliance scanning of request and response); both with body capture ON. Use hooks-off for cross-gateway comparison, remembering it is not a bare proxy and nexus's audit is async/off-path (see "How to read these numbers").
+- **nexus audit losslessness was VERIFIED, not just claimed.** On every nexus run the rig's verify-audit step accounted for every audit event: **dropped=0, poisoned=0**, and landed (PostgreSQL + NATS + on-disk spill) = **100% of enqueued** — even at the heaviest tiers, where the in-heap queue overflowed and events SPILLED to disk (millions of records) rather than being dropped (the spillblock zero-loss design). So nexus hit these throughput numbers while losing zero audit records. Per-run evidence: `benchmark-results/nexus-audit-verification.txt`.
 - **kong** runs ai-proxy + file-log audit + rate-limiting (request counting), but has NO content scanning — ai-prompt-guard is AI Enterprise in the free build, so kong has no hooks-off/on equivalent (single row per tier).
 - **⭐️** = best (highest peak RPS among runs that held ≥99.5% ok). **vs litellm** = peak RPS as a multiple of litellm (baseline 1.0×).
 

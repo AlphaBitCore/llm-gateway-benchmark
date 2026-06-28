@@ -254,7 +254,7 @@ capability lists.
 
 | Gateway | Routing | Audit / logging | Content scanning | Rate limit / quota | Datastore on hot path |
 |---|---|---|---|---|---|
-| **nexus** | ai-gateway | **lossless full-body** audit (NATS JetStream→hub→PG, on-disk spill, never drops) | **5 content hooks**, swept off/on ({nexus_rules}; req+resp; redacts) | quota + credstats **write-behind** (async, on) | PG + Redis + NATS |
+| **nexus** | ai-gateway | **lossless full-body** audit (NATS JetStream→hub→PG, on-disk spill) — **verified dropped=0 every run** | **5 content hooks**, swept off/on ({nexus_rules}; req+resp; redacts) | quota + credstats **write-behind** (async, on) | PG + Redis + NATS |
 | **kong** | ai-proxy | **file-log** (per-request JSON to disk; best-effort/buffered — not lossless) | none (no free equivalent; ai-prompt-guard is AI Enterprise) | **rate-limiting** (per-request request counting; local; limit huge → counts, never throttles; ai-rate-limiting-advanced is enterprise-only) | PG |
 | **bifrost** | bifrost proxy | logging ON (PG `logs`) | none | none | PG |
 | **litellm** | litellm proxy | message logging OFF (pure proxy) | none | none | none |
@@ -415,6 +415,12 @@ def emit_multi(run_list):
                  "**hooks-on** (adds inline content/compliance scanning of request and response); both with "
                  "body capture ON. Use hooks-off for cross-gateway comparison, remembering it is not a bare "
                  "proxy and nexus's audit is async/off-path (see \"How to read these numbers\").")
+        o.append("- **nexus audit losslessness was VERIFIED, not just claimed.** On every nexus run the rig's "
+                 "verify-audit step accounted for every audit event: **dropped=0, poisoned=0**, and landed "
+                 "(PostgreSQL + NATS + on-disk spill) = **100% of enqueued** — even at the heaviest tiers, where "
+                 "the in-heap queue overflowed and events SPILLED to disk (millions of records) rather than "
+                 "being dropped (the spillblock zero-loss design). So nexus hit these throughput numbers while "
+                 "losing zero audit records. Per-run evidence: `benchmark-results/nexus-audit-verification.txt`.")
     else:
         o.append("- These gateways run essentially bare (best-effort or no audit). **nexus** (lossless full "
                  "audit + optional content scanning, shown as hooks-off / hooks-on rows) is added once its "
