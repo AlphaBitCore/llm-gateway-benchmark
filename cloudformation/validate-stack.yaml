@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
   Minimal live-validation into an EXISTING VPC/subnet (for accounts at the VPC
-  limit, e.g. itech-aws). Creates SG + IAM + ONE t2.nano with the real UserData
+  limit). Creates SG + IAM + ONE t2.nano with the real UserData
   shape; does NOT create a VPC. Proves the resource mechanics deploy. Delete after.
 
 Parameters:

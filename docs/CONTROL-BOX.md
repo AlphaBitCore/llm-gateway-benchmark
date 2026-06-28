@@ -13,9 +13,10 @@ It is **not** under test and never runs a gateway, so it stays small and uses pl
 | IAM | dedicated **`ControlRole`** (SSM + EC2/CFN reads + start/stop/modify-volume + ssm:SendCommand), attached ONLY to this box — the gateway/mock/loadtest boxes keep their minimal SSM-only role |
 | Toggle | `DeployControl` (**default `true`**); part of the stack, so `down.sh` removes it |
 
-It is a CloudFormation resource in `cloudformation/perf-matrix-stack.yaml`. (An older
-non-CFN helper, `scripts/spin-control-box.sh`, launches an out-of-stack box via
-`run-instances`; the CFN path here is preferred — it's tracked and torn down with the stack.)
+It is a CloudFormation resource in `cloudformation/perf-matrix-stack.yaml`, so it is tracked
+and torn down with the stack. (Alternatively, `scripts/spin-control-box.sh` launches a
+standalone out-of-stack box via `run-instances` — use it to add a control box to a rig
+deployed with `DeployControl=false`.)
 
 ## Bring it up
 

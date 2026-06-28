@@ -20,7 +20,7 @@ for the quickstart.
 ## Repo structure
 
 ```
-cloudformation/   perf-matrix-stack.yaml (8 boxes, SG, IAM) · network-stack · validate-stack
+cloudformation/   perf-matrix-stack.yaml (8 benchmark boxes + optional control box, SG, IAM) · network-stack · validate-stack
 ansible/          site.yml + group_vars + roles/: common · datastore · mock · loadtest
                   · 6 gateway roles (nexus/bifrost/litellm/kong/portkey/tensorzero)
 deploy.sh · down.sh   (repo root: bring up / tear down)

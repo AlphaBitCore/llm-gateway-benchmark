@@ -198,8 +198,9 @@ inventory. Pick one:
 - **Your laptop** — works too, but every SSH crosses the internet (public IPs).
 - **The loadtest box itself** — the suite is also copied to `/opt/perf/scripts/bench/`.
 
-**Create the control box (reproducible — lands in the rig's subnet/SG, discovered from
-CloudFormation, nothing hardcoded):**
+**The control box deploys with the stack by default (`DeployControl=true`).** To add one to a
+rig that doesn't have it (reproducible — lands in the rig's subnet/SG, discovered from
+CloudFormation, nothing hardcoded):
 ```bash
 scripts/spin-control-box.sh           # reads STACK/REGION/KEY_NAME from deploy.env; idempotent
 ```
@@ -207,7 +208,7 @@ It boots with git + ansible-core. Then, one-time ON the control box (the script 
 ```bash
 # bring the rig's private key over (used to SSH the gateway boxes):
 scp -i ~/.ssh/<key>.pem ~/.ssh/<key>.pem ec2-user@<control-public-ip>:~/.ssh/   # then chmod 600
-git clone <repo-url> llm-gateway-benchmark && cd llm-gateway-benchmark
+git clone git@github.com:AlphaBitCore/llm-gateway-benchmark.git llm-gateway-benchmark && cd llm-gateway-benchmark
 ansible-galaxy collection install -r ansible/requirements.yml   # AL2023-compatible, pinned
 aws configure                                                   # creds to read the stack
 scripts/gen-inventory.sh <stack> ~/.ssh/<key>.pem <region>      # auto-writes private IPs in-VPC
@@ -731,14 +732,18 @@ not per-run knobs):
 
 | variable | default | what it controls |
 |----------|---------|------------------|
-| `nexus_audit_loss_mode` | `spill` | audit backpressure: `spill` (to disk spool, non-blocking) / `block` (100% durable, no drops) / `drop` |
-| `nexus_audit_codec` | `s2` | audit payload codec |
-| `nexus_audit_compress` | `1` | compress audit payloads |
-| `nexus_audit_spool_dir` | `/var/lib/nexus-audit-spool` | on-disk overflow spool |
-| `nexus_stream_max_bytes` | `8GB` | NATS event-stream cap (wedge guard) |
-| `nexus_cgo_scan_limit` | `auto` | Vectorscan scan sizing |
+| `nexus_gomemlimit_pct` | `70` | ai-gateway GOMEMLIMIT as a % of box RAM (must be explicit on bare EC2) |
+| `nexus_upstream_max_idle_conns_per_host` | `2000` | gw→mock keepalive pool per host (avoids socket churn at high concurrency) |
+| `nexus_audit_max_queued_records` | `100000` | gateway in-heap audit queue depth (burst absorbed before drops) |
+| `nexus_audit_frame_max_bytes` | `262144` | audit publish frame size (256 KB) |
+| `nexus_audit_spool_dir` | `/var/lib/nexus/audit-spool` | on-disk audit spill spool |
+| `nexus_audit_spool_max_total_mb` | `51200` | on-disk spill buffer cap (50 GiB) |
 | `ports.<gw>` | per gateway | gateway listen ports (must match the SG) |
 | `pg_bench_db/user/password` | `gatewaybench`/`bench`/`benchpass` | standardized datastore creds |
+
+Audit loss-mode/codec/compression and Vectorscan scan-sizing are **not** set here — they
+ship as the gateway's code defaults (a stock deploy is zero perf-config). Override them via
+the gateway's own env only for an A/B baseline.
 
 ## Rules (do not break)
 

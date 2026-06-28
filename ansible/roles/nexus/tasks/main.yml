@@ -386,13 +386,10 @@
       NEXUS_HUB_URL=http://localhost:3060
       AI_GATEWAY_URL=http://localhost:{{ ports.nexus }}
       # (shared secrets live in /etc/nexus/secrets.env, generated below)
-      # --- tuning: most perf env is now a CODE DEFAULT in the gateway (and the default IS
-      # the rig's optimal), so it's dropped here — a stock deploy is zero perf-config. Removed
-      # (see docs/ENV-NOW-DEFAULTED.md): NEXUS_CGO_SCAN_LIMIT, AI_GATEWAY_AUDIT_LOSS_MODE,
-      # AI_GATEWAY_AUDIT_CODEC, NEXUS_LAZY_CANONICAL, NEXUS_AUDIT_WIRE, NEXUS_EVENTS_MAX_BYTES
-      # (auto = 15% RAM), NEXUS_QUOTA_WRITE_BEHIND, NEXUS_CREDSTATS_WRITE_BEHIND. GOMEMLIMIT stays
-      # explicit (drop-in above) — bare EC2 has no cgroup for the auto-set to read. (The audit queue
-      # AI_GATEWAY_AUDIT_MAX_QUEUED_RECORDS is NOT defaulted — set explicitly below.) ---
+      # --- tuning: most perf env ships as a CODE DEFAULT in the gateway (and the default IS
+      # the rig's optimal), so it is not set here — a stock deploy is zero perf-config. GOMEMLIMIT
+      # stays explicit (drop-in above) — bare EC2 has no cgroup for the auto-set to read. (The audit
+      # queue AI_GATEWAY_AUDIT_MAX_QUEUED_RECORDS is NOT defaulted — set explicitly below.) ---
       # Upstream (gw->mock) keepalive pool — right-sized from test data (peak total conns on the
       # box ~1800 at c1600; outbound share well under that → 2000 covers it). Explicit because
       # the code default per-host (500) can churn at c1600. See group_vars/all.yml.

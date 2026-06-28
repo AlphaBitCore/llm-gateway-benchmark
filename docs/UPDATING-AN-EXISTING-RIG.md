@@ -47,7 +47,7 @@ ansible-playbook site.yml                                   # all boxes
 Template changes — instance types, volumes, security-group rules, **IAM roles** — must be applied
 with the account's **admin credentials** (the same ones you first ran `./deploy.sh` with), **NOT
 from the control box**. The control box deliberately has a limited IAM role; it cannot rewrite the
-stack's IAM (see the catch-22 below).
+stack's IAM.
 
 ```bash
 cd <repo>                      # on your laptop, with admin AWS creds for the account
@@ -76,40 +76,13 @@ scripts/control-ssh-setup.sh && scripts/control-bootstrap.sh
 ```
 
 > ⚠️ **A full-template re-apply on a long-lived stack can try to REPLACE running instances —
-> and a change set does not always predict it.** On one rig, re-applying the template (intending
-> only an IAM tweak) made CFN attempt to replace every gateway box; the replacements landed in an
-> AZ where the instance type is no longer offered, so the update failed and rolled back — which,
-> by luck, preserved the running boxes. A replacement that *succeeds* would silently destroy a
-> box's provisioned state (and any in-flight benchmark). So: **do not full-re-apply a stack whose
+> and a change set does not always predict it.** A replacement silently destroys a box's
+> provisioned state (and any in-flight benchmark). So: **do not full-re-apply a stack whose
 > boxes hold state you can't lose (e.g. mid-benchmark).** Prefer per-box `scripts/gateway.sh`
 > (`redeploy`/`rebuild` touch only one box) or targeted Ansible. For an unavoidable IAM-only fix
-> on such a stack, your safest options are to do it when the boxes are idle/expendable, or run the
-> affected tooling from a laptop with admin creds instead (e.g. `gateway.sh` works off-box with
-> `KEY_FILE` set, so the control box's IAM never needs upgrading).
-
----
-
-## Special case: enabling `scripts/gateway.sh` on a pre-existing rig
-
-`scripts/gateway.sh` (one-command gateway `up`/`down`/`swap` from the control box) needs the
-control box's IAM role (`ControlRole`) to allow `cloudformation:UpdateStack`,
-`ec2:RunInstances`/`TerminateInstances`/`CreateTags`, and `iam:PassRole`. Rigs **first deployed
-before** that permission was added have the old read-only `ControlRole`, so `gateway.sh` fails:
-
-```
-✗ CFN update failed:
-An error occurred (AccessDenied) when calling the UpdateStack operation: User: …assumed-role/
-…-ControlRole-… is not authorized to perform: cloudformation:UpdateStack …
-```
-
-**The catch-22:** the fix is an IAM change to `ControlRole`, and the control box can't apply it
-(that's the very permission it's missing). So apply it **once, from your laptop** (admin creds) —
-it's just a bucket-3 template re-apply (the two commands above). It updates the IAM role **in
-place; no instances are touched**, so it's safe to run on a live rig (even mid-benchmark). Once it
-completes, `gateway.sh` works from the control box from then on.
-
-> A brand-**new** `./deploy.sh` has no catch-22 — it builds the control box with the full
-> permissions from the start. This only affects stacks created before the change.
+> on such a stack, do it when the boxes are idle/expendable, or run the affected tooling from a
+> laptop with admin creds instead (e.g. `gateway.sh` works off-box with `KEY_FILE` set, so the
+> control box's IAM never needs upgrading).
 
 ---
 

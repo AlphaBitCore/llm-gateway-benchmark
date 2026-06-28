@@ -22,8 +22,8 @@ redis_pkg: "redis6"          # AL2023 package name
 # --- Disk (gp3 root volume throughput) ---
 # site.yml's disk-perf gate reconciles every stack box's gp3 root volume to this throughput
 # (MiB/s) from the Ansible controller, since CFN can't set gp3 throughput at launch. bench_stack
-# is the CloudFormation stack the boxes belong to (both the ABC and itech rigs use gw-bench);
-# override with -e bench_stack=<name> for a differently-named stack.
+# is the CloudFormation stack the boxes belong to (default gw-bench); override with
+# -e bench_stack=<name> for a differently-named stack.
 bench_stack: gw-bench
 bench_volume_throughput: 1000
 
@@ -73,7 +73,7 @@ kong_audit_plugin_id: "a0000000-0000-0000-0000-0000000000a1"
 
 # --- Kong rate limiting / quota (rate-limiting plugin) ---
 # Parity with nexus quota accounting: nexus runs NEXUS_QUOTA_WRITE_BEHIND + NEXUS_CREDSTATS_
-# WRITE_BEHIND ON by default (docs/ENV-NOW-DEFAULTED.md) — i.e. per-request quota + credential-
+# WRITE_BEHIND ON by default (gateway code defaults) — i.e. per-request quota + credential-
 # stats accounting on the hot path, flushed write-behind (async). The token-based
 # ai-rate-limiting-advanced is ENTERPRISE-ONLY in this free ai-gateway build, so we use the FREE
 # bundled `rate-limiting` plugin: it counts REQUESTS per window, which maps more closely to nexus's
@@ -91,13 +91,10 @@ kong_ratelimit_plugin_id: "a0000000-0000-0000-0000-0000000000a3"
 kong_ratelimit_minute: 1000000000        # 1e9 requests/min — effectively unlimited
 
 # --- Nexus tuning ---
-# Most perf env vars are now SHIPPED AS CODE DEFAULTS by the gateway, and the default IS the
-# rig's optimal value, so they are no longer set here — a stock deploy is zero perf-config.
-# Dropped (see docs/ENV-NOW-DEFAULTED.md for the full list + revert values): cgo_scan_limit (auto),
-# audit_loss_mode (spill), audit_codec (s2), lazy_canonical (on), audit_wire (binary),
-# events_max_bytes (auto = 15% RAM), quota/credstats_write_behind (on), audit_max_queued_records
-# (now the 10000 code default). What remains is GOMEMLIMIT (must be explicit on bare EC2), the
-# upstream keepalive pool (right-sized from data, below), plus knobs not yet code defaults.
+# Most perf env vars ship as CODE DEFAULTS in the gateway, and the default IS the rig's optimal
+# value, so they are not set here — a stock deploy needs zero perf-config. What remains below is
+# GOMEMLIMIT (must be explicit on bare EC2 — no cgroup cap to auto-detect), the upstream keepalive
+# pool (right-sized from data), plus a few knobs that are not yet code defaults.
 
 # GOMEMLIMIT MUST stay explicit on bare EC2: the gateway auto-sets it from the cgroup memory
 # limit, but a bare EC2 host has no cgroup cap so auto-detect finds nothing. PERCENT of box RAM
@@ -107,9 +104,9 @@ kong_ratelimit_minute: 1000000000        # 1e9 requests/min — effectively unli
 nexus_gomemlimit_pct: 70
 # The co-located Go services with UNBOUNDED heaps (ai-gateway, hub, control-plane) each need their
 # own GOMEMLIMIT — bare EC2 has no cgroup cap, so an uncapped heap can grow until the OOM killer
-# kills it (the hub has OOM'd in prod on a connectrpc alloc spike). Each is a PERCENT of box RAM
+# kills it (e.g. a connectrpc alloc spike on the hub). Each is a PERCENT of box RAM
 # (auto-scales with the instance) — never hardcode.
-# Sized from MEASURED data, not theory: across all historical runs the box peaked at 92% RAM at
+# Sized from MEASURED data, not theory: in testing the box peaked at 92% RAM at
 # the heaviest tier (12k-nonstream-hooks-on-bodies-on), leaving ~2.5 GiB free — with ai-gw at 70%
 # and the others uncapped. So: ai 70 (perf-critical, drives that peak — keep it); the persistence
 # side stays LEAN so the spare RAM is OS page cache that smooths PG/spill disk IO (the disk, not
@@ -131,8 +128,8 @@ nexus_cp_gomemlimit_pct: 3
 # c1600; inbound + outbound + local PG/redis/nats), so the outbound share is well under that.
 # PER_HOST = 2000 is the effective cap for the single mock host (covers the ~1800 peak with
 # headroom); the total pool = 5000 keeps the conventional total >= per-host with extra room.
-# (Was 10000/5000 — over-provisioned; the gateway code default per-host 500 can churn at c1600,
-# so we keep an explicit, data-backed value instead of the default.)
+# (The gateway code default per-host 500 can churn at c1600, so we keep an explicit,
+# data-backed value instead of the default.)
 nexus_upstream_max_idle_conns: 5000
 nexus_upstream_max_idle_conns_per_host: 2000
 
@@ -141,13 +138,13 @@ nexus_audit_spool_dir: "/var/lib/nexus/audit-spool"
 nexus_audit_spool_max_total_mb: 51200    # 50 GiB on-disk spill buffer
 # 256 KB audit frame. Small frames publish OFTEN → drain the gw's bounded audit queue fast → fewest
 # drops (drops are RPS-driven; a 4 MB frame measured ~5× more loss at the worst tier — 12.4% vs
-# 2.6%). Also < NATS's 1 MB default max_payload, so the nats.conf override below is now unused.
+# 2.6%). Also < NATS's 1 MB default max_payload.
 nexus_audit_frame_max_bytes: 262144
-nexus_nats_max_payload: "8MB"     # UNUSED now the frame is < 1 MB; kept only to avoid a nats restart
-                                  # (removing nats.conf wipes the memory stream) — drop in a cleanup pass
+nexus_nats_max_payload: "8MB"     # NATS server max_payload (consumed by the nexus role's nats.conf).
+                                  # The audit frame is < 1 MB, so this is not the binding limit.
 # Gateway bounded in-heap audit queue (records). Bigger = absorbs more high-RPS burst before it
-# starts dropping. Restored to the historical 100k — the code default 10k dropped ~5× more at the
-# worst tier (high-RPS bodies-on). Cheap: records are small (a few KB), so 100k ≈ tens–hundreds MB.
+# starts dropping. Set to 100k — the code default 10k dropped ~5× more at the worst tier
+# (high-RPS bodies-on). Cheap: records are small (a few KB), so 100k ≈ tens–hundreds MB.
 nexus_audit_max_queued_records: 100000
 # Hub disk-write path: COPY->staging->INSERT…SELECT ON CONFLICT (tighter WAL, less server CPU)
 # with a large drain batch it amortizes over (any COPY error falls back to per-item pgx.Batch).
@@ -159,8 +156,8 @@ nexus_pprof_cpu_seconds: 30
 # rig (Hub colocated with the gateway) the DEFAULT fixed throttle yields memory-bandwidth
 # /PG to the gateway core path — measured +~22% gateway RPS (200 VU ~5150->6290, no loss)
 # on a core-rich box, where the adaptive (=0) CPU probe can't see memory-bw contention.
-# =1 = OFF/full-speed drain (only right for a DEDICATED Hub box). The live itech box runs
-# =1, which is SUBOPTIMAL here — do NOT copy it; the default (unset) is the best setting.
+# =1 = OFF/full-speed drain (only right for a DEDICATED Hub box) and is SUBOPTIMAL here;
+# the default (unset) is the best setting.
 # NOTE: NEXUS_HOOK_UNION_PRESCAN is deliberately LEFT UNSET (= ON, the optimal posture).
 # It folds the enabled content hooks' raw-body prescans into ONE Vectorscan pass instead
 # of one cgo scan per hook — measured +~25% gateway RPS at the saturated tiers

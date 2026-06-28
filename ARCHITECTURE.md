@@ -36,8 +36,8 @@ the **same subnet** for low, equal network latency to the shared mock.
 | **litellm** | LiteLLM proxy | Python | 4000 | PostgreSQL + Redis |
 | **kong** | Kong AI Gateway (ai-proxy) | Lua / OpenResty | 8000 | PostgreSQL |
 | **portkey** | Portkey Gateway | Node / TypeScript | 8787 | PostgreSQL + Redis |
-| **tensorzero** | TensorZero Gateway | Rust | 3000 | PostgreSQL + Redis |
-| **loadtest** | k6 load generator | — | — | — |
+| **tensorzero** | TensorZero Gateway | Rust | 3000 | — (ClickHouse-native, observability off) |
+| **loadtest** | Go loadtest (the only load generator) | Go | — | — |
 
 ¹ Nexus also runs NATS (its audit / event bus — architectural, not a cache).
 
@@ -47,12 +47,12 @@ the **same subnet** for low, equal network latency to the shared mock.
   too — semantic cache disabled, since we don't test that path.
 - **Same OS, instance type, and kernel tuning** (sysctl, fd limits, CPU pinning) on
   every gateway box.
-- **Same mock + same k6 scenarios** for all gateways; each gateway's exact config is
+- **Same mock + same load stages** for all gateways; each gateway's exact config is
   published so results are reproducible and auditable.
 
 ## How it's managed (DevOps / IaC)
-- **CloudFormation** provisions the infra (VPC, subnet, security group, 8 EC2
-  instances, IAM).
+- **CloudFormation** provisions the infra (VPC, subnet, security group, the 8
+  benchmark boxes plus an optional in-VPC control box (`DeployControl=true`), IAM).
 - **Ansible** does the host-native install + tuning per role (idempotent, re-runnable).
 - Anyone on the team can **deploy → run benchmarks → tear down** from the IaC;
   results reproduce.
@@ -71,11 +71,11 @@ This is a **throwaway, on-demand rig** — not always running:
 aws-cloudformation-perf-test/
 ├── ARCHITECTURE.md            ← this file
 ├── cloudformation/
-│   └── perf-matrix-stack.yaml ← VPC + subnet + SG + 8 EC2 instances + IAM
+│   └── perf-matrix-stack.yaml ← VPC + subnet + SG + 8 benchmark boxes (+ optional control box) + IAM
 ├── ansible/                   ← host-native install + tuning per role
 │   ├── site.yml
 │   ├── group_vars/
 │   └── roles/{common,mock,nexus,bifrost,litellm,kong,portkey,tensorzero,loadtest}/
-├── mock-provider/             ← OpenAI-compatible mock (Go)
-└── scripts/                   ← gen-inventory.sh, sweep helpers
+├── artifacts/                ← prebuilt binaries (mock, gateways, loadtest) + cp-ui + db-migrate
+└── scripts/                  ← deploy/orchestration helpers (gen-inventory.sh, box.sh, bench/)
 ```

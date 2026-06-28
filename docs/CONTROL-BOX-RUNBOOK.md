@@ -5,7 +5,7 @@ decisions. It assumes the rig stack (`gw-bench`) is already deployed and include
 box (it does by default — `DeployControl=true`). Everything runs **on the control box**.
 
 Defaults used below — change only if your rig differs:
-`STACK=gw-bench` · `REGION=us-east-1` · key `llm-bench-key-abc` · gateway under test `bifrost`.
+`STACK=gw-bench` · `REGION=us-east-1` · key `llm-bench-key` · gateway under test `bifrost`.
 
 ---
 
@@ -21,7 +21,7 @@ aws ec2 describe-instances --region us-east-1 \
 
 ```bash
 # SSH in with the stack key (use the IP printed above)
-ssh -i ~/.ssh/llm-bench-key-abc.pem ec2-user@<CONTROL_PUBLIC_IP>
+ssh -i ~/.ssh/llm-bench-key.pem ec2-user@<CONTROL_PUBLIC_IP>
 ```
 
 > **`Connection closed by … port 22` right after a fresh deploy?** The box is still running
@@ -37,7 +37,7 @@ Everything from here runs **on the control box**.
 
 ```bash
 # clone the repo (skip if already cloned)
-git clone git@github.com:itechchoice/llm-gateway-benchmark.git ~/llm-gateway-benchmark
+git clone git@github.com:AlphaBitCore/llm-gateway-benchmark.git ~/llm-gateway-benchmark
 cd ~/llm-gateway-benchmark
 ```
 
@@ -211,5 +211,5 @@ The only knobs you ever set are `GATEWAY`, `PROFILE`, `STAGES`, `RUN_ID`, `NEXUS
 `NEXUS_AUDIT_BODIES` — explained in [`../scripts/bench/README.md`](../scripts/bench/README.md).
 Full methodology + A/B diffs: [`LOADTEST-RUNBOOK.md`](./LOADTEST-RUNBOOK.md). Control-box
 internals (IAM, key distribution, troubleshooting): [`CONTROL-BOX.md`](./CONTROL-BOX.md).
-**Already deployed and just pulled new code?** What to re-apply (and the one-time admin step
-that enables `gateway.sh` on a pre-existing rig): [`UPDATING-AN-EXISTING-RIG.md`](./UPDATING-AN-EXISTING-RIG.md).
+**Already deployed and just pulled new code?** What to re-apply after a `git pull`:
+[`UPDATING-AN-EXISTING-RIG.md`](./UPDATING-AN-EXISTING-RIG.md).

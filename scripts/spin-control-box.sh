@@ -10,7 +10,7 @@
 # AWS_PROFILE), overridable inline.
 #
 #   scripts/spin-control-box.sh
-#   STACK=gw-bench KEY_NAME=llm-bench-key-abc CONTROL_TYPE=t3.large scripts/spin-control-box.sh
+#   STACK=gw-bench KEY_NAME=llm-bench-key CONTROL_TYPE=t3.large scripts/spin-control-box.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$ROOT/deploy.env" ] && . "$ROOT/deploy.env"
@@ -73,7 +73,7 @@ next (one-time setup on the control box):
   ssh -i ~/.ssh/${KEY_NAME}.pem ec2-user@$PUB
   # bring this same private key over (used to SSH the gateway boxes):
   #   scp -i ~/.ssh/${KEY_NAME}.pem ~/.ssh/${KEY_NAME}.pem ec2-user@$PUB:~/.ssh/ && chmod 600 ~/.ssh/${KEY_NAME}.pem
-  git clone <repo-url> llm-gateway-benchmark && cd llm-gateway-benchmark
+  git clone git@github.com:AlphaBitCore/llm-gateway-benchmark.git llm-gateway-benchmark && cd llm-gateway-benchmark
   ansible-galaxy collection install -r ansible/requirements.yml   # AL2023-compatible, pinned
   aws configure                                                   # creds to read the stack
   scripts/gen-inventory.sh $STACK ~/.ssh/${KEY_NAME}.pem $REGION   # auto-writes private IPs in-VPC

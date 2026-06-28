@@ -137,7 +137,7 @@ REGION="$(printf '%s\n' \
   "${REGION}|${REGION} (current)" \
   | pick_one "AWS region:" "$REGION")"
 
-# Credentials: verify they work AND show the account, so itech-vs-deliverable is
+# Credentials: verify they work AND show the account, so the target account is
 # unmistakable before anything is created — then confirm it's the intended one.
 ACCT=$(aws_ sts get-caller-identity --query Account --output text 2>/dev/null) \
   || die "AWS credentials not working for profile '${AWS_PROFILE:-default}' — run 'aws configure${AWS_PROFILE:+ --profile $AWS_PROFILE}'."

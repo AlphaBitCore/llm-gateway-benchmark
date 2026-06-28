@@ -96,9 +96,10 @@ Nothing persists except the IaC in git. Delete when idle to control cost.
 
 ## Layout
 ```
-cloudformation/   perf-matrix-stack.yaml (8 instances, SG, IAM) · network-stack · validate-stack
+cloudformation/   perf-matrix-stack.yaml (8 benchmark boxes + optional control box, SG, IAM) · network-stack · validate-stack
 ansible/          site.yml + group_vars + roles/ (common · datastore · mock · 6 gateways · loadtest)
-scripts/          deploy.sh · down.sh · gen-inventory.sh · box.sh · nexus-configure.sh
+deploy.sh · down.sh   (repo root: bring up / tear down)
+scripts/          gen-inventory.sh · box.sh · nexus-configure.sh · spin-control-box.sh
                   control-ssh-setup.sh · control-bootstrap.sh (in-VPC control box)
 scripts/bench/    load-test orchestration (clean/setup/restart/run/monitor/report) + profiles
 artifacts/        prebuilt linux/amd64 binaries + cp-ui zip + prisma db-migrate
