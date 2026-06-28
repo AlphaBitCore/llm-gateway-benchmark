@@ -94,7 +94,7 @@ def load(run_dir, name):
     # REPRESENTATIVE STAGE — the one the headline rps/latency/ttft come from. Non-streaming keeps
     # saturating to the last (highest-concurrency) stage, so the last stage is its peak. Streaming
     # throughput, by contrast, is NOISY at saturation: past the knee, per-stage SSE RPS bounces
-    # ~10-15% run-to-run (token-delivery timing / GC / scheduling), so taking the last stage made
+    # ≈10-15% run-to-run (token-delivery timing / GC / scheduling), so taking the last stage made
     # the report show large FAKE v1-vs-v2 variation while the knee (c100-c400) matched within <1%.
     # So for streaming we report the MAX-throughput (knee) stage — stable + reproducible — and the
     # last/saturated stage is no longer the headline. This makes the numbers stable across rounds.
@@ -170,7 +170,7 @@ legitimate real feature) was not exercised and would add some cost — but every
 in OpenAI schema to the mock, so none pays translation, which keeps that comparison fair.
 
 **nexus hooks-on — the cost of inline content scanning.** Enabling the 5 content hooks (PII /
-keyword / content-safety, on request AND response) drops RPS sharply: ~423 rules compile into
+keyword / content-safety, on request AND response) drops RPS sharply: ≈423 rules compile into
 Vectorscan automata (one SIMD pass per body per hook, not a per-rule loop), so every request runs a
 full-body scan over all rules; streaming additionally holds back and re-normalizes the stream at
 checkpoints, which erases nexus's streaming-TTFT edge. Cost grows with body size and is heaviest on
@@ -182,7 +182,7 @@ gateway here runs an equivalent inline scan — hooks-on is extra work, not a li
 
 **nexus throughput (and its lead) declines as prompt size grows — honestly, by design.** At 128
 tokens nexus(hooks-off) leads the field by a wide margin; by the 12k tier its margin narrows sharply
-(e.g. 128 non-streaming ~78% over kong vs ~21% at 12k). Two causes, both deliberate: (1) the audit
+(e.g. 128 non-streaming ≈78% over kong vs ≈21% at 12k). Two causes, both deliberate: (1) the audit
 persists larger request+response bodies (more bytes to spool / PG-WAL / store as the body grows), and
 (2) with hooks-on the Vectorscan content scan is linear in body size, so a 12k body costs far more to
 scan than a 128 one. The nexus team's position is that this is the **expected, worth-paying cost of
@@ -200,28 +200,28 @@ no claim about that feature. kong's file-log audit is best-effort/buffered (not 
 on the audit axis it does less durable work than nexus.
 
 **bifrost (Go).** Goroutine-per-connection over an epoll netpoller; non-streaming throughput is
-competitive with kong. Streaming is weaker (knee ~1.3–3.6k RPS; streaming TTFT runs from tens of ms
-at the knee to ~1.3 s at the 128-stream saturation tail): each SSE chunk needs an explicit flush plus
+competitive with kong. Streaming is weaker (knee ≈1.3–3.6k RPS; streaming TTFT runs from tens of ms
+at the knee to ≈1.3 s at the 128-stream saturation tail): each SSE chunk needs an explicit flush plus
 channel hops, and many long-lived streams add resident goroutines + allocation, so Go's GC-assist can
 steal handler CPU and inflate tails (inferred). Ran with PG logging on.
 
-**tensorzero (Rust).** Tokio/Axum, no GC; streaming TTFT is among the lowest (knee p50 ~5 ms, p95
-~10–19 ms). It ran with **observability ON and async batched writes (bounded: flush 500 ms / 1000
+**tensorzero (Rust).** Tokio/Axum, no GC; streaming TTFT is among the lowest (knee p50 ≈5 ms, p95
+≈10–19 ms). It ran with **observability ON and async batched writes (bounded: flush 500 ms / 1000
 rows)** — not synchronous, not the unbounded default. Even so, the 12k non-streaming tier degraded
-(one round 58% ok, the other 0 RPS / multi-second p99), consistent with ClickHouse ingest of ~50 KB
+(one round 58% ok, the other 0 RPS / multi-second p99), consistent with ClickHouse ingest of ≈50 KB
 inference rows becoming the bottleneck at that body size (inferred). This is the cost of
 full-inference-row observability at large bodies; no other gateway here ran an equivalent
 observability sink.
 
 **portkey (Node).** V8/libuv on Hono. In this rig portkey ran under **PM2 cluster mode, one worker
-per vCPU** (all cores) — it was not single-core-bound here. It still caps around ~1/3–1/2 of
+per vCPU** (all cores) — it was not single-core-bound here. It still caps around ≈1/3–1/2 of
 kong/bifrost, consistent with per-worker JS/JSON + GC overhead and shared-socket accept (hypothesis;
 per-core utilization not measured).
 
 **litellm (Python).** FastAPI + Uvicorn, run with **workers = vCPUs** (multi-process). CPython's GIL
-serializes each worker's per-request CPU; even multi-worker, the per-box ceiling is ~1.5k RPS,
+serializes each worker's per-request CPU; even multi-worker, the per-box ceiling is ≈1.5k RPS,
 matching the vendor's published per-instance figures. At saturation requests queue in the event loop
-(ok% stays ~100%, TTFT grows) rather than erroring. Further scaling is horizontal (more boxes).
+(ok% stays ≈100%, TTFT grows) rather than erroring. Further scaling is horizontal (more boxes).
 
 ## References
 
@@ -245,7 +245,7 @@ def capabilities_md():
     hot path (enabled features, not the products' full capability lists). Counts are read live from
     the repo (nexus rule packs, kong deny patterns) so they never go stale."""
     nrx, npk = rule_count()
-    nexus_rules = f"~{nrx} Vectorscan rules / {npk} packs" if nrx else "multi-pattern Vectorscan"
+    nexus_rules = f"≈{nrx} Vectorscan rules / {npk} packs" if nrx else "multi-pattern Vectorscan"
     return f"""## What each gateway has enabled (feature parity)
 
 Every gateway forwards to the same mock upstream; what differs is the per-request "real work" each
@@ -320,7 +320,7 @@ nexus was benchmarked in a separate session on the same rig and instance type as
   bare proxy.
 - **Peak metric differs by profile** (to be reproducible, not to flatter): non-streaming = the last
   (saturated) stage; streaming = the max-throughput (knee) stage, because streaming saturation RPS is
-  noisy run-to-run (~10–15%) while the knee is stable (~1%). Consequence: each streaming row's latency
+  noisy run-to-run (≈10–15%) while the knee is stable (≈1%). Consequence: each streaming row's latency
   columns are measured at that gateway's **own knee concurrency** (which differs per gateway), so do
   not compare streaming latencies cross-profile against the non-streaming (saturated) latencies.
 - **`vs litellm`** multiples use the **slowest** gateway as the 1.0× baseline, so they are
@@ -402,7 +402,7 @@ def emit_multi(run_list):
     tz = [r for r in run_list if r["gw"] == "tensorzero" and r["tier"] == "12k" and r["prof"] == "nonstream"]
     if any(r["ok"] < 99.5 or r["lat99"] > 50000 for r in tz):
         o.append("- **tensorzero @ 12k non-streaming is unstable** (low ok% and/or multi-second p99 tail), "
-                 "consistent with ClickHouse ingest of ~50 KB inference rows becoming the bottleneck at that "
+                 "consistent with ClickHouse ingest of ≈50 KB inference rows becoming the bottleneck at that "
                  "body size (inferred). tensorzero ran observability ON with async batched writes (bounded: "
                  "flush 500 ms / 1000 rows) — not synchronous, not the unbounded default; the others ran no "
                  "equivalent observability sink — a documented caveat.")
@@ -585,7 +585,7 @@ def main():
     o.append("\n## Nexus no-loss audit — method, landing throughput & resource cost\n")
     o.append(
         "At these concurrencies (tens of thousands of req/s) **no gateway can persist every "
-        "audit record synchronously on the request path** — Postgres cannot ingest the ~13k–29k "
+        "audit record synchronously on the request path** — Postgres cannot ingest the ≈13k–29k "
         "audit rows/s these tiers generate inline without throttling the proxy. So audit is "
         "necessarily **asynchronous**, and the "
         "real design choice is *best-effort (drop under backpressure)* vs *no-loss (buffer/spill "
@@ -602,7 +602,7 @@ def main():
         "actually sustained (JetStream + spill + PG WAL); `net-tx` is the upstream request traffic "
         "(to the mock), shown to prove the two are separate. Bodies-off = metadata-only audit; "
         "bodies-on = full request+response payload captured (size = the tier's payload; heaviest "
-        "at the 12k tier, ~50 KB/req) — the heaviest no-loss case. **`events/s` for 128/550 "
+        "at the 12k tier, ≈50 KB/req) — the heaviest no-loss case. **`events/s` for 128/550 "
         "bodies-on is marked `*` — those runs are warm-up-biased (see Analysis), so treat their "
         "rate as inflated; the resource peaks (disk/mem/cpu) are still real host measurements.**")
     o.append("")
@@ -641,7 +641,7 @@ def main():
             bits.append(f"disk-wr {off['diskwr_pk']:.0f}→{on['diskwr_pk']:.0f} MB/s")
         o.append(f"- `{tier}`: " + " · ".join(bits))
     o.append("\n→ **Only the `12k` row is a clean throughput-cost data point** (its bodies-on did "
-             "NOT out-run bodies-off): full-body lossless audit cost **~0% RPS** there, paid instead "
+             "NOT out-run bodies-off): full-body lossless audit cost **≈0% RPS** there, paid instead "
              "as **+75 pts host memory** (14%→89%) and **+66 MB/s disk-write**. The 128/550 RPS "
              "deltas are warm-up artifacts (flagged above) and are excluded from any cost claim; "
              "their resource peaks remain valid host measurements. A clean re-run (run-tiers.sh now "
@@ -649,7 +649,7 @@ def main():
     o.append(
         "\nReading it: the price of **lossless** audit is paid in **memory + disk IO, not "
         "throughput**. At 12k/50 KB bodies, capturing full request+response losslessly drove host "
-        "memory to ~89% and disk-write to ~200 MB/s, yet RPS was essentially unchanged "
+        "memory to ≈89% and disk-write to ≈200 MB/s, yet RPS was essentially unchanged "
         "(bandwidth-bound, not audit-bound). Memory is the binding resource — the durable backlog "
         "buffer (NATS in-RAM index + spill) — which is why `NEXUS_EVENTS_MAX_BYTES` (≈15% RAM) and "
         "`GOMEMLIMIT` (≈70% RAM) are set as percentages of box RAM, keeping the pipeline bounded and "
@@ -724,7 +724,7 @@ def main():
     o.append("4. **Audit (the category difference, not a head-to-head):** Bifrost's logging and "
              "Nexus's audit are not the same guarantee — Nexus offers **no-loss** audit (async "
              "queue→JetStream→hub→PG with on-disk spill+replay). The clean 12k data point shows that "
-             "lossless full-body capture costs **~0% throughput**, paid as **memory + disk IO** "
+             "lossless full-body capture costs **≈0% throughput**, paid as **memory + disk IO** "
              "(host mem 14%→89%, disk-write +66 MB/s). That is the engineering trade Nexus makes; "
              "it is a capability Bifrost was not measured to provide, so this is a feature contrast, "
              "not a like-for-like loss for Bifrost.")

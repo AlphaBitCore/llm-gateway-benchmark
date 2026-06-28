@@ -45,7 +45,7 @@ nexus was benchmarked in a separate session on the same rig and instance type as
   bare proxy.
 - **Peak metric differs by profile** (to be reproducible, not to flatter): non-streaming = the last
   (saturated) stage; streaming = the max-throughput (knee) stage, because streaming saturation RPS is
-  noisy run-to-run (~10–15%) while the knee is stable (~1%). Consequence: each streaming row's latency
+  noisy run-to-run (≈10–15%) while the knee is stable (≈1%). Consequence: each streaming row's latency
   columns are measured at that gateway's **own knee concurrency** (which differs per gateway), so do
   not compare streaming latencies cross-profile against the non-streaming (saturated) latencies.
 - **`vs litellm`** multiples use the **slowest** gateway as the 1.0× baseline, so they are
@@ -68,7 +68,7 @@ capability lists.
 
 | Gateway | Routing | Audit / logging | Content scanning | Rate limit / quota | Datastore on hot path |
 |---|---|---|---|---|---|
-| **nexus** | ai-gateway | **lossless full-body** audit (NATS JetStream→hub→PG, on-disk spill, never drops) | **5 content hooks**, swept off/on (~423 Vectorscan rules / 12 packs; req+resp; redacts) | quota + credstats **write-behind** (async, on) | PG + Redis + NATS |
+| **nexus** | ai-gateway | **lossless full-body** audit (NATS JetStream→hub→PG, on-disk spill, never drops) | **5 content hooks**, swept off/on (≈423 Vectorscan rules / 12 packs; req+resp; redacts) | quota + credstats **write-behind** (async, on) | PG + Redis + NATS |
 | **kong** | ai-proxy | **file-log** (per-request JSON to disk; best-effort/buffered — not lossless) | none (no free equivalent; ai-prompt-guard is AI Enterprise) | **rate-limiting** (per-request request counting; local; limit huge → counts, never throttles; ai-rate-limiting-advanced is enterprise-only) | PG |
 | **bifrost** | bifrost proxy | logging ON (PG `logs`) | none | none | PG |
 | **litellm** | litellm proxy | message logging OFF (pure proxy) | none | none | none |
@@ -176,7 +176,7 @@ Ranking (peak RPS): nexus(h-off) 9,035 > kong 6,938 > nexus(h-on) 4,983 > portke
 
 ## Notes & fairness
 
-- **tensorzero @ 12k non-streaming is unstable** (low ok% and/or multi-second p99 tail), consistent with ClickHouse ingest of ~50 KB inference rows becoming the bottleneck at that body size (inferred). tensorzero ran observability ON with async batched writes (bounded: flush 500 ms / 1000 rows) — not synchronous, not the unbounded default; the others ran no equivalent observability sink — a documented caveat.
+- **tensorzero @ 12k non-streaming is unstable** (low ok% and/or multi-second p99 tail), consistent with ClickHouse ingest of ≈50 KB inference rows becoming the bottleneck at that body size (inferred). tensorzero ran observability ON with async batched writes (bounded: flush 500 ms / 1000 rows) — not synchronous, not the unbounded default; the others ran no equivalent observability sink — a documented caveat.
 - **litellm** is a Python proxy (far lower throughput by design, run with workers = vCPUs); its high latency at peak is event-loop queueing at saturation, not errors.
 - **nexus** appears as two rows per tier — **hooks-off** (its minimal-feature row: routing + virtual-key auth + quota + async off-path full-body audit, no content scanning) and **hooks-on** (adds inline content/compliance scanning of request and response); both with body capture ON. Use hooks-off for cross-gateway comparison, remembering it is not a bare proxy and nexus's audit is async/off-path (see "How to read these numbers").
 - **kong** runs ai-proxy + file-log audit + rate-limiting (request counting), but has NO content scanning — ai-prompt-guard is AI Enterprise in the free build, so kong has no hooks-off/on equivalent (single row per tier).
@@ -208,7 +208,7 @@ legitimate real feature) was not exercised and would add some cost — but every
 in OpenAI schema to the mock, so none pays translation, which keeps that comparison fair.
 
 **nexus hooks-on — the cost of inline content scanning.** Enabling the 5 content hooks (PII /
-keyword / content-safety, on request AND response) drops RPS sharply: ~423 rules compile into
+keyword / content-safety, on request AND response) drops RPS sharply: ≈423 rules compile into
 Vectorscan automata (one SIMD pass per body per hook, not a per-rule loop), so every request runs a
 full-body scan over all rules; streaming additionally holds back and re-normalizes the stream at
 checkpoints, which erases nexus's streaming-TTFT edge. Cost grows with body size and is heaviest on
@@ -220,7 +220,7 @@ gateway here runs an equivalent inline scan — hooks-on is extra work, not a li
 
 **nexus throughput (and its lead) declines as prompt size grows — honestly, by design.** At 128
 tokens nexus(hooks-off) leads the field by a wide margin; by the 12k tier its margin narrows sharply
-(e.g. 128 non-streaming ~78% over kong vs ~21% at 12k). Two causes, both deliberate: (1) the audit
+(e.g. 128 non-streaming ≈78% over kong vs ≈21% at 12k). Two causes, both deliberate: (1) the audit
 persists larger request+response bodies (more bytes to spool / PG-WAL / store as the body grows), and
 (2) with hooks-on the Vectorscan content scan is linear in body size, so a 12k body costs far more to
 scan than a 128 one. The nexus team's position is that this is the **expected, worth-paying cost of
@@ -238,28 +238,28 @@ no claim about that feature. kong's file-log audit is best-effort/buffered (not 
 on the audit axis it does less durable work than nexus.
 
 **bifrost (Go).** Goroutine-per-connection over an epoll netpoller; non-streaming throughput is
-competitive with kong. Streaming is weaker (knee ~1.3–3.6k RPS; streaming TTFT runs from tens of ms
-at the knee to ~1.3 s at the 128-stream saturation tail): each SSE chunk needs an explicit flush plus
+competitive with kong. Streaming is weaker (knee ≈1.3–3.6k RPS; streaming TTFT runs from tens of ms
+at the knee to ≈1.3 s at the 128-stream saturation tail): each SSE chunk needs an explicit flush plus
 channel hops, and many long-lived streams add resident goroutines + allocation, so Go's GC-assist can
 steal handler CPU and inflate tails (inferred). Ran with PG logging on.
 
-**tensorzero (Rust).** Tokio/Axum, no GC; streaming TTFT is among the lowest (knee p50 ~5 ms, p95
-~10–19 ms). It ran with **observability ON and async batched writes (bounded: flush 500 ms / 1000
+**tensorzero (Rust).** Tokio/Axum, no GC; streaming TTFT is among the lowest (knee p50 ≈5 ms, p95
+≈10–19 ms). It ran with **observability ON and async batched writes (bounded: flush 500 ms / 1000
 rows)** — not synchronous, not the unbounded default. Even so, the 12k non-streaming tier degraded
-(one round 58% ok, the other 0 RPS / multi-second p99), consistent with ClickHouse ingest of ~50 KB
+(one round 58% ok, the other 0 RPS / multi-second p99), consistent with ClickHouse ingest of ≈50 KB
 inference rows becoming the bottleneck at that body size (inferred). This is the cost of
 full-inference-row observability at large bodies; no other gateway here ran an equivalent
 observability sink.
 
 **portkey (Node).** V8/libuv on Hono. In this rig portkey ran under **PM2 cluster mode, one worker
-per vCPU** (all cores) — it was not single-core-bound here. It still caps around ~1/3–1/2 of
+per vCPU** (all cores) — it was not single-core-bound here. It still caps around ≈1/3–1/2 of
 kong/bifrost, consistent with per-worker JS/JSON + GC overhead and shared-socket accept (hypothesis;
 per-core utilization not measured).
 
 **litellm (Python).** FastAPI + Uvicorn, run with **workers = vCPUs** (multi-process). CPython's GIL
-serializes each worker's per-request CPU; even multi-worker, the per-box ceiling is ~1.5k RPS,
+serializes each worker's per-request CPU; even multi-worker, the per-box ceiling is ≈1.5k RPS,
 matching the vendor's published per-instance figures. At saturation requests queue in the event loop
-(ok% stays ~100%, TTFT grows) rather than erroring. Further scaling is horizontal (more boxes).
+(ok% stays ≈100%, TTFT grows) rather than erroring. Further scaling is horizontal (more boxes).
 
 ## References
 
