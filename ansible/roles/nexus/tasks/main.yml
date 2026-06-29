@@ -129,9 +129,28 @@
 # IP origins. The old single-host task here used inventory_hostname, which is the PRIVATE
 # IP on a control-box run, so it was wrong; removed in favour of the public+private one.)
 
-- name: Install prebuilt cp-ui (unzip dist asset)
-  ansible.builtin.unarchive:
+# Copy the zip to the box FIRST so we can detect a content change. The old single-task
+# `creates: dist/index.html` guard skipped re-extraction whenever a dist already existed,
+# so an UPDATED cp-ui-dist.zip never deployed on re-provision — a silent stale-UI footgun.
+# Vite hashes asset filenames, so a new build must also clear the old dist or stale hashed
+# assets pile up; we wipe dist only when the zip actually changed.
+- name: Stage cp-ui dist zip on the box (to detect a content change)
+  ansible.builtin.copy:
     src: "{{ playbook_dir }}/../artifacts/cp-ui-dist.zip"
+    dest: /opt/nexus/cp-ui-dist.zip
+    mode: "0644"
+  register: cpui_zip
+
+- name: Wipe old cp-ui dist when the zip changed (clear vite's stale hashed assets)
+  ansible.builtin.file:
+    path: /opt/nexus/packages/control-plane-ui/dist
+    state: absent
+  when: cpui_zip.changed
+
+- name: Install prebuilt cp-ui (unzip dist asset; re-extracts when the zip changed)
+  ansible.builtin.unarchive:
+    src: /opt/nexus/cp-ui-dist.zip
+    remote_src: true
     dest: /opt/nexus/packages/control-plane-ui/
     creates: /opt/nexus/packages/control-plane-ui/dist/index.html
 
