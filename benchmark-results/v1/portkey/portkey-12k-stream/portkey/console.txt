@@ -1,77 +1,77 @@
 loadtest → 1 scenario(s), 5 stage(s), peak conc 800, FD 1048576
-results → /var/log/perf-bench/portkey-12k-stream/portkey/results-20260627T090418Z.jsonl
+results → /var/log/perf-bench/portkey-12k-stream/portkey/results-20260628T211933Z.jsonl
 
 stage load       dur         reqs     rps    ok% |   lat_p50   lat_p95   lat_p99  lat_p999 |  ttft_p50  ttft_p95 |  itl_p50  itl_p95
-  [stage 1 + 10s] rps   1506.7  p50      31  p99      64  err   0.0%
-  [stage 1 + 20s] rps   1639.6  p50      30  p99      37  err   0.0%
-  [stage 1 + 30s] rps   1667.4  p50      30  p99      34  err   0.0%
-1     c50        30s        33070  1653.5 100.0% |        30        33        36        49 |        30        32 |      0.0      0.0
-  [stage 2 + 10s] rps   2580.9  p50      36  p99      84  err   0.0%
-  [stage 2 + 20s] rps   2813.1  p50      34  p99      55  err   0.0%
-  [stage 2 + 30s] rps   2869.7  p50      34  p99      51  err   0.0%
-2     c100       30s        56828  2841.4 100.0% |        34        43        53        70 |        34        43 |      0.0      0.0
-  [stage 3 + 10s] rps   3033.4  p50      65  p99     105  err   0.0%
-  [stage 3 + 20s] rps   3009.8  p50      65  p99     113  err   0.0%
-  [stage 3 + 30s] rps   3084.2  p50      64  p99     106  err   0.0%
-  [stage 3 + 40s] rps   3090.7  p50      64  p99     105  err   0.0%
-  [stage 3 + 50s] rps   3089.1  p50      64  p99     102  err   0.0%
-  [stage 3 + 60s] rps   3109.1  p50      64  p99     104  err   0.0%
-3     c200       60s       153829  3076.6 100.0% |        64        80       106       137 |        64        79 |      0.0      0.0
-  [stage 4 + 10s] rps   2991.3  p50     133  p99     257  err   0.0%
-  [stage 4 + 20s] rps   3093.3  p50     133  p99     173  err   0.0%
-  [stage 4 + 30s] rps   3101.6  p50     132  p99     173  err   0.0%
-  [stage 4 + 40s] rps   3105.3  p50     132  p99     177  err   0.0%
-  [stage 4 + 50s] rps   3066.4  p50     133  p99     180  err   0.0%
-  [stage 4 + 60s] rps   3125.3  p50     131  p99     168  err   0.0%
-4     c400       60s       154920  3098.4 100.0% |       132       148       174       207 |       132       148 |      0.0      0.0
-  [stage 5 + 10s] rps   3071.2  p50     265  p99     321  err   0.0%
-  [stage 5 + 20s] rps   3095.9  p50     267  p99     308  err   0.0%
-  [stage 5 + 30s] rps   3087.2  p50     267  p99     310  err   0.0%
-  [stage 5 + 40s] rps   3092.9  p50     267  p99     312  err   0.0%
-  [stage 5 + 50s] rps   3075.8  p50     267  p99     312  err   0.0%
-  [stage 5 + 60s] rps   3095.5  p50     267  p99     310  err   0.0%
-5     c800       60s       154473  3089.5 100.0% |       267       286       310       343 |       267       286 |      0.0      0.0
+  [stage 1 + 10s] rps   1501.8  p50      31  p99      64  err   0.0%
+  [stage 1 + 20s] rps   1630.4  p50      30  p99      40  err   0.0%
+  [stage 1 + 30s] rps   1662.9  p50      30  p99      34  err   0.0%
+1     c50        30s        32933  1646.7 100.0% |        30        33        37        50 |        30        33 |      0.0      0.0
+  [stage 2 + 10s] rps   2549.5  p50      36  p99      83  err   0.0%
+  [stage 2 + 20s] rps   2787.0  p50      35  p99      57  err   0.0%
+  [stage 2 + 30s] rps   2874.6  p50      34  p99      50  err   0.0%
+2     c100       30s        56615  2830.8 100.0% |        34        44        54        76 |        34        43 |      0.0      0.0
+  [stage 3 + 10s] rps   3004.9  p50      65  p99     117  err   0.0%
+  [stage 3 + 20s] rps   3034.0  p50      65  p99     105  err   0.0%
+  [stage 3 + 30s] rps   3043.4  p50      65  p99     108  err   0.0%
+  [stage 3 + 40s] rps   3029.7  p50      65  p99     110  err   0.0%
+  [stage 3 + 50s] rps   3032.7  p50      65  p99     106  err   0.0%
+  [stage 3 + 60s] rps   3072.9  p50      64  p99     107  err   0.0%
+3     c200       60s       152128  3042.6 100.0% |        65        81       107       139 |        65        80 |      0.0      0.0
+  [stage 4 + 10s] rps   2998.3  p50     134  p99     191  err   0.0%
+  [stage 4 + 20s] rps   3061.1  p50     133  p99     176  err   0.0%
+  [stage 4 + 30s] rps   3063.2  p50     134  p99     169  err   0.0%
+  [stage 4 + 40s] rps   3049.2  p50     134  p99     176  err   0.0%
+  [stage 4 + 50s] rps   3058.0  p50     133  p99     180  err   0.0%
+  [stage 4 + 60s] rps   3067.7  p50     133  p99     174  err   0.0%
+4     c400       60s       152992  3059.8 100.0% |       133       150       175       205 |       133       150 |      0.0      0.0
+  [stage 5 + 10s] rps   2974.5  p50     271  p99     339  err   0.0%
+  [stage 5 + 20s] rps   3042.0  p50     271  p99     312  err   0.0%
+  [stage 5 + 30s] rps   3040.0  p50     271  p99     314  err   0.0%
+  [stage 5 + 40s] rps   3018.1  p50     271  p99     318  err   0.0%
+  [stage 5 + 50s] rps   3050.1  p50     271  p99     312  err   0.0%
+  [stage 5 + 60s] rps   3049.8  p50     269  p99     310  err   0.0%
+5     c800       60s       151999  3040.0 100.0% |       271       290       312       345 |       271       290 |      0.0      0.0
 
 ====================================================================================================
  LLM GATEWAY LOAD TEST REPORT
 ====================================================================================================
- Generated : 2026-06-27T09:08:19Z
+ Generated : 2026-06-28T21:23:34Z
  Model     : closed-loop = fixed concurrency per stage (throughput ceiling; weight = share of the VU pool);
              open-loop  = fixed arrival rate per stage, latency coordinated-omission-corrected (honest tails vs offered load)
  Warmup    : 10s excluded from steady-state stats
  Cache     : mode=bust (UUID-front cache-bust threads each conversation + joins server records)
  Scenarios : bench-stream(w=100,openai-chat,stream,sized)
- Raw       : results-20260627T090418Z.jsonl
+ Raw       : results-20260628T211933Z.jsonl
 ----------------------------------------------------------------------------------------------------
  STAGE 1  —  concurrency 50  for 30s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- bench-stream    33070   1653.5 100.0 |       30       33       36       49 |       30       32 |      0.0      0.0 | 105824.0  200:33070
+ bench-stream    32933   1646.7 100.0 |       30       33       37       50 |       30       33 |      0.0      0.0 | 105385.6  200:32933
 ----------------------------------------------------------------------------------------------------
  STAGE 2  —  concurrency 100  for 30s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- bench-stream    56828   2841.4 100.0 |       34       43       53       70 |       34       43 |      0.0      0.0 | 181849.6  200:56828
+ bench-stream    56615   2830.8 100.0 |       34       44       54       76 |       34       43 |      0.0      0.0 | 181168.0  200:56615
 ----------------------------------------------------------------------------------------------------
  STAGE 3  —  concurrency 200  for 60s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- bench-stream   153829   3076.6 100.0 |       64       80      106      137 |       64       79 |      0.0      0.0 | 196901.1  200:153829
+ bench-stream   152128   3042.6 100.0 |       65       81      107      139 |       65       80 |      0.0      0.0 | 194723.8  200:152128
 ----------------------------------------------------------------------------------------------------
  STAGE 4  —  concurrency 400  for 60s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- bench-stream   154920   3098.4 100.0 |      132      148      174      207 |      132      148 |      0.0      0.0 | 198297.6  200:154920
+ bench-stream   152992   3059.8 100.0 |      133      150      175      205 |      133      150 |      0.0      0.0 | 195829.8  200:152992
 ----------------------------------------------------------------------------------------------------
  STAGE 5  —  concurrency 800  for 60s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- bench-stream   154473   3089.5 100.0 |      267      286      310      343 |      267      286 |      0.0      0.0 | 197725.4  200:154473
+ bench-stream   151999   3040.0 100.0 |      271      290      312      345 |      271      290 |      0.0      0.0 | 194558.7  200:151999
 ----------------------------------------------------------------------------------------------------
  AGGREGATE
 ----------------------------------------------------------------------------------------------------
- Total turns      : 553120   (successful 553120, 100.00%)
- Completion tokens: 35399680
+ Total turns      : 546667   (successful 546667, 100.00%)
+ Completion tokens: 34986688
  (latencies in ms; per-stage percentiles above are the meaningful view for a step test)
 ----------------------------------------------------------------------------------------------------
  GENERATOR HEALTH (is the load tester itself the bottleneck?)
@@ -84,7 +84,7 @@ stage load       dur         reqs     rps    ok% |   lat_p50   lat_p95   lat_p99
 ----------------------------------------------------------------------------------------------------
  (none configured)
 ====================================================================================================
-report : /var/log/perf-bench/portkey-12k-stream/portkey/report-20260627T090418Z.txt
-summary: /var/log/perf-bench/portkey-12k-stream/portkey/summary-20260627T090418Z.json
-csv    : /var/log/perf-bench/portkey-12k-stream/portkey/report-20260627T090418Z.csv
-prom   : /var/log/perf-bench/portkey-12k-stream/portkey/metrics-20260627T090418Z.prom
+report : /var/log/perf-bench/portkey-12k-stream/portkey/report-20260628T211933Z.txt
+summary: /var/log/perf-bench/portkey-12k-stream/portkey/summary-20260628T211933Z.json
+csv    : /var/log/perf-bench/portkey-12k-stream/portkey/report-20260628T211933Z.csv
+prom   : /var/log/perf-bench/portkey-12k-stream/portkey/metrics-20260628T211933Z.prom

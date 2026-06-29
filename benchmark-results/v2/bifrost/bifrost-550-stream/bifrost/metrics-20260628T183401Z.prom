@@ -1,0 +1,54 @@
+# HELP loadtest_rps achieved throughput req/s
+# TYPE loadtest_rps gauge
+loadtest_rps{stage="1",load="c50"} 1317.8
+loadtest_rps{stage="2",load="c100"} 1312.6666666666667
+loadtest_rps{stage="3",load="c200"} 1301.2
+loadtest_rps{stage="4",load="c400"} 1290.6
+loadtest_rps{stage="5",load="c800"} 1265.088888888889
+loadtest_rps{stage="6",load="c1200"} 1261.5111111111112
+loadtest_rps{stage="7",load="c1600"} 1257.9777777777779
+# HELP loadtest_error_rate fraction of failed requests
+# TYPE loadtest_error_rate gauge
+loadtest_error_rate{stage="1",load="c50"} 0
+loadtest_error_rate{stage="2",load="c100"} 0
+loadtest_error_rate{stage="3",load="c200"} 0
+loadtest_error_rate{stage="4",load="c400"} 0
+loadtest_error_rate{stage="5",load="c800"} 0
+loadtest_error_rate{stage="6",load="c1200"} 0
+loadtest_error_rate{stage="7",load="c1600"} 0
+# HELP loadtest_lat_p50_ms latency p50 ms
+# TYPE loadtest_lat_p50_ms gauge
+loadtest_lat_p50_ms{stage="1",load="c50"} 27.072
+loadtest_lat_p50_ms{stage="2",load="c100"} 53.376
+loadtest_lat_p50_ms{stage="3",load="c200"} 110.848
+loadtest_lat_p50_ms{stage="4",load="c400"} 260.608
+loadtest_lat_p50_ms{stage="5",load="c800"} 453.632
+loadtest_lat_p50_ms{stage="6",load="c1200"} 665.6
+loadtest_lat_p50_ms{stage="7",load="c1600"} 845.824
+# HELP loadtest_lat_p99_ms latency p99 ms
+# TYPE loadtest_lat_p99_ms gauge
+loadtest_lat_p99_ms{stage="1",load="c50"} 134.656
+loadtest_lat_p99_ms{stage="2",load="c100"} 285.696
+loadtest_lat_p99_ms{stage="3",load="c200"} 583.68
+loadtest_lat_p99_ms{stage="4",load="c400"} 1183.744
+loadtest_lat_p99_ms{stage="5",load="c800"} 2400.256
+loadtest_lat_p99_ms{stage="6",load="c1200"} 3612.672
+loadtest_lat_p99_ms{stage="7",load="c1600"} 4997.12
+# HELP loadtest_lat_p999_ms latency p99.9 ms
+# TYPE loadtest_lat_p999_ms gauge
+loadtest_lat_p999_ms{stage="1",load="c50"} 187.904
+loadtest_lat_p999_ms{stage="2",load="c100"} 386.048
+loadtest_lat_p999_ms{stage="3",load="c200"} 759.808
+loadtest_lat_p999_ms{stage="4",load="c400"} 1560.576
+loadtest_lat_p999_ms{stage="5",load="c800"} 3235.84
+loadtest_lat_p999_ms{stage="6",load="c1200"} 4702.208
+loadtest_lat_p999_ms{stage="7",load="c1600"} 6635.52
+# HELP loadtest_ttft_p95_ms time-to-first-token p95 ms
+# TYPE loadtest_ttft_p95_ms gauge
+loadtest_ttft_p95_ms{stage="1",load="c50"} 87.808
+loadtest_ttft_p95_ms{stage="2",load="c100"} 188.928
+loadtest_ttft_p95_ms{stage="3",load="c200"} 400.384
+loadtest_ttft_p95_ms{stage="4",load="c400"} 829.44
+loadtest_ttft_p95_ms{stage="5",load="c800"} 1708.032
+loadtest_ttft_p95_ms{stage="6",load="c1200"} 2629.632
+loadtest_ttft_p95_ms{stage="7",load="c1600"} 3596.288

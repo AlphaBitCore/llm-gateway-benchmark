@@ -94,89 +94,90 @@ gateway's own feature cost; the cross-gateway numbers reflect these architectura
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 35,155 | 37,179 | ⭐️ 24.4× | 100.0 | 41 | 129 | 80 | 0.0 |
-| bifrost (Go) | 27,144 | 27,590 | 18.1× | 100.0 | 53 | 129 | 103 | 0.0 |
-| tensorzero (Rust) | 25,658 | 26,292 | 17.2× | 100.0 | 61 | 107 | 38 | 0.0 |
-| nexus (hooks-on) | 24,595 | 23,874 | 16.1× | 100.0 | 57 | 206 | 119 | 0.0 |
-| kong (OpenResty/Lua) | 20,911 | 20,882 | 13.7× | 100.0 | 65 | 160 | 146 | 0.0 |
-| portkey (Node) | 9,606 | 9,683 | 6.3× | 100.0 | 160 | 252 | 221 | 0.0 |
-| litellm (Python) | 1,525 | 1,526 | 1.0× (base) | 100.0 | 989 | 1307 | 1274 | 0.0 |
+| nexus (hooks-off) | 35,155 | 37,179 | ⭐️ 32.9× | 100.0 | 41 | 129 | 80 | 0.0 |
+| bifrost (Go) | 28,506 | 28,514 | 25.3× | 100.0 | 52 | 125 | 100 | 0.0 |
+| nexus (hooks-on) | 24,595 | 23,874 | 21.8× | 100.0 | 57 | 206 | 119 | 0.0 |
+| tensorzero (Rust) | 23,026 | 24,361 | 21.6× | 100.0 | 69 | 120 | 50 | 0.0 |
+| kong (OpenResty/Lua) | 19,982 | 21,059 | 18.7× | 100.0 | 65 | 161 | 146 | 0.0 |
+| portkey (Node) | 9,585 | 9,585 | 8.5× | 100.0 | 167 | 265 | 229 | 0.0 |
+| litellm (Python) | 1,129 | 1,108 | 1.0× (base) | 100.0 | 1356 | 1978 | 1847 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 37,179 > bifrost 27,590 > tensorzero 26,292 > nexus(h-on) 24,595 > kong 20,911 > portkey 9,683 > litellm 1,526
+Ranking (peak RPS): nexus(h-off) 37,179 > bifrost 28,514 > nexus(h-on) 24,595 > tensorzero 24,361 > kong 21,059 > portkey 9,585 > litellm 1,129
 
 ## 128-token streaming
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 11,851 | 11,853 | ⭐️ 60.5× | 100.0 | 12 | 80 | 46 | 0.0 |
-| kong (OpenResty/Lua) | 9,785 | 9,637 | 49.9× | 100.0 | 109 | 727 | 495 | 0.0 |
-| nexus (hooks-on) | 6,964 | 6,956 | 35.5× | 100.0 | 16 | 175 | 105 | 0.1 |
-| tensorzero (Rust) | 6,234 | 5,938 | 31.8× | 100.0 | 61 | 110 | 13 | 1.1 |
-| portkey (Node) | 4,230 | 4,311 | 22.0× | 100.0 | 94 | 125 | 112 | 0.0 |
-| bifrost (Go) | 3,647 | 3,643 | 18.6× | 100.0 | 253 | 1774 | 1298 | 0.4 |
-| litellm (Python) | 196 | 195 | 1.0× (base) | 100.0 | 234 | 633 | 480 | 0.0 |
+| nexus (hooks-off) | 11,851 | 11,853 | ⭐️ 66.4× | 100.0 | 12 | 80 | 46 | 0.0 |
+| kong (OpenResty/Lua) | 9,804 | 9,704 | 55.0× | 100.0 | 109 | 674 | 509 | 0.0 |
+| nexus (hooks-on) | 6,964 | 6,956 | 39.0× | 100.0 | 16 | 175 | 105 | 0.1 |
+| tensorzero (Rust) | 6,192 | 5,919 | 34.7× | 100.0 | 66 | 110 | 14 | 1.1 |
+| portkey (Node) | 4,309 | 4,318 | 24.2× | 100.0 | 94 | 123 | 111 | 0.0 |
+| bifrost (Go) | 3,751 | 3,760 | 21.1× | 100.0 | 32 | 235 | 158 | 0.2 |
+| litellm (Python) | 178 | 177 | 1.0× (base) | 100.0 | 251 | 731 | 600 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 11,853 > kong 9,785 > nexus(h-on) 6,964 > tensorzero 6,234 > portkey 4,311 > bifrost 3,647 > litellm 196
+Ranking (peak RPS): nexus(h-off) 11,853 > kong 9,804 > nexus(h-on) 6,964 > tensorzero 6,192 > portkey 4,318 > bifrost 3,760 > litellm 178
 
 ## 550-token non-streaming
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 40,190 | 39,033 | ⭐️ 26.5× | 100.0 | 37 | 127 | 71 | 0.0 |
-| nexus (hooks-on) | 24,822 | 22,964 | 16.4× | 100.0 | 59 | 161 | 119 | 0.0 |
-| bifrost (Go) | 22,806 | 22,871 | 15.1× | 100.0 | 64 | 168 | 126 | 0.0 |
-| kong (OpenResty/Lua) | 19,333 | 19,443 | 12.8× | 100.0 | 73 | 178 | 159 | 0.0 |
-| tensorzero (Rust) | 13,045 | 13,570 | 8.9× | 99.7 | 85 | 228 | 146 | 0.0 |
-| portkey (Node) | 9,023 | 9,043 | 6.0× | 100.0 | 170 | 267 | 233 | 0.0 |
-| litellm (Python) | 1,516 | 1,514 | 1.0× (base) | 100.0 | 993 | 1298 | 1274 | 0.0 |
+| nexus (hooks-off) | 40,190 | 39,033 | ⭐️ 35.5× | 100.0 | 37 | 127 | 71 | 0.0 |
+| nexus (hooks-on) | 24,822 | 22,964 | 21.9× | 100.0 | 59 | 161 | 119 | 0.0 |
+| bifrost (Go) | 22,685 | 23,080 | 20.4× | 100.0 | 63 | 167 | 124 | 0.0 |
+| tensorzero (Rust) | 21,735 | 20,687 | 19.2× | 100.0 | 71 | 127 | 102 | 0.0 |
+| kong (OpenResty/Lua) | 19,566 | 19,247 | 17.3× | 100.0 | 71 | 168 | 150 | 0.0 |
+| portkey (Node) | 8,940 | 9,042 | 8.0× | 100.0 | 170 | 262 | 233 | 0.0 |
+| litellm (Python) | 1,110 | 1,134 | 1.0× (base) | 100.0 | 1356 | 2044 | 1880 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 40,190 > nexus(h-on) 24,822 > bifrost 22,871 > kong 19,443 > tensorzero 13,570 > portkey 9,043 > litellm 1,516
+Ranking (peak RPS): nexus(h-off) 40,190 > nexus(h-on) 24,822 > bifrost 23,080 > tensorzero 21,735 > kong 19,566 > portkey 9,042 > litellm 1,134
 
 ## 550-token streaming
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 7,201 | 7,228 | ⭐️ 67.4× | 100.0 | 35 | 290 | 170 | 0.1 |
-| kong (OpenResty/Lua) | 6,327 | 6,351 | 59.2× | 100.0 | 187 | 891 | 711 | 0.0 |
-| portkey (Node) | 3,110 | 3,153 | 29.4× | 100.0 | 83 | 1470 | 1421 | 0.0 |
-| nexus (hooks-on) | 2,558 | 2,571 | 24.0× | 100.0 | 480 | 2286 | 1765 | 0.4 |
-| tensorzero (Rust) | 2,298 | 2,301 | 21.5× | 100.0 | 80 | 150 | 11 | 0.5 |
-| bifrost (Go) | 1,276 | 1,273 | 11.9× | 100.0 | 51 | 304 | 189 | 0.3 |
-| litellm (Python) | 107 | 107 | 1.0× (base) | 100.0 | 425 | 1241 | 989 | 0.0 |
+| nexus (hooks-off) | 7,201 | 7,228 | ⭐️ 71.4× | 100.0 | 35 | 290 | 170 | 0.1 |
+| kong (OpenResty/Lua) | 6,401 | 6,339 | 63.2× | 100.0 | 174 | 973 | 768 | 0.0 |
+| portkey (Node) | 3,140 | 3,154 | 31.2× | 100.0 | 84 | 1069 | 1022 | 0.0 |
+| nexus (hooks-on) | 2,558 | 2,571 | 25.4× | 100.0 | 480 | 2286 | 1765 | 0.4 |
+| tensorzero (Rust) | 2,283 | 2,402 | 23.7× | 100.0 | 80 | 150 | 11 | 0.5 |
+| bifrost (Go) | 1,313 | 1,318 | 13.0× | 100.0 | 27 | 135 | 88 | 0.1 |
+| litellm (Python) | 101 | 95 | 1.0× (base) | 100.0 | 310 | 2466 | 2068 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 7,228 > kong 6,351 > portkey 3,153 > nexus(h-on) 2,571 > tensorzero 2,301 > bifrost 1,276 > litellm 107
+Ranking (peak RPS): nexus(h-off) 7,228 > kong 6,401 > portkey 3,154 > nexus(h-on) 2,571 > tensorzero 2,402 > bifrost 1,318 > litellm 101
 
 ## 12k-token non-streaming
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 12,192 | 12,333 | ⭐️ 8.6× | 100.0 | 61 | 229 | 150 | 0.0 |
-| kong (OpenResty/Lua) | 10,055 | 10,222 | 7.1× | 100.0 | 73 | 163 | 132 | 0.0 |
-| bifrost (Go) | 8,903 | 9,087 | 6.3× | 100.0 | 82 | 218 | 162 | 0.0 |
-| tensorzero (Rust) | 8,706 | 0 | 6.1× | 58.3 | 46 | 262 | 155 | 0.0 |
-| nexus (hooks-on) | 5,937 | 5,894 | 4.1× | 100.0 | 130 | 306 | 231 | 0.0 |
-| portkey (Node) | 4,801 | 4,781 | 3.4× | 100.0 | 161 | 246 | 217 | 0.0 |
-| litellm (Python) | 1,431 | 1,432 | 1.0× (base) | 100.0 | 535 | 838 | 797 | 0.0 |
+| nexus (hooks-off) | 12,192 | 12,333 | ⭐️ 11.3× | 100.0 | 61 | 229 | 150 | 0.0 |
+| kong (OpenResty/Lua) | 10,222 | 10,273 | 9.4× | 100.0 | 73 | 170 | 136 | 0.0 |
+| bifrost (Go) | 9,062 | 9,099 | 8.3× | 100.0 | 82 | 221 | 162 | 0.0 |
+| nexus (hooks-on) | 5,937 | 5,894 | 5.4× | 100.0 | 130 | 306 | 231 | 0.0 |
+| portkey (Node) | 4,775 | 4,782 | 4.4× | 100.0 | 161 | 244 | 217 | 0.0 |
+| litellm (Python) | 1,054 | 1,096 | 1.0× (base) | 100.0 | 694 | 1233 | 1135 | 0.0 |
+| tensorzero (Rust) | 465 | 0 | 0.4× | 100.0 | 127 | 91488 | 505 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 12,333 > kong 10,222 > bifrost 9,087 > tensorzero 8,706 (⚠ 58% ok) > nexus(h-on) 5,937 > portkey 4,801 > litellm 1,432
+Ranking (peak RPS): nexus(h-off) 12,333 > kong 10,273 > bifrost 9,099 > nexus(h-on) 5,937 > portkey 4,782 > litellm 1,096 > tensorzero 465
 
 ## 12k-token streaming
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 8,951 | 9,035 | ⭐️ 40.8× | 100.0 | 5 | 16 | 10 | 0.0 |
-| kong (OpenResty/Lua) | 6,932 | 6,938 | 31.3× | 100.0 | 103 | 349 | 259 | 0.0 |
-| nexus (hooks-on) | 4,978 | 4,983 | 22.5× | 100.0 | 15 | 93 | 52 | 0.0 |
-| portkey (Node) | 3,098 | 3,091 | 14.0× | 100.0 | 132 | 174 | 148 | 0.0 |
-| tensorzero (Rust) | 1,863 | 1,756 | 8.4× | 100.0 | 100 | 221 | 17 | 0.6 |
-| bifrost (Go) | 1,413 | 1,414 | 6.4× | 100.0 | 61 | 254 | 146 | 0.1 |
-| litellm (Python) | 222 | 222 | 1.0× (base) | 100.0 | 206 | 1389 | 1135 | 0.0 |
+| nexus (hooks-off) | 8,951 | 9,035 | ⭐️ 44.6× | 100.0 | 5 | 16 | 10 | 0.0 |
+| kong (OpenResty/Lua) | 7,013 | 7,056 | 34.8× | 100.0 | 100 | 366 | 262 | 0.0 |
+| nexus (hooks-on) | 4,978 | 4,983 | 24.6× | 100.0 | 15 | 93 | 52 | 0.0 |
+| portkey (Node) | 3,060 | 3,084 | 15.2× | 100.0 | 132 | 175 | 149 | 0.0 |
+| tensorzero (Rust) | 1,798 | 1,795 | 8.9× | 100.0 | 107 | 230 | 19 | 0.7 |
+| bifrost (Go) | 1,445 | 1,449 | 7.1× | 100.0 | 61 | 242 | 133 | 0.1 |
+| litellm (Python) | 201 | 203 | 1.0× (base) | 100.0 | 370 | 1757 | 1380 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 9,035 > kong 6,938 > nexus(h-on) 4,983 > portkey 3,098 > tensorzero 1,863 > bifrost 1,414 > litellm 222
+Ranking (peak RPS): nexus(h-off) 9,035 > kong 7,056 > nexus(h-on) 4,983 > portkey 3,084 > tensorzero 1,798 > bifrost 1,449 > litellm 203
 
 ## Notes & fairness
 
-- **tensorzero @ 12k non-streaming is unstable** (low ok% and/or multi-second p99 tail), consistent with ClickHouse ingest of ≈50 KB inference rows becoming the bottleneck at that body size (inferred). tensorzero ran observability ON with async batched writes (bounded: flush 500 ms / 1000 rows) — not synchronous, not the unbounded default; the others ran no equivalent observability sink — a documented caveat.
+- **Run methodology:** every gateway was run **two rounds (v1/v2)**; any tier whose two rounds disagreed by >10% (or dropped below 99.5% ok) was **re-run to obtain a stable pair**. All tiers converged to <6% round-to-round EXCEPT tensorzero @ 12k non-streaming (next bullet). Concretely, tensorzero 550-non-streaming was re-run (14.8% → 5.1%) and its 550-streaming round was completed; the other four gateways were stable on the first pair.
+- **tensorzero @ 12k non-streaming COLLAPSES, reproducibly — reported as-is, not discarded.** Across re-runs it fails the same way: throughput falls toward zero (one re-run round measured **0 RPS**) with a **multi-second-to-~90 s p99 tail**. This is not measurement noise — re-running reproduced it — but a real property of running full-inference-row ClickHouse observability at ≈50 KB bodies (the ingest path becomes the bottleneck; inferred mechanism). tensorzero ran observability ON with async batched, bounded writes (flush 500 ms / 1000 rows) — not synchronous, not the unbounded default; the other gateways ran no equivalent observability sink, so this is tensorzero's own feature cost, not a rig fault. We publish the collapsed numbers honestly rather than hiding the tier.
 - **litellm** is a Python proxy (far lower throughput by design, run with workers = vCPUs); its high latency at peak is event-loop queueing at saturation, not errors.
 - **nexus** appears as two rows per tier — **hooks-off** (its minimal-feature row: routing + virtual-key auth + quota + async off-path full-body audit, no content scanning) and **hooks-on** (adds inline content/compliance scanning of request and response); both with body capture ON. Use hooks-off for cross-gateway comparison, remembering it is not a bare proxy and nexus's audit is async/off-path (see "How to read these numbers").
 - **nexus audit losslessness was VERIFIED, not just claimed.** On every nexus run the rig's verify-audit step accounted for every audit event: **dropped=0, poisoned=0**, and landed (PostgreSQL + NATS + on-disk spill) = **100% of enqueued** — even at the heaviest tiers, where the in-heap queue overflowed and events SPILLED to disk (millions of records) rather than being dropped (the spillblock zero-loss design). So nexus hit these throughput numbers while losing zero audit records. Per-run evidence: `benchmark-results/nexus-audit-verification.txt`.
