@@ -1,95 +1,95 @@
 loadtest → 1 scenario(s), 7 stage(s), peak conc 1600, FD 1048576
-results → /var/log/perf-bench/nexus-128-stream-hookson-bodieson/nexus/results-20260627T204946Z.jsonl
+results → /var/log/perf-bench/nexus-128-stream-hookson-bodieson/nexus/results-20260629T150407Z.jsonl
 
 stage load       dur         reqs     rps    ok% |   lat_p50   lat_p95   lat_p99  lat_p999 |  ttft_p50  ttft_p95 |  itl_p50  itl_p95
-  [stage 1 + 10s] rps   7000.3  p50       6  p99      24  err   0.0%
-  [stage 1 + 20s] rps   6907.9  p50       6  p99      24  err   0.0%
-  [stage 1 + 30s] rps   6986.6  p50       6  p99      23  err   0.0%
-1     c50        30s       104333  6955.5 100.0% |         6        16        24        36 |         5        14 |      0.0      0.0
-  [stage 2 + 10s] rps   6838.1  p50      10  p99      78  err   0.0%
-  [stage 2 + 20s] rps   6954.8  p50      10  p99      78  err   0.0%
-  [stage 2 + 30s] rps   6521.9  p50      10  p99      92  err   0.0%
-2     c100       30s       100072  6671.5 100.0% |        10        47        87       136 |         8        44 |      0.0      0.0
-  [stage 3 + 10s] rps   6711.7  p50      15  p99     200  err   0.0%
-  [stage 3 + 20s] rps   6828.3  p50      15  p99     195  err   0.0%
-  [stage 3 + 30s] rps   6839.2  p50      15  p99     188  err   0.0%
-3     c200       30s       102282  6818.8 100.0% |        15       114       190       284 |        13       110 |      0.0      0.1
-  [stage 4 + 10s] rps   6862.4  p50      28  p99     312  err   0.0%
-  [stage 4 + 20s] rps   6858.0  p50      24  p99     306  err   0.0%
-  [stage 4 + 30s] rps   6891.9  p50      22  p99     357  err   0.0%
-4     c400       30s       103696  6913.1 100.0% |        23       230       341       488 |        21       227 |      0.0      0.1
-  [stage 5 + 10s] rps   6750.1  p50      52  p99     567  err   0.0%
-  [stage 5 + 20s] rps   6832.6  p50      39  p99     670  err   0.0%
-  [stage 5 + 30s] rps   6862.5  p50      47  p99     563  err   0.0%
-  [stage 5 + 40s] rps   6825.6  p50      49  p99     600  err   0.0%
-  [stage 5 + 50s] rps   6737.5  p50      46  p99     637  err   0.0%
-  [stage 5 + 60s] rps   6796.7  p50      47  p99     547  err   0.0%
-5     c800       60s       306481  6810.7 100.0% |        46       431       596       858 |        44       429 |      0.0      0.0
-  [stage 6 + 10s] rps   5910.0  p50      56  p99    2417  err   0.0%
-  [stage 6 + 20s] rps   6764.9  p50      76  p99     776  err   0.0%
-  [stage 6 + 30s] rps   6713.2  p50      86  p99     825  err   0.0%
-  [stage 6 + 40s] rps   6833.8  p50      77  p99     813  err   0.0%
-  [stage 6 + 50s] rps   6816.8  p50      78  p99     756  err   0.0%
-  [stage 6 + 60s] rps   6294.4  p50      66  p99     854  err   0.0%
-6     c1200      60s       300265  6672.6 100.0% |        79       608       809      1038 |        76       604 |      0.0      0.0
-  [stage 7 + 10s] rps   6221.4  p50     103  p99    1006  err   0.0%
-  [stage 7 + 20s] rps   6672.7  p50      54  p99    1135  err   0.0%
-  [stage 7 + 30s] rps   6864.6  p50      94  p99     993  err   0.0%
-  [stage 7 + 40s] rps   6833.0  p50      93  p99    1018  err   0.0%
-  [stage 7 + 50s] rps   6746.6  p50     175  p99     928  err   0.0%
-  [stage 7 + 60s] rps   6776.9  p50      62  p99    1026  err   0.0%
-7     c1600      60s       306288  6806.4 100.0% |        99       793      1001      1364 |        96       788 |      0.0      0.0
+  [stage 1 + 10s] rps   7587.3  p50       6  p99      20  err   0.0%
+  [stage 1 + 20s] rps   7490.5  p50       6  p99      20  err   0.0%
+  [stage 1 + 30s] rps   7537.7  p50       6  p99      21  err   0.0%
+1     c50        30s       113198  7546.5 100.0% |         6        14        21        32 |         5        12 |      0.0      0.0
+  [stage 2 + 10s] rps   6900.6  p50      14  p99      38  err   0.0%
+  [stage 2 + 20s] rps   7040.3  p50      14  p99      30  err   0.0%
+  [stage 2 + 30s] rps   6584.9  p50      14  p99      38  err   0.0%
+2     c100       30s       101122  6741.5 100.0% |        14        23        36        69 |        13        22 |      0.0      0.0
+  [stage 3 + 10s] rps   5782.1  p50      33  p99      89  err   0.0%
+  [stage 3 + 20s] rps   6844.1  p50      28  p99      44  err   0.0%
+  [stage 3 + 30s] rps   6938.0  p50      28  p99      45  err   0.0%
+3     c200       30s       104377  6958.5 100.0% |        28        38        45        58 |        27        36 |      0.0      0.0
+  [stage 4 + 10s] rps   6961.0  p50      56  p99      80  err   0.0%
+  [stage 4 + 20s] rps   6968.5  p50      56  p99     100  err   0.0%
+  [stage 4 + 30s] rps   6948.7  p50      57  p99      76  err   0.0%
+4     c400       30s       104438  6962.5 100.0% |        56        68        77       117 |        56        67 |      0.0      0.0
+  [stage 5 + 10s] rps   6942.0  p50     112  p99     146  err   0.0%
+  [stage 5 + 20s] rps   6947.8  p50     113  p99     155  err   0.0%
+  [stage 5 + 30s] rps   7039.7  p50     112  p99     138  err   0.0%
+  [stage 5 + 40s] rps   7085.4  p50     112  p99     134  err   0.0%
+  [stage 5 + 50s] rps   7062.3  p50     112  p99     135  err   0.0%
+  [stage 5 + 60s] rps   7001.9  p50     112  p99     148  err   0.0%
+5     c800       60s       315952  7021.2 100.0% |       112       128       145       160 |       112       128 |      0.0      0.0
+  [stage 6 + 10s] rps   6840.0  p50     170  p99     267  err   0.0%
+  [stage 6 + 20s] rps   6882.3  p50     174  p99     200  err   0.0%
+  [stage 6 + 30s] rps   6904.6  p50     172  p99     217  err   0.0%
+  [stage 6 + 40s] rps   7033.5  p50     169  p99     198  err   0.0%
+  [stage 6 + 50s] rps   7002.9  p50     170  p99     198  err   0.0%
+  [stage 6 + 60s] rps   6445.7  p50     177  p99     394  err   0.0%
+6     c1200      60s       308282  6850.7 100.0% |       172       196       263       407 |       172       195 |      0.0      0.0
+  [stage 7 + 10s] rps   6768.4  p50     230  p99     300  err   0.0%
+  [stage 7 + 20s] rps   6887.5  p50     231  p99     260  err   0.0%
+  [stage 7 + 30s] rps   6961.7  p50     230  p99     259  err   0.0%
+  [stage 7 + 40s] rps   6930.3  p50     229  p99     273  err   0.0%
+  [stage 7 + 50s] rps   6960.3  p50     229  p99     267  err   0.0%
+  [stage 7 + 60s] rps   6964.5  p50     229  p99     257  err   0.0%
+7     c1600      60s       312816  6951.5 100.0% |       229       251       265       280 |       229       250 |      0.0      0.0
 
 ====================================================================================================
  LLM GATEWAY LOAD TEST REPORT
 ====================================================================================================
- Generated : 2026-06-27T20:54:47Z
+ Generated : 2026-06-29T15:09:07Z
  Model     : closed-loop = fixed concurrency per stage (throughput ceiling; weight = share of the VU pool);
              open-loop  = fixed arrival rate per stage, latency coordinated-omission-corrected (honest tails vs offered load)
  Warmup    : 15s excluded from steady-state stats
  Cache     : mode=bust (UUID-front cache-bust threads each conversation + joins server records)
  Scenarios : overhead-128-stream(w=100,openai-chat,stream,sized)
- Raw       : results-20260627T204946Z.jsonl
+ Raw       : results-20260629T150407Z.jsonl
 ----------------------------------------------------------------------------------------------------
  STAGE 1  —  concurrency 50  for 30s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- overhead-128   104333   6955.5 100.0 |        6       16       24       36 |        5       14 |      0.0      0.0 | 529546.3  200:104333
+ overhead-128   113198   7546.5 100.0 |        6       14       21       32 |        5       12 |      0.0      0.0 | 571226.8  200:113198
 ----------------------------------------------------------------------------------------------------
  STAGE 2  —  concurrency 100  for 30s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- overhead-128   100072   6671.5 100.0 |       10       47       87      136 |        8       44 |      0.0      0.0 | 507898.5  200:100072
+ overhead-128   101122   6741.5 100.0 |       14       23       36       69 |       13       22 |      0.0      0.0 | 510203.0  200:101122
 ----------------------------------------------------------------------------------------------------
  STAGE 3  —  concurrency 200  for 30s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- overhead-128   102282   6818.8 100.0 |       15      114      190      284 |       13      110 |      0.0      0.1 | 519118.1  200:102282
+ overhead-128   104377   6958.5 100.0 |       28       38       45       58 |       27       36 |      0.0      0.0 | 526669.9  200:104377
 ----------------------------------------------------------------------------------------------------
  STAGE 4  —  concurrency 400  for 30s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- overhead-128   103696   6913.1 100.0 |       23      230      341      488 |       21      227 |      0.0      0.1 | 526233.5  200:103696
+ overhead-128   104438   6962.5 100.0 |       56       68       77      117 |       56       67 |      0.0      0.0 | 526957.3  200:104438
 ----------------------------------------------------------------------------------------------------
  STAGE 5  —  concurrency 800  for 60s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- overhead-128   306481   6810.7 100.0 |       46      431      596      858 |       44      429 |      0.0      0.0 | 518432.0  200:306481
+ overhead-128   315952   7021.2 100.0 |      112      128      145      160 |      112      128 |      0.0      0.0 | 531423.9  200:315952
 ----------------------------------------------------------------------------------------------------
  STAGE 6  —  concurrency 1200  for 60s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- overhead-128   300265   6672.6 100.0 |       79      608      809     1038 |       76      604 |      0.0      0.0 | 507944.6  200:300265
+ overhead-128   308282   6850.7 100.0 |      172      196      263      407 |      172      195 |      0.0      0.0 | 518498.9  200:308282
 ----------------------------------------------------------------------------------------------------
  STAGE 7  —  concurrency 1600  for 60s
 ----------------------------------------------------------------------------------------------------
  scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
- overhead-128   306288   6806.4 100.0 |       99      793     1001     1364 |       96      788 |      0.0      0.0 | 518149.8  200:306288
+ overhead-128   312816   6951.5 100.0 |      229      251      265      280 |      229      250 |      0.0      0.0 | 526153.5  200:312816
 ----------------------------------------------------------------------------------------------------
  AGGREGATE
 ----------------------------------------------------------------------------------------------------
- Total turns      : 1323417   (successful 1323417, 100.00%)
- Completion tokens: 100745635
+ Total turns      : 1360185   (successful 1360185, 100.00%)
+ Completion tokens: 102949293
  (latencies in ms; per-stage percentiles above are the meaningful view for a step test)
 ----------------------------------------------------------------------------------------------------
  GENERATOR HEALTH (is the load tester itself the bottleneck?)
@@ -110,7 +110,7 @@ error rate <= 2.00%
    stage 7 (c1600): PASS
  OVERALL: PASS
 ====================================================================================================
-report : /var/log/perf-bench/nexus-128-stream-hookson-bodieson/nexus/report-20260627T204946Z.txt
-summary: /var/log/perf-bench/nexus-128-stream-hookson-bodieson/nexus/summary-20260627T204946Z.json
-csv    : /var/log/perf-bench/nexus-128-stream-hookson-bodieson/nexus/report-20260627T204946Z.csv
-prom   : /var/log/perf-bench/nexus-128-stream-hookson-bodieson/nexus/metrics-20260627T204946Z.prom
+report : /var/log/perf-bench/nexus-128-stream-hookson-bodieson/nexus/report-20260629T150407Z.txt
+summary: /var/log/perf-bench/nexus-128-stream-hookson-bodieson/nexus/summary-20260629T150407Z.json
+csv    : /var/log/perf-bench/nexus-128-stream-hookson-bodieson/nexus/report-20260629T150407Z.csv
+prom   : /var/log/perf-bench/nexus-128-stream-hookson-bodieson/nexus/metrics-20260629T150407Z.prom

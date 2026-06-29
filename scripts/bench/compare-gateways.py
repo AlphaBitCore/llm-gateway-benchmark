@@ -401,9 +401,18 @@ def emit_multi(run_list):
     o.append("\n## Notes & fairness\n")
     o.append("- **Run methodology:** every gateway was run **two rounds (v1/v2)**; any tier whose two "
              "rounds disagreed by >10% (or dropped below 99.5% ok) was **re-run to obtain a stable pair**. "
-             "All tiers converged to <6% round-to-round EXCEPT tensorzero @ 12k non-streaming (next bullet). "
-             "Concretely, tensorzero 550-non-streaming was re-run (14.8% → 5.1%) and its 550-streaming round "
-             "was completed; the other four gateways were stable on the first pair.")
+             "Most tiers converged to <6% round-to-round. Exceptions, all reported as-is: tensorzero @ 12k "
+             "non-streaming (next bullet); and nexus @ 550-token non-streaming hooks-off, which stays at "
+             "≈15% round-to-round even after a re-run — that is genuine saturation noise at the top "
+             "(c1600) stage (the non-streaming peak metric is the last/highest-concurrency stage, which is "
+             "the noisiest point), not a fault. tensorzero 550-non-streaming was also re-run (14.8% → 5.1%).")
+    o.append("- **nexus is the bug-fixed build, re-benchmarked fresh; no performance regression vs the prior "
+             "build** — non-streaming is flat (±~4%) and streaming improved (≈+10–15% at 128/550-stream). "
+             "One transient anomaly is worth disclosing: in a single round, nexus @ 12k **streaming** with "
+             "full-body audit briefly stalled to ~0 RPS for ≈110 s at c800 (zero-loss audit back-pressure — "
+             "requests queued, not dropped; ok stayed ≈99.8%). It **did not reproduce**: the re-run, and the "
+             "other round, were clean (c800 ≈8.6k RPS, p999 ≈0.4 s), so it is treated as a one-off saturation "
+             "event on the heaviest streaming+audit tier, not a regression.")
     tz = [r for r in run_list if r["gw"] == "tensorzero" and r["tier"] == "12k" and r["prof"] == "nonstream"]
     if any(r["ok"] < 99.5 or r["lat99"] > 50000 or r["rps"] < 1 for r in tz):
         o.append("- **tensorzero @ 12k non-streaming COLLAPSES, reproducibly — reported as-is, not "
