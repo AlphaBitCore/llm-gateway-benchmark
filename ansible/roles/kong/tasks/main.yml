@@ -1,0 +1,266 @@
+---
+# Kong AI Gateway (Lua/OpenResty) host-native, PG mode, ai-proxy plugin → mock.
+# Critical for fairness: the ai-proxy plugin must be ENABLED (a bare Kong reverse
+# proxy that just forwards bytes is NOT an AI gateway — see the Kong-benchmark
+# analysis). PG mode (not DB-less) to standardize on PostgreSQL.
+
+# Kong AI Gateway (the AI-focused Kong distribution, repo ai-gateway-20). Same kong
+# binary/CLI/kong.conf/ai-proxy as Kong Gateway, but the free AI-gateway build — no
+# enterprise license + no HTTPS-on-proxy enforcement (kong-enterprise-edition free
+# mode answered the proxy port with "Please use HTTPS protocol"). el/9 RPM works on
+# AL2023 (RHEL9-compatible). Cloudsmith config writes packages.konghq.com baseurls.
+- name: Add Kong AI Gateway repo (ai-gateway-20, el/9)
+  ansible.builtin.get_url:
+    url: "https://dl.cloudsmith.io/public/kong/ai-gateway-20/config.rpm.txt?distro=el&codename=9"
+    dest: /etc/yum.repos.d/kong-ai-gateway-20.repo
+    mode: "0644"
+
+- name: Install Kong AI Gateway (includes ai-proxy)
+  ansible.builtin.dnf:
+    name: kong-ai-gateway
+    state: present
+    disable_gpg_check: true
+
+- name: kong.conf (PG mode → local PostgreSQL)
+  ansible.builtin.copy:
+    dest: /etc/kong/kong.conf
+    mode: "0644"
+    content: |
+      database = postgres
+      pg_host = 127.0.0.1
+      pg_port = 5432
+      pg_user = {{ pg_bench_user }}
+      pg_password = {{ pg_bench_password }}
+      pg_database = {{ pg_bench_db }}
+      proxy_listen = 0.0.0.0:{{ ports.kong }} reuseport backlog=16384
+      admin_listen = 0.0.0.0:{{ ports.kong_admin }}
+      nginx_worker_processes = auto
+      # ai-proxy isn't loaded by default; it must be listed in `plugins` or the Admin
+      # API rejects it with "plugin 'ai-proxy' not enabled". The rate-limiting + file-log
+      # plugins are classic bundled plugins, already covered by `bundled` (no entry needed).
+      # NOTE: content scanning (ai-prompt-guard) is NOT enabled — it is an AI Enterprise
+      # plugin in this free ai-gateway build (runs only in an unlicensed warn mode and the
+      # license-counter can hard-block under load), so there is no free, reproducible content-
+      # scan equivalent here. Kong's free "real work" set is ai-proxy + file-log + rate-limiting.
+      plugins = bundled,ai-proxy
+  register: kong_conf
+
+- name: Kong DB bootstrap (idempotent)
+  ansible.builtin.command: kong migrations bootstrap -c /etc/kong/kong.conf
+  register: kong_boot
+  changed_when: "'already' not in (kong_boot.stderr | default('') + kong_boot.stdout | default(''))"
+  failed_when: kong_boot.rc != 0 and 'already bootstrapped' not in (kong_boot.stderr | default(''))
+
+# Apply any pending migrations (on a fresh DB this is a no-op; needed when the DB
+# was bootstrapped by a different Kong version, else `kong start` aborts with
+# "New migrations available; run 'kong migrations up'").
+- name: Kong migrations up
+  ansible.builtin.command: kong migrations up -y -c /etc/kong/kong.conf
+  register: kong_up
+  changed_when: "'No migrations to run' not in (kong_up.stdout | default('') + kong_up.stderr | default(''))"
+  failed_when: kong_up.rc != 0 and 'No migrations to run' not in (kong_up.stdout | default('') + kong_up.stderr | default(''))
+
+- name: Kong migrations finish
+  ansible.builtin.command: kong migrations finish -y -c /etc/kong/kong.conf
+  changed_when: false
+  failed_when: false
+
+# Kong is supervised by systemd so it survives a reboot. An EC2 stop/start is a
+# full boot — a one-off `kong start` would NOT come back (and the box would silently
+# fail the next benchmark). `kong start` forks the nginx master and writes its PID
+# under the prefix, so Type=forking + PIDFile lets systemd track it; ExecReload/Stop
+# use the kong CLI. The route/plugin config lives in PostgreSQL, so only the process
+# needs to auto-start. ExecStartPre=-kong stop clears any stray non-systemd instance
+# (the leading '-' ignores its failure when nothing is running).
+- name: Kong systemd unit (survives reboot)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/kong.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Kong AI Gateway
+      After=network-online.target postgresql.service
+      Wants=network-online.target
+      [Service]
+      Type=forking
+      ExecStartPre=-/usr/local/bin/kong stop
+      ExecStart=/usr/local/bin/kong start -c /etc/kong/kong.conf
+      ExecReload=/usr/local/bin/kong reload -c /etc/kong/kong.conf
+      ExecStop=/usr/local/bin/kong stop
+      PIDFile=/usr/local/kong/pids/nginx.pid
+      LimitNOFILE=1048576
+      Restart=on-failure
+      RestartSec=5
+      [Install]
+      WantedBy=multi-user.target
+  register: kong_unit
+
+- name: Enable + start Kong via systemd (auto-starts on boot)
+  ansible.builtin.systemd:
+    name: kong
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# If kong.conf changed (e.g. the plugins line) reload to apply it BEFORE the Admin
+# API route/plugin tasks (else ai-proxy is rejected as "plugin not enabled").
+- name: Reload Kong to apply kong.conf changes
+  ansible.builtin.systemd: { name: kong, state: reloaded }
+  when: kong_conf is changed and kong_unit is not changed
+
+- name: Wait for Kong admin
+  ansible.builtin.wait_for: { port: "{{ ports.kong_admin }}", host: 127.0.0.1, timeout: 60 }
+
+# --- Service + Route + ai-proxy plugin → mock (this is what makes it an AI gateway) ---
+# A route needs a Service or Kong's balancer 503s "no Service found"; ai-proxy
+# overrides the actual upstream in the access phase, so this service URL is just a
+# placeholder to satisfy Kong's routing (point it at the mock anyway, harmless).
+- name: Create/Update Kong service (placeholder; ai-proxy overrides the upstream)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong_admin }}/services/mock-svc"
+    method: PUT
+    body_format: json
+    body: { url: "{{ mock_base_url }}/v1/chat/completions" }
+    status_code: [200, 201]
+
+- name: Create/Update route on the service (PUT upsert; force http+https)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong_admin }}/services/mock-svc/routes/mock-chat"
+    method: PUT
+    body_format: json
+    # protocols MUST include http: kong-ai-gateway defaults new routes to https-only
+    # (https_redirect_status_code 426), so plain-HTTP load tests get "Please use HTTPS".
+    body: { paths: ["/v1/chat/completions"], strip_path: false, protocols: ["http", "https"] }
+    status_code: [200, 201]
+
+- name: Attach ai-proxy plugin → mock upstream
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong_admin }}/routes/mock-chat/plugins"
+    method: POST
+    body_format: json
+    body:
+      name: ai-proxy
+      config:
+        route_type: "llm/v1/chat"
+        auth: { header_name: "Authorization", header_value: "Bearer {{ mock_api_key }}" }
+        model:
+          provider: openai
+          name: "{{ mock_model }}"
+          options: { upstream_url: "{{ mock_base_url }}/v1/chat/completions" }
+    status_code: [201, 409]
+  notify: restart kong
+
+# --- Audit log: file-log plugin → per-request audit trail on disk ---
+# Fairness parity with the other gateways' "doing real work" feature (nexus audit
+# spool, bifrost enable_logging, tensorzero ClickHouse observability): an ai-proxy
+# that only forwards bytes is the upper bound, NOT a fair comparison. The bundled
+# file-log plugin serializes every proxied request/response (Kong log serializer:
+# route/service, status, latencies, sizes) to one JSON record per line, host-native,
+# no extra datastore. GLOBAL (no service/route) so it audits ALL proxy traffic; PUT
+# by a fixed UUID is an idempotent upsert (a re-run POST would duplicate the global
+# plugin — there's no unique constraint to 409 on). file-log is in `bundled`, so the
+# kong.conf `plugins` line needs no change.
+#
+# Perms: the file-log plugin opens its file from the nginx WORKER (runs as `nobody`), NOT via the
+# root master like access/error.log (those fds are opened by the root master and inherited) — so
+# the worker CANNOT create a file in the root-owned /usr/local/kong/logs (it fails silently; the
+# request still 200s, the audit.log just never appears). Give it a dedicated dir it can write to.
+# 0777 on this throwaway-rig log dir (non-sensitive request metadata) lets the worker create the
+# file regardless of which user it runs as; clean.sh truncates it between runs so it can't fill disk.
+- name: Audit log dir for kong file-log (must be writable by the nginx worker)
+  ansible.builtin.file:
+    path: "{{ kong_audit_log_path | dirname }}"
+    state: directory
+    mode: "0777"
+
+- name: Attach file-log plugin globally (per-request audit trail to disk)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong_admin }}/plugins/{{ kong_audit_plugin_id }}"
+    method: PUT
+    body_format: json
+    body:
+      name: file-log
+      config:
+        path: "{{ kong_audit_log_path }}"
+    status_code: [200, 201]
+  notify: restart kong
+
+# NOTE: content scanning (ai-prompt-guard) is deliberately NOT enabled. It is an AI Enterprise
+# plugin in this free kong/2.0.0-ai-gateway build: the Admin API accepts the config, but at runtime
+# the worker only runs it in an unlicensed "warn" mode (logs a license violation per request) and
+# the license-counter can hard-block all traffic under load — so it is not a free, reproducible,
+# legitimate feature to benchmark. There is no free Kong equivalent for inline content scanning, so
+# Kong's free "real work" set here is ai-proxy + file-log + rate-limiting (no nexus-hooks analogue).
+
+# --- Rate limiting / quota: rate-limiting → per-request request counting ---
+# Fairness parity with nexus quota: nexus runs quota + credstats write-behind ON by default
+# (per-request accounting, async-flushed), so this is a real nexus feature, not a Kong-only
+# add-on. NB: the token-based `ai-rate-limiting-advanced` is ENTERPRISE-ONLY in this free
+# ai-gateway build (Admin API rejects it: "enterprise only plugin"), so we use the FREE, bundled
+# `rate-limiting` plugin instead — it counts REQUESTS per window, which actually maps more closely
+# to nexus's request/credit quota than token-counting would. policy=local keeps counters in node
+# memory (no per-request Redis hop → mirrors nexus's async accounting, not a heavier synchronous
+# store). limit_by=ip is always present on this keyless route (default `consumer` errors with no
+# consumer auth). The minute limit is set astronomically high so it NEVER throttles the stress
+# test — we keep only the per-request COUNTING work (the fair cost), never the rejection.
+# Honest caveat: local request-counting is LIGHTER than nexus quota (no async PG flush). GLOBAL +
+# fixed-UUID PUT = idempotent upsert; `rate-limiting` is a classic bundled plugin (no kong.conf
+# `plugins` entry needed, like file-log).
+- name: Attach rate-limiting plugin globally (per-request request counting)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong_admin }}/plugins/{{ kong_ratelimit_plugin_id }}"
+    method: PUT
+    body_format: json
+    # Build the body as ONE Jinja expression (a native dict) so `minute` stays a real JSON NUMBER.
+    # As a YAML mapping, `minute: "{{ x | int }}"` is sent as a STRING (Kong: "minute: expected a
+    # number") — the int filter's result is stringified by the template layer; a nested int inside
+    # a single-expression dict is preserved and body_format=json serializes it as a number.
+    body: "{{ {'name': 'rate-limiting', 'config': {'policy': 'local', 'limit_by': 'ip', 'minute': kong_ratelimit_minute | int}} }}"
+    status_code: [200, 201]
+  notify: restart kong
+
+# Apply the pending `restart kong` NOW (before the smoke). A route/plugin created via the
+# Admin API only becomes live once the proxy worker rebuilds its router — on a just-started
+# Kong that lagged behind the smoke's short retry window, so the first deploy 404'd with
+# "no Route matched" even though the config was correct in PG. Restarting forces an immediate
+# rebuild from PG, so the route is live before we smoke (mirrors the mock/portkey roles).
+- name: Apply the pending Kong restart so the new route/plugin are live before the smoke
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for Kong proxy port (after the restart)
+  ansible.builtin.wait_for: { port: "{{ ports.kong }}", host: 127.0.0.1, timeout: 60 }
+
+- name: Smoke — Kong ai-proxy must hit the mock
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.kong }}/v1/chat/completions"
+    method: POST
+    body_format: json
+    body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_kong" }] }
+    # tolerate 404 during the brief router-rebuild window so the module doesn't hard-fail
+    # mid-loop; `until` is the real gate (a true 200 with the mock's id). The previous task
+    # had `retries` with NO `until`, so it never actually retried — hence the first-deploy flake.
+    status_code: [200, 404]
+    return_content: true
+  register: r
+  retries: 6
+  delay: 5
+  until: "r.status == 200 and 'chatcmpl-mock' in (r.content | default(''))"
+
+# Audit-log smoke: the file-log plugin must write a record for a proxied request — proves
+# the audit trail is live (not just configured), the Kong analogue of the other roles asserting
+# their store received the request. It SENDS ITS OWN request each attempt (don't just `test -s`):
+# right after the config reload some old nginx workers can still be on the previous file path for
+# a beat, so a single pre-sent request may miss; re-issuing traffic each retry lands on a cycled
+# worker and confirms logging. (The request content matches no deny_pattern, so guard lets it
+# through to the mock and file-log records it.)
+- name: Smoke — Kong file-log audit must capture a proxied request
+  ansible.builtin.shell: |
+    curl -s -o /dev/null -m 10 -X POST http://127.0.0.1:{{ ports.kong }}/v1/chat/completions \
+      -H 'Content-Type: application/json' -H 'Authorization: Bearer {{ mock_api_key }}' \
+      -d '{"model":"{{ mock_model }}","messages":[{"role":"user","content":"MOCK_AUDIT_kong"}]}'
+    test -s {{ kong_audit_log_path }}
+  changed_when: false
+  register: kong_audit_check
+  retries: 6
+  delay: 3
+  until: kong_audit_check.rc == 0

@@ -1,0 +1,3 @@
+---
+- name: restart tensorzero
+  ansible.builtin.systemd: { name: tensorzero, state: restarted, daemon_reload: true }

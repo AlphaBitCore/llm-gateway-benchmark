@@ -1,0 +1,310 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  LLM Gateway benchmark matrix. Deploys into an EXISTING VPC/subnet; each selected
+  gateway runs on its own box against a shared mock. Gateways are toggled on/off
+  per parameter so any subset can be deployed. On-demand: deploy / delete-stack.
+
+Parameters:
+  ProjectName: { Type: String, Default: gw-bench }
+  KeyName:     { Type: AWS::EC2::KeyPair::KeyName, Description: SSH key pair }
+  VpcId:       { Type: AWS::EC2::VPC::Id, Description: existing VPC to deploy into }
+  SubnetId:    { Type: AWS::EC2::Subnet::Id, Description: existing public subnet (routes 0.0.0.0/0 to an IGW) }
+  SecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >
+      Existing security group to attach to every box. Blank (default) = the stack
+      creates one with exactly the SSH + gateway/mock/metrics ports it needs. Only
+      set this to reuse an SG you KNOW already opens those ports + intra-SG traffic.
+  AdminCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    AllowedPattern: ^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$
+    Description: CIDR allowed to reach SSH (:22) only. Lock this to your IP/32.
+  AccessCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    AllowedPattern: ^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$
+    Description: CIDR allowed to reach the gateway/UI/mock/metrics ports (public by default so others can reproduce the benchmark).
+  GatewayInstanceType: { Type: String, Default: c6i.4xlarge, Description: "gateway boxes (compute-optimized; not burstable)" }
+  AuxInstanceType:     { Type: String, Default: c6i.4xlarge, Description: "mock + loadtest boxes" }
+  ControlInstanceType: { Type: String, Default: c6i.xlarge, Description: "control box — orchestration only (aws-cli + ansible + bench scripts), not under test; c6i.xlarge = 4 vCPU / 8 GiB" }
+  ControlVolumeSizeGiB: { Type: Number, Default: 200, Description: "control box root gp3 size (GiB). Plain gp3 (3000 IOPS / 125 MB/s baseline) — it only drives Ansible/SSH, not load, so it needs no provisioned IOPS." }
+  VolumeSizeGiB:       { Type: Number, Default: 200, Description: "root gp3 size — every gw box at 200G so audit spill (50G) + NATS jetstream (8G) + PG payload growth never fill the disk (a full disk kills the run)" }
+  # Root gp3 perf. The stress test writes heavily to disk (audit BYTEA + NATS jetstream
+  # + spill spool + PG WAL), so size the volume so it is never the bottleneck — then the
+  # only disk cap left is the INSTANCE's EBS bandwidth (~593 MiB/s sustained / ~1250 burst,
+  # 20k IOPS on c6i.4xlarge). IOPS is set here at launch; gp3 THROUGHPUT is NOT settable
+  # here — the AWS::EC2::Instance Ebs schema has no Throughput property (only AWS::EC2::Volume
+  # and LaunchTemplate do; adding it fails EarlyValidation). Throughput is applied online
+  # post-launch by scripts/set-ebs-throughput.sh (VOLUME_THROUGHPUT, default 1000 MiB/s),
+  # which deploy.sh runs automatically. gp3 ratio rule: throughput(MiB/s) <= 0.25 x IOPS.
+  VolumeIops:          { Type: Number, Default: 12000, MinValue: 3000, MaxValue: 80000, Description: "root gp3 provisioned IOPS (set at launch; >= 4 x the post-launch throughput-MB/s)" }
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  # --- which boxes to deploy (subset selectable) ---
+  DeployMock:       { Type: String, Default: "true",  AllowedValues: ["true","false"] }
+  DeployNexus:      { Type: String, Default: "true",  AllowedValues: ["true","false"] }
+  DeployBifrost:    { Type: String, Default: "true",  AllowedValues: ["true","false"] }
+  DeployLoadtest:   { Type: String, Default: "true",  AllowedValues: ["true","false"] }
+  DeployLitellm:    { Type: String, Default: "false", AllowedValues: ["true","false"] }
+  DeployKong:       { Type: String, Default: "false", AllowedValues: ["true","false"] }
+  DeployPortkey:    { Type: String, Default: "false", AllowedValues: ["true","false"] }
+  DeployTensorzero: { Type: String, Default: "false", AllowedValues: ["true","false"] }
+  DeployControl:    { Type: String, Default: "true",  AllowedValues: ["true","false"], Description: "an in-VPC control box to run the orchestration from (aws-cli/ansible/bench scripts)" }
+
+Conditions:
+  cCreateSg:   !Equals [!Ref SecurityGroupId, ""]
+  cMock:       !Equals [!Ref DeployMock, "true"]
+  cNexus:      !Equals [!Ref DeployNexus, "true"]
+  cBifrost:    !Equals [!Ref DeployBifrost, "true"]
+  cLoadtest:   !Equals [!Ref DeployLoadtest, "true"]
+  cLitellm:    !Equals [!Ref DeployLitellm, "true"]
+  cKong:       !Equals [!Ref DeployKong, "true"]
+  cPortkey:    !Equals [!Ref DeployPortkey, "true"]
+  cTensorzero: !Equals [!Ref DeployTensorzero, "true"]
+  cControl:    !Equals [!Ref DeployControl, "true"]
+
+Resources:
+  Sg:
+    Type: AWS::EC2::SecurityGroup
+    Condition: cCreateSg
+    Properties:
+      GroupDescription: !Sub "${ProjectName} - SSH + gateway/mock ports"
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 22,   ToPort: 22,   CidrIp: !Ref AdminCidr,  Description: SSH/Ansible }
+        - { IpProtocol: tcp, FromPort: 80,   ToPort: 80,   CidrIp: !Ref AccessCidr, Description: nginx (redirects to 443) }
+        - { IpProtocol: tcp, FromPort: 443,  ToPort: 443,  CidrIp: !Ref AccessCidr, Description: nginx HTTPS (Nexus cp-ui + control-plane) }
+        - { IpProtocol: tcp, FromPort: 3050, ToPort: 3050, CidrIp: !Ref AccessCidr, Description: Nexus }
+        - { IpProtocol: tcp, FromPort: 8080, ToPort: 8080, CidrIp: !Ref AccessCidr, Description: Bifrost }
+        - { IpProtocol: tcp, FromPort: 4000, ToPort: 4000, CidrIp: !Ref AccessCidr, Description: LiteLLM }
+        - { IpProtocol: tcp, FromPort: 8000, ToPort: 8001, CidrIp: !Ref AccessCidr, Description: Kong }
+        - { IpProtocol: tcp, FromPort: 8787, ToPort: 8787, CidrIp: !Ref AccessCidr, Description: Portkey }
+        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, CidrIp: !Ref AccessCidr, Description: TensorZero }
+        - { IpProtocol: tcp, FromPort: 3062, ToPort: 3062, CidrIp: !Ref AccessCidr, Description: mock }
+        - { IpProtocol: tcp, FromPort: 9090, ToPort: 9090, CidrIp: !Ref AccessCidr, Description: metrics }
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 0.0.0.0/0, Description: all outbound }
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-sg" }]
+  SgSelfIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: cCreateSg
+    Properties: { GroupId: !Ref Sg, IpProtocol: "-1", SourceSecurityGroupId: !Ref Sg, Description: intra-SG }
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore]
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref Role] }
+
+  # The control box drives the rig from inside the VPC, so it needs more than SSM: the
+  # orchestration scripts call EC2/SSM/CloudFormation (gen-inventory → DescribeInstances,
+  # box.sh → Start/StopInstances, control-ssh-setup → ssm:SendCommand, set-ebs-throughput
+  # → ModifyVolume, deploy preflight → service-quotas). It also runs scripts/gateway.sh,
+  # which does `cfn update-stack` to toggle a gateway's Deploy<Gw> — so CFN, acting with THIS
+  # role, must create/terminate the gateway instance (RunInstances/TerminateInstances/Tags)
+  # and pass the shared instance Role to it (iam:PassRole). This role is attached ONLY to the
+  # control box, so the gateway/mock/loadtest boxes keep their minimal SSM-only Role above.
+  # Read actions take Resource:* (the Describe/Get APIs don't support resource scoping); the
+  # mutating ones are scoped to this stack's region, UpdateStack to this stack, PassRole to the
+  # one instance Role and only when passed to EC2.
+  ControlRole:
+    Type: AWS::IAM::Role
+    Condition: cControl
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore]
+      Policies:
+        - PolicyName: control-orchestration
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ec2:Describe*
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResource
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:ListStackResources
+                  - cloudformation:GetTemplate
+                  - cloudformation:GetTemplateSummary
+                  - cloudformation:ValidateTemplate
+                  - ssm:GetCommandInvocation
+                  - ssm:ListCommandInvocations
+                  - ssm:DescribeInstanceInformation
+                  - servicequotas:GetServiceQuota
+                  - servicequotas:GetAWSDefaultServiceQuota
+                  - sts:GetCallerIdentity
+                Resource: "*"
+              - Effect: Allow
+                # mutating EC2, scoped to this stack's region. RunInstances/TerminateInstances/
+                # Tags are what CFN performs when gateway.sh toggles Deploy<Gw> up/down.
+                Action:
+                  - ec2:StartInstances
+                  - ec2:StopInstances
+                  - ec2:ModifyVolume
+                  - ec2:RunInstances
+                  - ec2:TerminateInstances
+                  - ec2:CreateTags
+                  - ec2:DeleteTags
+                  - ssm:SendCommand
+                Resource: "*"
+                Condition: { StringEquals: { "aws:RequestedRegion": !Ref "AWS::Region" } }
+              - Effect: Allow
+                # gateway.sh runs `cfn update-stack` ON THIS STACK to toggle a gateway.
+                Action: cloudformation:UpdateStack
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
+              - Effect: Allow
+                # CFN launches gateway instances with the shared InstanceProfile → must pass its Role.
+                Action: iam:PassRole
+                Resource: !GetAtt Role.Arn
+                Condition: { StringEquals: { "iam:PassedToService": "ec2.amazonaws.com" } }
+  ControlInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: cControl
+    Properties: { Roles: [!Ref ControlRole] }
+
+  MockInstance:
+    Type: AWS::EC2::Instance
+    Condition: cMock
+    Properties:
+      InstanceType: !Ref AuxInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-mock" }, { Key: Role, Value: mock }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho mock > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  NexusInstance:
+    Type: AWS::EC2::Instance
+    Condition: cNexus
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-nexus" }, { Key: Role, Value: nexus }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho nexus > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  BifrostInstance:
+    Type: AWS::EC2::Instance
+    Condition: cBifrost
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-bifrost" }, { Key: Role, Value: bifrost }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho bifrost > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  LitellmInstance:
+    Type: AWS::EC2::Instance
+    Condition: cLitellm
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-litellm" }, { Key: Role, Value: litellm }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho litellm > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  KongInstance:
+    Type: AWS::EC2::Instance
+    Condition: cKong
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-kong" }, { Key: Role, Value: kong }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho kong > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  PortkeyInstance:
+    Type: AWS::EC2::Instance
+    Condition: cPortkey
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-portkey" }, { Key: Role, Value: portkey }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho portkey > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  TensorzeroInstance:
+    Type: AWS::EC2::Instance
+    Condition: cTensorzero
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-tensorzero" }, { Key: Role, Value: tensorzero }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho tensorzero > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  LoadtestInstance:
+    Type: AWS::EC2::Instance
+    Condition: cLoadtest
+    Properties:
+      InstanceType: !Ref AuxInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-loadtest" }, { Key: Role, Value: loadtest }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho loadtest > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  # Control box: an in-VPC machine you SSH into and drive the rig FROM (aws-cli + ansible
+  # + the bench scripts). It is NOT under test and never runs a gateway, so it stays small
+  # (c6i.xlarge / 4 vCPU / 8 GiB) and uses plain gp3 (no provisioned IOPS). From here the
+  # other boxes are reachable on their PRIVATE IPs via the SG self-ingress, so gen-inventory
+  # picks private IPs automatically (it detects it is on EC2 via IMDS).
+  ControlInstance:
+    Type: AWS::EC2::Instance
+    Condition: cControl
+    Properties:
+      InstanceType: !Ref ControlInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref ControlInstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref ControlVolumeSizeGiB, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-control" }, { Key: Role, Value: control }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho control > /etc/gw-bench-role\ndnf -y install git ansible-core awscli rsync\n" }
+
+Outputs:
+  MockPrivateIp:      { Condition: cMock,       Value: !GetAtt MockInstance.PrivateIp }
+  MockPublicIp:       { Condition: cMock,       Value: !GetAtt MockInstance.PublicIp }
+  NexusPublicIp:      { Condition: cNexus,      Value: !GetAtt NexusInstance.PublicIp }
+  BifrostPublicIp:    { Condition: cBifrost,    Value: !GetAtt BifrostInstance.PublicIp }
+  LitellmPublicIp:    { Condition: cLitellm,    Value: !GetAtt LitellmInstance.PublicIp }
+  KongPublicIp:       { Condition: cKong,       Value: !GetAtt KongInstance.PublicIp }
+  PortkeyPublicIp:    { Condition: cPortkey,    Value: !GetAtt PortkeyInstance.PublicIp }
+  TensorzeroPublicIp: { Condition: cTensorzero, Value: !GetAtt TensorzeroInstance.PublicIp }
+  LoadtestPublicIp:   { Condition: cLoadtest,   Value: !GetAtt LoadtestInstance.PublicIp }
+  ControlPublicIp:    { Condition: cControl,    Value: !GetAtt ControlInstance.PublicIp }
+  ControlPrivateIp:   { Condition: cControl,    Value: !GetAtt ControlInstance.PrivateIp }

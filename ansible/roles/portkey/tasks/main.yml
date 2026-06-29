@@ -1,0 +1,145 @@
+---
+# Portkey Gateway (Node/TypeScript, Hono) host-native → mock.
+# Portkey routes per-request via headers (x-portkey-provider + custom host), so the
+# upstream is set by the loadtest's request headers (see loadtest role / README),
+# not a static config file. No PG/Redis: the OSS gateway is stateless (header-routed,
+# cache off, no DB), so the datastore role is intentionally NOT applied to this host
+# (see site.yml) — installing idle PG/Redis bought nothing. Runs multi-core via PM2.
+
+# AL2023 has no nodejs dnf modules and its default nodejs is 18 (too old for the
+# Portkey build); install the nodejs22 package explicitly and make it the default,
+# same as the nexus role.
+- name: Node.js 22 (Portkey build + runtime)
+  ansible.builtin.dnf:
+    name: [nodejs22, nodejs22-npm, git]
+    state: present
+    allowerasing: true
+
+- name: Make node 22 the default
+  ansible.builtin.command: alternatives --set node /usr/bin/node-22
+  changed_when: false
+  failed_when: false
+
+- name: Clone Portkey gateway
+  ansible.builtin.git:
+    repo: "{{ portkey_repo }}"
+    dest: /opt/portkey
+    depth: 1
+    version: main
+
+- name: Is Portkey already built?
+  ansible.builtin.stat: { path: /opt/portkey/build }
+  register: portkey_build
+
+# Portkey reads conf.json from the gateway root. Without admin_token the bundled local UI at
+# /public is locked ("Admin token is required…"). We keep the upstream's default plugins and
+# add the token. NOTE: `rollup -c` inlines this JSON into build/start-server.js at BUILD time,
+# so a token change only takes effect after a rebuild — hence the build task's `when` below.
+- name: Portkey conf.json (admin_token unlocks the local /public UI)
+  ansible.builtin.copy:
+    dest: /opt/portkey/conf.json
+    mode: "0644"
+    content: |
+      {
+        "admin_token": "{{ portkey_admin_token }}",
+        "plugins_enabled": ["default", "portkey"],
+        "cache": false
+      }
+  register: portkey_conf
+  notify: restart portkey
+
+- name: npm ci (deps)
+  ansible.builtin.command: { cmd: npm ci, chdir: /opt/portkey, creates: /opt/portkey/node_modules }
+
+- name: npm run build (initial build, or rebuild when conf.json changed — token is build-time inlined)
+  ansible.builtin.command: { cmd: npm run build, chdir: /opt/portkey }
+  when: not portkey_build.stat.exists or (portkey_conf is changed)
+  notify: restart portkey
+
+# Run Portkey across ALL cores. The OSS gateway is a single Node process (one event
+# loop ≈ one core), so on a multi-vCPU box it left most CPU idle and capped throughput
+# (measured: ~94% idle, ~1.2k RPS). PM2 cluster mode forks one worker per vCPU sharing
+# the listen socket — fair vs the Go gateways (Nexus/Bifrost) that already use every
+# core. We run pm2-runtime (foreground, no pm2 daemon) under systemd so the unit owns
+# the whole process group and a restart cycles all workers.
+- name: npm global root (to locate pm2-runtime)
+  ansible.builtin.command: npm root -g
+  register: npm_groot
+  changed_when: false
+
+- name: Install PM2 globally (cluster runner)
+  ansible.builtin.command: npm install -g pm2
+  args: { creates: "{{ npm_groot.stdout }}/pm2/bin/pm2-runtime" }
+
+- name: Portkey PM2 ecosystem (cluster across all vCPUs)
+  ansible.builtin.copy:
+    dest: /opt/portkey/ecosystem.config.cjs
+    mode: "0644"
+    content: |
+      // One worker per CPU, sharing the listen socket. env (PORT, TRUSTED_CUSTOM_HOSTS)
+      // is inherited from the systemd unit through pm2-runtime, so it isn't duplicated here.
+      module.exports = {
+        apps: [{
+          name: "portkey",
+          script: "./build/start-server.js",
+          cwd: "/opt/portkey",
+          instances: "max",
+          exec_mode: "cluster",
+        }],
+      }
+  notify: restart portkey
+
+- name: Portkey systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/portkey.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Portkey gateway
+      After=network.target
+      [Service]
+      Type=simple
+      WorkingDirectory=/opt/portkey
+      # pm2-runtime needs HOME (its PM2_HOME = $HOME/.pm2). systemd starts with a clean
+      # env where HOME is unset, which makes pm2-runtime crash in path.join(undefined) —
+      # set it explicitly or the service crash-loops before binding the port.
+      Environment=HOME=/opt/portkey
+      Environment=PORT={{ ports.portkey }}
+      # Portkey blocks private-IP custom hosts (SSRF protection): the mock's private
+      # IP is in 172.16/12, so it must be allow-listed or the proxy returns
+      # {"message":"Invalid custom host"}. Keep the localhost defaults too.
+      Environment=TRUSTED_CUSTOM_HOSTS={{ mock_host }},localhost,127.0.0.1,::1,host.docker.internal
+      # pm2-runtime stays in the foreground (Type=simple) and forks one worker per vCPU
+      # in cluster mode; PORT + TRUSTED_CUSTOM_HOSTS above propagate to every worker.
+      ExecStart=/usr/bin/node {{ npm_groot.stdout }}/pm2/bin/pm2-runtime start /opt/portkey/ecosystem.config.cjs
+      Restart=on-failure
+      LimitNOFILE=1048576
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart portkey
+
+- name: Enable + start Portkey
+  ansible.builtin.systemd: { name: portkey, enabled: true, state: started, daemon_reload: true }
+
+# Apply a pending restart now (unit/env change) so the smoke hits the new env.
+- name: Apply pending portkey restart before smoke
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for Portkey
+  ansible.builtin.wait_for: { port: "{{ ports.portkey }}", host: 127.0.0.1, timeout: 60 }
+
+- name: Smoke — route to mock via Portkey headers
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.portkey }}/v1/chat/completions"
+    method: POST
+    headers:
+      x-portkey-provider: "openai"
+      x-portkey-custom-host: "{{ mock_base_url }}/v1"
+      Authorization: "Bearer {{ mock_api_key }}"
+    body_format: json
+    body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_portkey" }] }
+    return_content: true
+  register: r
+  failed_when: "'chatcmpl-mock' not in (r.content | default(''))"
+  # build entrypoint path / header names may vary by Portkey version — first live
+  # deploy confirms; adjust ExecStart (build/start-server.js) + headers if needed.

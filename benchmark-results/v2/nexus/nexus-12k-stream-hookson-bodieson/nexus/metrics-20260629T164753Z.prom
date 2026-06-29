@@ -1,0 +1,42 @@
+# HELP loadtest_rps achieved throughput req/s
+# TYPE loadtest_rps gauge
+loadtest_rps{stage="1",load="c50"} 4453.45
+loadtest_rps{stage="2",load="c100"} 4285.1
+loadtest_rps{stage="3",load="c200"} 4515.78
+loadtest_rps{stage="4",load="c400"} 4573.96
+loadtest_rps{stage="5",load="c800"} 4597.98
+# HELP loadtest_error_rate fraction of failed requests
+# TYPE loadtest_error_rate gauge
+loadtest_error_rate{stage="1",load="c50"} 0
+loadtest_error_rate{stage="2",load="c100"} 0
+loadtest_error_rate{stage="3",load="c200"} 0
+loadtest_error_rate{stage="4",load="c400"} 0
+loadtest_error_rate{stage="5",load="c800"} 0
+# HELP loadtest_lat_p50_ms latency p50 ms
+# TYPE loadtest_lat_p50_ms gauge
+loadtest_lat_p50_ms{stage="1",load="c50"} 10.336
+loadtest_lat_p50_ms{stage="2",load="c100"} 22.336
+loadtest_lat_p50_ms{stage="3",load="c200"} 43.392
+loadtest_lat_p50_ms{stage="4",load="c400"} 85.248
+loadtest_lat_p50_ms{stage="5",load="c800"} 170.496
+# HELP loadtest_lat_p99_ms latency p99 ms
+# TYPE loadtest_lat_p99_ms gauge
+loadtest_lat_p99_ms{stage="1",load="c50"} 28.736
+loadtest_lat_p99_ms{stage="2",load="c100"} 56.704
+loadtest_lat_p99_ms{stage="3",load="c200"} 73.472
+loadtest_lat_p99_ms{stage="4",load="c400"} 132.608
+loadtest_lat_p99_ms{stage="5",load="c800"} 239.104
+# HELP loadtest_lat_p999_ms latency p99.9 ms
+# TYPE loadtest_lat_p999_ms gauge
+loadtest_lat_p999_ms{stage="1",load="c50"} 42.88
+loadtest_lat_p999_ms{stage="2",load="c100"} 106.752
+loadtest_lat_p999_ms{stage="3",load="c200"} 117.504
+loadtest_lat_p999_ms{stage="4",load="c400"} 164.352
+loadtest_lat_p999_ms{stage="5",load="c800"} 308.224
+# HELP loadtest_ttft_p95_ms time-to-first-token p95 ms
+# TYPE loadtest_ttft_p95_ms gauge
+loadtest_ttft_p95_ms{stage="1",load="c50"} 19.008
+loadtest_ttft_p95_ms{stage="2",load="c100"} 34.688
+loadtest_ttft_p95_ms{stage="3",load="c200"} 56.192
+loadtest_ttft_p95_ms{stage="4",load="c400"} 109.824
+loadtest_ttft_p95_ms{stage="5",load="c800"} 209.408

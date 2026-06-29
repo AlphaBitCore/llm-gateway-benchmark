@@ -1,0 +1,96 @@
+---
+# LiteLLM (Python) host-native proxy → mock. No PG/Redis: no DATABASE_URL (PG is off
+# the hot path) and cache is off, so it runs as a plain multi-worker proxy (uvicorn +
+# uvloop, workers=vcpus) with no datastore — the datastore role is skipped in site.yml.
+# Per CONFIGURE-LITELLM-BIFROST.md: api_base MUST include /v1, api_key any non-empty.
+
+# AL2023's default python3 is 3.9 and pip can't upgrade rpm-managed deps (e.g.
+# "Cannot uninstall requests, RECORD file not found"). Use a dedicated python3.11
+# venv: correct version + isolated from system rpm packages + a clean binary path.
+- name: Python 3.11 (for the litellm venv)
+  ansible.builtin.dnf:
+    name: [python3.11, python3.11-pip]
+    state: present
+
+- name: Create litellm venv + install litellm[proxy]
+  ansible.builtin.shell: |
+    set -e
+    python3.11 -m venv /opt/litellm-venv
+    /opt/litellm-venv/bin/pip install --upgrade pip
+    # uvloop + httptools: uvicorn auto-uses them when present (a faster event loop + C HTTP
+    # parser) — the main lever left for a Python proxy once workers already equal vcpus.
+    /opt/litellm-venv/bin/pip install "litellm[proxy]" uvloop httptools
+  args:
+    creates: /opt/litellm-venv/bin/litellm
+
+- name: LiteLLM config dir
+  ansible.builtin.file: { path: /etc/litellm, state: directory, mode: "0755" }
+
+- name: LiteLLM config.yaml → mock (api_base WITH /v1)
+  ansible.builtin.copy:
+    dest: /etc/litellm/config.yaml
+    mode: "0644"
+    content: |
+      model_list:
+        - model_name: {{ mock_model }}
+          litellm_params:
+            model: openai/{{ mock_model }}
+            api_base: {{ mock_base_url }}/v1
+            api_key: {{ mock_api_key }}
+      litellm_settings:
+        drop_params: true
+        # Cache OFF: the bench cache-busts every prompt, so a cache never hits — it would only
+        # add a Redis GET+SET of pure overhead per request and break the "gateway cache off"
+        # parity (nexus/bifrost run cache off). With it off, LiteLLM needs no Redis at all.
+        cache: false
+        turn_off_message_logging: true
+      # master_key enables the bundled Admin UI login (admin / this key) and makes the
+      # proxy require it. No database_url: the UI logs in + shows config-backed pages, but
+      # DB-backed pages (virtual keys / users / spend logs) stay inert — kept off on purpose
+      # so litellm stays a pure proxy on the hot path (its PG would be key/budget mgmt, not
+      # the measured path; see the systemd unit note). To get the full UI, add
+      # `database_url: postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost/{{ pg_bench_db }}`
+      # here — but that changes the proxy baseline, so it's a deliberate opt-in, not default.
+      general_settings:
+        master_key: {{ litellm_master_key }}
+  notify: restart litellm
+
+- name: LiteLLM systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/litellm.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=LiteLLM proxy
+      After=network.target
+      [Service]
+      Type=simple
+      # No PG, no Redis: no DATABASE_URL (litellm's PG is virtual-key/budget mgmt, off the
+      # proxy hot path) and cache is off (see config.yaml), so it runs as a plain multi-worker
+      # proxy with no datastore — the measured hot path. nexus differs (PG = hot-path audit).
+      Environment=LITELLM_LOG=ERROR
+      ExecStart=/opt/litellm-venv/bin/litellm --config /etc/litellm/config.yaml --host 0.0.0.0 --port {{ ports.litellm }} --num_workers {{ ansible_processor_vcpus | default(8) }}
+      Restart=on-failure
+      LimitNOFILE=1048576
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart litellm
+
+- name: Enable + start LiteLLM
+  ansible.builtin.systemd: { name: litellm, enabled: true, state: started, daemon_reload: true }
+
+- name: Wait for LiteLLM
+  ansible.builtin.wait_for: { port: "{{ ports.litellm }}", host: 127.0.0.1, timeout: 90 }
+
+- name: Smoke — must hit the mock
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.litellm }}/v1/chat/completions"
+    method: POST
+    headers: { Authorization: "Bearer {{ litellm_master_key }}" }
+    body_format: json
+    body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_litellm" }] }
+    return_content: true
+  register: r
+  failed_when: "'chatcmpl-mock' not in (r.content | default(''))"
+  # The proxy now requires master_key (set in config.yaml general_settings), so the smoke
+  # authenticates with it — and so must the benchmark (lib.sh AUTH_litellm = same key).

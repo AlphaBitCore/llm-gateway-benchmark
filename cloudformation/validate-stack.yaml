@@ -1,0 +1,68 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Minimal live-validation into an EXISTING VPC/subnet (for accounts at the VPC
+  limit). Creates SG + IAM + ONE t2.nano with the real UserData
+  shape; does NOT create a VPC. Proves the resource mechanics deploy. Delete after.
+
+Parameters:
+  ProjectName: { Type: String, Default: nexus-perf-validate }
+  KeyName:     { Type: AWS::EC2::KeyPair::KeyName }
+  VpcId:       { Type: AWS::EC2::VPC::Id, Description: existing VPC to deploy into }
+  SubnetId:    { Type: AWS::EC2::Subnet::Id, Description: existing public subnet (routes 0.0.0.0/0 to an IGW) }
+  AdminCidr:   { Type: String, Default: 0.0.0.0/0 }
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Resources:
+  Sg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub "${ProjectName} validation SG"
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref AdminCidr, Description: SSH }
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 0.0.0.0/0, Description: all outbound }
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-sg" }]
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore]
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref Role] }
+  ValidateInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t2.nano
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      # subnet default is MapPublicIpOnLaunch=false → force a public IP on the ENI
+      NetworkInterfaces:
+        - DeviceIndex: 0
+          AssociatePublicIpAddress: true
+          SubnetId: !Ref SubnetId
+          GroupSet: [!Ref Sg]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: 20, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-box" }
+        - { Key: Role, Value: validate }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -eux
+          echo validate > /etc/nexus-perf-role
+          dnf -y install git ansible-core
+          touch /home/ec2-user/VALIDATE_OK
+
+Outputs:
+  InstanceId: { Value: !Ref ValidateInstance }
+  PublicIp:   { Value: !GetAtt ValidateInstance.PublicIp }
+  SsmConnect: { Value: !Sub "aws ssm start-session --target ${ValidateInstance}" }

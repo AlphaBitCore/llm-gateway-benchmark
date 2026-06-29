@@ -1,0 +1,69 @@
+---
+# Base tuning + toolchain applied to every box. Idempotent.
+
+# Authorize the operator's own SSH public key(s) so they can log in without the
+# stack key pair. Keys come from the `extra_ssh_public_keys` list and/or a local
+# file (default ansible/authorized_keys, one key per line). Empty = no-op.
+- name: Authorize operator SSH public keys (passwordless login)
+  ansible.posix.authorized_key:
+    user: "{{ ansible_user | default('ec2-user') }}"
+    key: "{{ item }}"
+    state: present
+  loop: "{{ (extra_ssh_public_keys | default([])) + extra_ssh_key_file_lines }}"
+  vars:
+    extra_ssh_key_file_lines: >-
+      {{ (lookup('file', extra_ssh_public_keys_file, errors='ignore') | default('', true)).splitlines()
+         | map('trim') | select('match', '^(ssh-|ecdsa-|sk-)') | list }}
+  when: item | length > 0
+
+- name: Base packages
+  ansible.builtin.dnf:
+    name:
+      - git
+      - gcc
+      - gcc-c++
+      - make
+      - cmake
+      - tar
+      - gzip
+      - jq
+      - htop
+      - sysstat
+      - util-linux        # taskset / cpuset for core pinning
+    state: present
+
+# --- Kernel / network tuning for high-RPS (few-K concurrency) benchmarks ---
+- name: Sysctl tuning
+  ansible.posix.sysctl:
+    name: "{{ item.k }}"
+    value: "{{ item.v }}"
+    sysctl_file: /etc/sysctl.d/99-perf.conf
+    reload: true
+  loop:
+    - { k: fs.file-max,                  v: "2000000" }
+    - { k: net.core.somaxconn,           v: "65535" }
+    - { k: net.core.netdev_max_backlog,  v: "65535" }
+    - { k: net.ipv4.ip_local_port_range, v: "1024 65535" }
+    - { k: net.ipv4.tcp_tw_reuse,        v: "1" }
+    - { k: net.ipv4.tcp_fin_timeout,     v: "15" }
+    - { k: net.ipv4.tcp_max_syn_backlog, v: "65535" }
+
+- name: File-descriptor limits (gateways + generator open many sockets)
+  ansible.builtin.copy:
+    dest: /etc/security/limits.d/99-perf.conf
+    content: |
+      *  soft  nofile  1048576
+      *  hard  nofile  1048576
+    mode: "0644"
+
+- name: systemd default + service NOFILE
+  ansible.builtin.copy:
+    dest: /etc/systemd/system.conf.d/99-perf.conf
+    content: |
+      [Manager]
+      DefaultLimitNOFILE=1048576
+    mode: "0644"
+  notify: reload systemd
+
+# No Go toolchain: every gateway/mock/loadtest binary ships prebuilt in artifacts/
+# (copied by its role), so nothing compiles on-box.

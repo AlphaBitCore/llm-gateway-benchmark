@@ -1,0 +1,44 @@
+{
+  "_comment": "Perf tier 1/3 — STREAMING (SSE) variant of perf-128-nonstream.json. 128 input / 128 output tokens, the synthetic 128:128 shape (NVIDIA/vLLM). Streaming surfaces TTFT (time-to-first-token) — the gateway's first-byte overhead — which is the metric that matters for SSE clients. At this size body cost is negligible, so TTFT is dominated by the gateway's fixed per-request path (auth/quota/routing/audit enqueue). Sized prompts on a MOCK upstream, cache bypassed. Pass -vk and optionally -target/-model on the CLI. Companion tiers: perf-550-stream.json, perf-hotpath-stream.json (~12.5k long-context).",
+  "defaults": {
+    "protocol": "openai-chat",
+    "target": "http://localhost:3050/v1/chat/completions",
+    "headers": {
+      "Authorization": "Bearer REPLACE_WITH_VK"
+    },
+    "model": "mock-gpt-4o-mini",
+    "max_tokens": 128
+  },
+  "stages": [
+    { "concurrency": 50,  "duration": "30s" },
+    { "concurrency": 100, "duration": "30s" },
+    { "concurrency": 200, "duration": "30s" },
+    { "concurrency": 400, "duration": "30s" },
+    { "concurrency": 600, "duration": "30s" },
+    { "concurrency": 800, "duration": "30s" }
+  ],
+  "warmup": "15s",
+  "cache_mode": "bust",
+  "correlation": {
+    "uuid_in_prompt": true,
+    "header": "x-request-id"
+  },
+  "thresholds": {
+    "ttft_p95_ms": 0,
+    "p95_ms": 0,
+    "error_rate": 0.02
+  },
+  "scenarios": [
+    {
+      "name": "overhead-128-stream",
+      "weight": 100,
+      "turns": 1,
+      "stream": true,
+      "max_tokens": 128,
+      "content": {
+        "mode": "sized",
+        "approx_input_tokens": 128
+      }
+    }
+  ]
+}

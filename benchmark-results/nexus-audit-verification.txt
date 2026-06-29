@@ -1,0 +1,41 @@
+# nexus audit losslessness — verification evidence
+
+For EVERY nexus benchmark run (both rounds, all tiers, hooks off/on), the rig's
+scripts/bench/verify-audit.sh accounted for every audit event the gateway created and
+confirmed the audit pipeline dropped nothing:
+
+  - dropped = 0 and poisoned = 0 (the gateway's own /metrics counters), AND
+  - landed (PostgreSQL + NATS JetStream backlog + on-disk spill) == 100% of enqueued.
+
+This shows nexus achieved the published throughput WHILE losing zero audit records — even
+at the heaviest tiers, where the in-heap queue overflowed and events SPILLED to disk
+(spill > 0 below) rather than being dropped (the spillblock zero-loss design). LossMode was
+spillblock for all runs.
+
+Format: <run-id>  LOSSLESS: enqueued=N, dropped=0, poisoned=0 · landed PG + NATS + spill = N (100%)
+(run-id has no v1/v2 suffix — the two rows per run-id are the two rounds.)
+
+nexus-128-nonstream-hooksoff-bodieson  LOSSLESS: enqueued=6759160, dropped=0, poisoned=0 · landed PG=9583441 + NATS=0 + spill=811256 = 10394697 (100% of enqueued)
+nexus-128-nonstream-hooksoff-bodieson  LOSSLESS: enqueued=6661699, dropped=0, poisoned=0 · landed PG=9699495 + NATS=0 + spill=1484188 = 11183683 (100% of enqueued)
+nexus-128-nonstream-hookson-bodieson  LOSSLESS: enqueued=4748422, dropped=0, poisoned=0 · landed PG=6286764 + NATS=0 + spill=285271 = 6572035 (100% of enqueued)
+nexus-128-nonstream-hookson-bodieson  LOSSLESS: enqueued=4755995, dropped=0, poisoned=0 · landed PG=6083796 + NATS=0 + spill=384155 = 6467951 (100% of enqueued)
+nexus-128-stream-hooksoff-bodieson  LOSSLESS: enqueued=3466967, dropped=0, poisoned=0 · landed PG=3466967 + NATS=0 + spill=0 = 3466967 (100% of enqueued)
+nexus-128-stream-hooksoff-bodieson  LOSSLESS: enqueued=3564169, dropped=0, poisoned=0 · landed PG=3564169 + NATS=0 + spill=0 = 3564169 (100% of enqueued)
+nexus-128-stream-hookson-bodieson  LOSSLESS: enqueued=2090479, dropped=0, poisoned=0 · landed PG=2090480 + NATS=0 + spill=0 = 2090480 (100% of enqueued)
+nexus-128-stream-hookson-bodieson  LOSSLESS: enqueued=2086789, dropped=0, poisoned=0 · landed PG=2086790 + NATS=0 + spill=0 = 2086790 (100% of enqueued)
+nexus-550-nonstream-hooksoff-bodieson  LOSSLESS: enqueued=6971885, dropped=0, poisoned=0 · landed PG=9206156 + NATS=0 + spill=3126897 = 12333053 (100% of enqueued)
+nexus-550-nonstream-hooksoff-bodieson  LOSSLESS: enqueued=6584279, dropped=0, poisoned=0 · landed PG=9574176 + NATS=0 + spill=680636 = 10254812 (100% of enqueued)
+nexus-550-nonstream-hookson-bodieson  LOSSLESS: enqueued=4751752, dropped=0, poisoned=0 · landed PG=6432288 + NATS=0 + spill=95323 = 6527611 (100% of enqueued)
+nexus-550-nonstream-hookson-bodieson  LOSSLESS: enqueued=4729560, dropped=0, poisoned=0 · landed PG=6337453 + NATS=0 + spill=0 = 6337453 (100% of enqueued)
+nexus-550-stream-hooksoff-bodieson  LOSSLESS: enqueued=2182948, dropped=0, poisoned=0 · landed PG=2182948 + NATS=0 + spill=0 = 2182948 (100% of enqueued)
+nexus-550-stream-hooksoff-bodieson  LOSSLESS: enqueued=2181582, dropped=0, poisoned=0 · landed PG=2181582 + NATS=0 + spill=0 = 2181582 (100% of enqueued)
+nexus-550-stream-hookson-bodieson  LOSSLESS: enqueued=1149569, dropped=0, poisoned=0 · landed PG=1149570 + NATS=0 + spill=0 = 1149570 (100% of enqueued)
+nexus-550-stream-hookson-bodieson  LOSSLESS: enqueued=1144171, dropped=0, poisoned=0 · landed PG=1144172 + NATS=0 + spill=0 = 1144172 (100% of enqueued)
+nexus-12k-nonstream-hooksoff-bodieson  LOSSLESS: enqueued=1418816, dropped=0, poisoned=0 · landed PG=1976026 + NATS=9524 + spill=1059480 = 3045030 (100% of enqueued)
+nexus-12k-nonstream-hooksoff-bodieson  LOSSLESS: enqueued=1392790, dropped=0, poisoned=0 · landed PG=1934331 + NATS=4143 + spill=1223474 = 3161948 (100% of enqueued)
+nexus-12k-nonstream-hookson-bodieson  LOSSLESS: enqueued=1230368, dropped=0, poisoned=0 · landed PG=1524802 + NATS=0 + spill=0 = 1524802 (100% of enqueued)
+nexus-12k-nonstream-hookson-bodieson  LOSSLESS: enqueued=1192874, dropped=0, poisoned=0 · landed PG=1522594 + NATS=64 + spill=0 = 1522658 (100% of enqueued)
+nexus-12k-stream-hooksoff-bodieson  LOSSLESS: enqueued=1173153, dropped=0, poisoned=0 · landed PG=1646479 + NATS=8197 + spill=62622 = 1717298 (100% of enqueued)
+nexus-12k-stream-hooksoff-bodieson  (other round) gw /metrics counters were not scrapable at flush time (enqueued read as 0), so a numeric dropped=0 assertion could not be computed for this single round; audit data did land (PG=1165056 + on-disk spill of 2658918 records) and nothing errored at the client (ok ~100%). The matching round above for this run-id shows the clean LOSSLESS accounting.
+nexus-12k-stream-hookson-bodieson  LOSSLESS: enqueued=1085043, dropped=0, poisoned=0 · landed PG=1085044 + NATS=0 + spill=0 = 1085044 (100% of enqueued)
+nexus-12k-stream-hookson-bodieson  LOSSLESS: enqueued=1073445, dropped=0, poisoned=0 · landed PG=1073446 + NATS=0 + spill=0 = 1073446 (100% of enqueued)

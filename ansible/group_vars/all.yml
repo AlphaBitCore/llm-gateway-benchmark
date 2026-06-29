@@ -1,0 +1,212 @@
+---
+# Shared variables for the LLM-gateway benchmark matrix.
+# Override per-run via -e or by editing here.
+
+# --- Operator SSH access (passwordless login with your own key) ---
+# Provide YOUR public key(s) via the BENCH_SSH_PUBLIC_KEYS environment variable
+# (NOT committed in config) — one or more keys separated by ';' or newlines, e.g.
+#   export BENCH_SSH_PUBLIC_KEYS="ssh-ed25519 AAAA... me ; ssh-rsa AAAA... laptop"
+# They are added to every box's ec2-user so you can SSH in without the stack key
+# pair. Empty (unset) = no-op. (-e extra_ssh_public_keys=[...] still works too.)
+extra_ssh_public_keys: >-
+  {{ (lookup('env', 'BENCH_SSH_PUBLIC_KEYS') | default('', true)).split(';')
+     | map('trim') | select('match', '^(ssh-|ecdsa-|sk-)') | list }}
+extra_ssh_public_keys_file: "{{ playbook_dir }}/authorized_keys"
+
+# --- Toolchain versions ---
+# (no go_version: all Go binaries ship prebuilt in artifacts/ — nothing compiles on-box)
+node_major: "22"            # Portkey gateway
+postgres_major: "16"
+redis_pkg: "redis6"          # AL2023 package name
+
+# --- Disk (gp3 root volume throughput) ---
+# site.yml's disk-perf gate reconciles every stack box's gp3 root volume to this throughput
+# (MiB/s) from the Ansible controller, since CFN can't set gp3 throughput at launch. bench_stack
+# is the CloudFormation stack the boxes belong to (default gw-bench); override with
+# -e bench_stack=<name> for a differently-named stack.
+bench_stack: gw-bench
+bench_volume_throughput: 1000
+
+# --- Shared mock upstream ---
+# The gateways forward here. Set mock_host to the mock box's PRIVATE IP
+# (scripts/gen-inventory.sh fills this from the CloudFormation MockPrivateIp output).
+# Fallback: the public hosted instance (no deploy needed) — see nexus-mock-provider/README.
+mock_host: "{{ hostvars[groups['mock'][0]].private_ip | default('127.0.0.1') }}"
+mock_port: 3062
+mock_base_url: "http://{{ mock_host }}:{{ mock_port }}"
+mock_model: "mock-gpt-4o"          # the model every gateway calls. The mock ECHOES any
+                                   # model id, so this need not be in its /v1/models catalog
+                                   # (which now advertises mock-gpt-5.5/4.1/o3/… via
+                                   # --model-prefix mock) — it just has to start with mock-.
+mock_api_key: "sk-mock-bench"      # mock ignores the key; gateways still need one set
+
+# --- Gateway listen ports (must match the CloudFormation security group) ---
+ports:
+  nexus: 3050
+  bifrost: 8080
+  litellm: 4000
+  kong: 8000
+  kong_admin: 8001
+  portkey: 8787
+  tensorzero: 3000
+
+# --- Kong audit log (file-log plugin) ---
+# Parity with the other gateways' "doing real work" feature (nexus audit spool, bifrost
+# enable_logging, tensorzero ClickHouse observability): a bare ai-proxy that only forwards
+# bytes is the upper-bound, NOT a fair comparison. The bundled file-log plugin serializes
+# every request/response to one JSON audit record per line on disk — Kong's host-native
+# audit trail, no extra datastore. Written under a dedicated dir the kong role makes
+# worker-writable: the file-log plugin opens its file from the nginx WORKER (runs as
+# `nobody`), NOT via the root master like access/error.log, so it can't create a file in
+# the root-owned /usr/local/kong/logs — it needs a directory it can write to (see the role).
+# Fixed UUID so the global plugin upserts idempotently via PUT (a re-run POST /plugins would
+# duplicate it — a global file-log has no unique constraint to 409 on). See the kong role.
+kong_audit_log_path: "/var/log/kong/audit.log"
+kong_audit_plugin_id: "a0000000-0000-0000-0000-0000000000a1"
+
+# --- Kong content inspection: NOT enabled (no free equivalent) ---
+# Kong's content-scan plugin (ai-prompt-guard) is AI Enterprise in this free ai-gateway build:
+# it only runs in an unlicensed warn mode and the license-counter can hard-block under load, so
+# it is not a free/reproducible feature to benchmark. There is no free Kong analogue of nexus's
+# content hooks, so Kong has no hooks-off/on equivalent — its free "real work" set is ai-proxy
+# (routing) + file-log (audit) + rate-limiting (request counting).
+
+# --- Kong rate limiting / quota (rate-limiting plugin) ---
+# Parity with nexus quota accounting: nexus runs NEXUS_QUOTA_WRITE_BEHIND + NEXUS_CREDSTATS_
+# WRITE_BEHIND ON by default (gateway code defaults) — i.e. per-request quota + credential-
+# stats accounting on the hot path, flushed write-behind (async). The token-based
+# ai-rate-limiting-advanced is ENTERPRISE-ONLY in this free ai-gateway build, so we use the FREE
+# bundled `rate-limiting` plugin: it counts REQUESTS per window, which maps more closely to nexus's
+# request/credit quota than tokens would.
+# FAIRNESS knobs:
+#   policy: local    → counters in node memory, NO Redis round-trip per request — mirrors nexus's
+#                      async accounting. (policy: redis would be a per-request network hop, HEAVIER
+#                      than nexus → unfair; don't use it.) Honest caveat: local counting is still
+#                      LIGHTER than nexus quota (no async PG flush).
+#   limit_by: ip     → always present on our keyless route (the default `consumer` would error
+#                      "No consumer/credential" since the benchmark sends no consumer auth).
+#   minute huge      → it's a stress test: the limit must NEVER throttle, so we keep only the
+#                      per-request COUNTING work (the fair cost), not the rejection.
+kong_ratelimit_plugin_id: "a0000000-0000-0000-0000-0000000000a3"
+kong_ratelimit_minute: 1000000000        # 1e9 requests/min — effectively unlimited
+
+# --- Nexus tuning ---
+# Most perf env vars ship as CODE DEFAULTS in the gateway, and the default IS the rig's optimal
+# value, so they are not set here — a stock deploy needs zero perf-config. What remains below is
+# GOMEMLIMIT (must be explicit on bare EC2 — no cgroup cap to auto-detect), the upstream keepalive
+# pool (right-sized from data), plus a few knobs that are not yet code defaults.
+
+# GOMEMLIMIT MUST stay explicit on bare EC2: the gateway auto-sets it from the cgroup memory
+# limit, but a bare EC2 host has no cgroup cap so auto-detect finds nothing. PERCENT of box RAM
+# (from ansible_memtotal_mb) so it auto-scales with the instance — never hardcode. ~70% of a
+# 32G c6i.4xlarge ≈ 22GiB; the GC tightens near it so the gw never OOMs at high SSE concurrency
+# / ~50KB bodies. Set nexus_gomemlimit to override ai-gateway with a literal (e.g. "20GiB").
+nexus_gomemlimit_pct: 70
+# The co-located Go services with UNBOUNDED heaps (ai-gateway, hub, control-plane) each need their
+# own GOMEMLIMIT — bare EC2 has no cgroup cap, so an uncapped heap can grow until the OOM killer
+# kills it (e.g. a connectrpc alloc spike on the hub). Each is a PERCENT of box RAM
+# (auto-scales with the instance) — never hardcode.
+# Sized from MEASURED data, not theory: in testing the box peaked at 92% RAM at
+# the heaviest tier (12k-nonstream-hooks-on-bodies-on), leaving ~2.5 GiB free — with ai-gw at 70%
+# and the others uncapped. So: ai 70 (perf-critical, drives that peak — keep it); the persistence
+# side stays LEAN so the spare RAM is OS page cache that smooths PG/spill disk IO (the disk, not
+# RAM, is the audit-path bottleneck). hub 10 (~3.1G) is above its <1G normal use but small enough
+# that a connectrpc spike DURING the 92% peak still fits the ~2.5G free + GC-throttles instead of
+# OOMing; cp 3 (~0.9G) is generous for the control-plane, which is idle on the benchmark path (no
+# users / no load). These caps are runaway ceilings, NOT reservations — real peak (92%) is well
+# under the ceiling sum, which is why the box doesn't OOM.
+# NATS is deliberately NOT capped: its heap is the NEXUS_EVENTS JetStream stream, which is
+# MEMORY-backed and already bounded by events_max_bytes (~15% RAM), so it can't run away — and a
+# GOMEMLIMIT below that footprint STARVES the stream (NATS err 10028 "insufficient memory" →
+# hub can't ensure the stream → crash-loop). nats manages its own memory via the stream config.
+nexus_hub_gomemlimit_pct: 10
+nexus_cp_gomemlimit_pct: 3
+
+# Upstream (gw->mock) keepalive pool — RIGHT-SIZED FROM TEST DATA, not arbitrary. The pool
+# must be >= the peak concurrent OUTBOUND conns to the mock so they are reused, not closed and
+# reopened (socket churn). Peak TOTAL established conns on the box was ~1800 (550 non-SSE at
+# c1600; inbound + outbound + local PG/redis/nats), so the outbound share is well under that.
+# PER_HOST = 2000 is the effective cap for the single mock host (covers the ~1800 peak with
+# headroom); the total pool = 5000 keeps the conventional total >= per-host with extra room.
+# (The gateway code default per-host 500 can churn at c1600, so we keep an explicit,
+# data-backed value instead of the default.)
+nexus_upstream_max_idle_conns: 5000
+nexus_upstream_max_idle_conns_per_host: 2000
+
+# Not in the code-default set — keep. On-disk spill spool (no-loss overflow target) + frame:
+nexus_audit_spool_dir: "/var/lib/nexus/audit-spool"
+nexus_audit_spool_max_total_mb: 51200    # 50 GiB on-disk spill buffer
+# 256 KB audit frame. Small frames publish OFTEN → drain the gw's bounded audit queue fast → fewest
+# drops (drops are RPS-driven; a 4 MB frame measured ~5× more loss at the worst tier — 12.4% vs
+# 2.6%). Also < NATS's 1 MB default max_payload.
+nexus_audit_frame_max_bytes: 262144
+nexus_nats_max_payload: "8MB"     # NATS server max_payload (consumed by the nexus role's nats.conf).
+                                  # The audit frame is < 1 MB, so this is not the binding limit.
+# Gateway bounded in-heap audit queue (records). Bigger = absorbs more high-RPS burst before it
+# starts dropping. Set to 100k — the code default 10k dropped ~5× more at the worst tier
+# (high-RPS bodies-on). Cheap: records are small (a few KB), so 100k ≈ tens–hundreds MB.
+nexus_audit_max_queued_records: 100000
+# Hub disk-write path: COPY->staging->INSERT…SELECT ON CONFLICT (tighter WAL, less server CPU)
+# with a large drain batch it amortizes over (any COPY error falls back to per-item pgx.Batch).
+nexus_hub_traffic_copy: "1"
+nexus_hub_consumer_batch_size: 2000   # live perf-box value (larger drain batch, more amortized)
+# pprof CPU-profile length (seconds) captured on SIGUSR1; monitor.sh triggers it.
+nexus_pprof_cpu_seconds: 30
+# NOTE: NEXUS_HUB_AUDIT_DRAIN_DUTY_CYCLE is deliberately LEFT UNSET. On this single-box
+# rig (Hub colocated with the gateway) the DEFAULT fixed throttle yields memory-bandwidth
+# /PG to the gateway core path — measured +~22% gateway RPS (200 VU ~5150->6290, no loss)
+# on a core-rich box, where the adaptive (=0) CPU probe can't see memory-bw contention.
+# =1 = OFF/full-speed drain (only right for a DEDICATED Hub box) and is SUBOPTIMAL here;
+# the default (unset) is the best setting.
+# NOTE: NEXUS_HOOK_UNION_PRESCAN is deliberately LEFT UNSET (= ON, the optimal posture).
+# It folds the enabled content hooks' raw-body prescans into ONE Vectorscan pass instead
+# of one cgo scan per hook — measured +~25% gateway RPS at the saturated tiers
+# (12k-nonstream-hooks-on-bodies-on, 100% success). Set NEXUS_HOOK_UNION_PRESCAN=0 ONLY
+# for an A/B baseline (reverts to the per-hook loop). The artifacts/linux-amd64 binaries
+# are built -tags vectorscan against a libhs compiled with -DBUILD_AVX512=ON
+# (avx512vbmi present on the c6i) — ~8-14% extra scan-cost cut at zero coverage risk;
+# rebuild libhs with AVX512 only on hosts that report avx512vbmi.
+# Inter-service shared secrets (INTERNAL_SERVICE_TOKEN, CREDENTIAL_ENCRYPTION_KEY,
+# etc.) are generated on the box once into /etc/nexus/secrets.env (openssl rand -hex
+# 32) — never committed. See the nexus role. The gateway entropy-checks the master
+# key, so fixed/example values are rejected.
+
+# (Nexus deploys from ASSETS ONLY — no source checkout. The Prisma DB tooling ships
+# as the self-contained artifacts/db-migrate asset and the OAuth login helper is
+# vendored as scripts/nexus-auth.sh, so NEXUS_REPO_SRC / a repo rsync are gone.)
+
+# Bifrost runs via its official npx launcher (no source build): the launcher fetches
+# the prebuilt, UI-embedded gateway binary for the platform. transport_version pins it.
+bifrost_launcher: "@maximhq/bifrost"
+bifrost_transport_version: "v1.5.16"
+
+# Public gateways (cloned/installed on the box directly):
+portkey_repo: "https://github.com/Portkey-AI/gateway"
+
+# --- Datastore standardization (everyone PG + Redis, host-native) ---
+pg_bench_db: "gatewaybench"
+pg_bench_user: "bench"
+pg_bench_password: "benchpass"      # local rig only; never a real secret
+# PG max_wal_size as a RATIO of the ROOT DISK (not hardcoded) — same principle as GOMEMLIMIT being
+# a % of RAM, but WAL's constraint is DISK SPACE (pg_wal shares the root volume with data + audit
+# payload + the audit spill spool), so the base is disk, not RAM. The PG default 1GB is pathological
+# here: at the rig's WAL rate it forces a checkpoint every ~7s (storm — the checkpointer re-flushes
+# hot dirty pages). Sized to keep checkpoints time-driven, clamped [floor, cap]: the cap bounds WAL
+# disk use + crash-recovery replay time; on bigger prod disks it auto-scales toward the workload-
+# ideal (WAL_rate × checkpoint_timeout). 7% of 120 GiB ≈ 8.6 GB (the value validated on the rig).
+pg_max_wal_size_pct: 7
+pg_max_wal_size_floor_mb: 2048      # 2 GiB min (tiny disks)
+pg_max_wal_size_cap_mb: 32768       # 32 GiB max (caps WAL footprint + crash-recovery RTO)
+
+# LiteLLM proxy master key. Enables the bundled Admin UI login (username `admin`,
+# password = this key) AND makes the proxy require it — so the benchmark passes it as
+# litellm's virtual key (lib.sh AUTH_litellm must match). Local rig only; never a real secret.
+litellm_master_key: "sk-benchpass"
+
+# Portkey local-UI admin token (conf.json.admin_token). Without it the bundled /public UI is
+# locked. Unlock the UI by entering this token (or send `Authorization: Bearer <token>`). The
+# proxy API itself is unaffected (it stays header-routed, no key). Local rig only; not a secret.
+portkey_admin_token: "benchpass"
+
+# --- VPC CIDR (mock systemd IPAddressAllow must include this for multi-box reach) ---
+vpc_cidr: "10.0.0.0/16"

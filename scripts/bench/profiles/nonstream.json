@@ -1,0 +1,27 @@
+{
+  "_comment": "Benchmark hot-path profile: non-streaming, one sized prompt, cache busted. target/model/headers(vk)/stages are overridden per-run by run.sh via loadtest flags; this file fixes the request SHAPE so every gateway is measured identically.",
+  "defaults": {
+    "protocol": "openai-chat",
+    "target": "http://REPLACE_TARGET/v1/chat/completions",
+    "headers": { "Authorization": "Bearer REPLACE_WITH_VK" },
+    "model": "mock-gpt-4o",
+    "max_tokens": 64
+  },
+  "stages": [
+    { "concurrency": 50,  "duration": "25s" },
+    { "concurrency": 100, "duration": "25s" },
+    { "concurrency": 150, "duration": "25s" },
+    { "concurrency": 200, "duration": "60s" }
+  ],
+  "warmup": "10s",
+  "cache_mode": "bust",
+  "correlation": { "uuid_in_prompt": true, "header": "x-request-id" },
+  "_reuse_body_note": "reuse_body marshals the body once and reuses it zero-copy (removes the per-request 50KB json.Marshal that caps the generator's RPS). Correlation stays on x-request-id. VALID ONLY with the gateway cache OFF (the benchmark runs cache-off); turn it false if you test cache-on.",
+  "reuse_body": true,
+  "scenarios": [
+    {
+      "name": "bench-nonstream", "weight": 100, "turns": 1, "stream": false, "max_tokens": 64,
+      "content": { "mode": "sized", "approx_input_tokens": 12000 }
+    }
+  ]
+}

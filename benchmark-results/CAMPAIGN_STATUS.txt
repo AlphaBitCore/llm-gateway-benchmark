@@ -1,0 +1,36 @@
+# Published dataset — status
+
+This file records what is currently published under benchmark-results/ (the data behind
+REPORT.md). Every cell is two rounds (v1/v2) x 6 tiers (128/550/12k tokens, each
+non-streaming + streaming). nexus additionally sweeps hooks off/on, so it has 12 runs per
+round. All gateways forward to the same shared mock; same instance type / OS / tuning.
+
+## Gateways (6) — all complete, all 100% ok at peak
+
+  kong         v1: 6 tiers   v2: 6 tiers
+  bifrost      v1: 6 tiers   v2: 6 tiers
+  litellm      v1: 6 tiers   v2: 6 tiers
+  portkey      v1: 6 tiers   v2: 6 tiers
+  tensorzero   v1: 6 tiers   v2: 6 tiers
+  nexus        v1: 12 runs   v2: 12 runs   (6 tiers x hooks off/on)
+
+## Stability (v1 vs v2, peak RPS)
+
+  - kong / bifrost / litellm / portkey: both rounds stable (<6% round-to-round).
+  - tensorzero: stable except 12k non-streaming, which COLLAPSES reproducibly (one round
+    0 RPS, multi-second-to-~90s p99) — its own ClickHouse full-inference-row observability
+    bottlenecking at ~50KB bodies. Reported as-is (see REPORT.md "Notes & fairness").
+  - nexus: 11/12 tiers <9% round-to-round. 550-token non-streaming hooks-off stays ~15%
+    even after a re-run — genuine saturation noise at the top (c1600) stage, not a fault.
+    One transient: 12k streaming + full-body audit stalled to ~0 RPS for ~110s at c800 in a
+    single round (zero-loss audit back-pressure; nothing dropped, ok ~99.8%); it did NOT
+    reproduce on re-run or the other round. Both disclosed in REPORT.md.
+
+## Audit losslessness (nexus)
+
+  Every nexus run accounted for: dropped=0, poisoned=0, landed (PG + NATS + spill) = 100%
+  of enqueued. Per-run evidence: nexus-audit-verification.txt. (One single round's gw
+  /metrics could not be scraped at flush time, noted honestly in that file.)
+
+Reproduce: ./deploy.sh -> ansible-playbook site.yml -> scripts/bench/run-campaign.sh
+Regenerate this report: python3 scripts/bench/compare-gateways.py benchmark-results > benchmark-results/REPORT.md

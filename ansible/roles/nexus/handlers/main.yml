@@ -1,0 +1,25 @@
+---
+- name: reload systemd
+  ansible.builtin.systemd: { daemon_reload: true }
+
+- name: restart nginx
+  ansible.builtin.systemd: { name: nginx, state: restarted }
+
+# ORDER MATTERS: nats must restart BEFORE the nexus services (this handler is defined first, and
+# Ansible runs handlers in DEFINITION order, not notification order). NEXUS_EVENTS is a MEMORY-
+# backed JetStream stream, so restarting nats WIPES it; the gateway re-ensures the stream only when
+# IT (re)starts against a fresh, already-up nats. If the services restart first — or nats restarts
+# underneath already-running services — the gateway's producer connection drops terminally (no
+# reconnect) and the stream is never recreated → audit pipeline dead ("nats: no responders
+# available"). So any nats restart MUST be followed by a nexus-services restart (see the nats.conf
+# task, which notifies both).
+- name: restart nats
+  ansible.builtin.systemd: { name: nats, state: restarted, daemon_reload: true }
+
+# nexus.env is an EnvironmentFile= for these units; a running process does NOT pick up env changes
+# on daemon-reload or `state: started` (no-op when running). Any nexus.env change — OR a nats
+# restart above — must restart them so the new env takes effect AND they reconnect + re-ensure the
+# NEXUS_EVENTS stream against the fresh nats.
+- name: restart nexus services
+  ansible.builtin.systemd: { name: "{{ item }}", state: restarted, daemon_reload: true }
+  loop: [nexus-hub, nexus-control-plane, nexus-ai-gateway]

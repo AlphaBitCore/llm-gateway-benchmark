@@ -1,0 +1,91 @@
+---
+# Deploy the prebuilt OpenAI-compatible mock (linux/amd64 binary) from artifacts/.
+# Shared upstream for all gateways.
+# KEY multi-box fix: the shipped unit is loopback-locked (IPAddressDeny=any); we
+# relax it to the VPC CIDR so gateway boxes reach mock:3062 over the private subnet.
+
+- name: Create nexus service user
+  ansible.builtin.user:
+    name: nexus
+    system: true
+    create_home: false
+    shell: /sbin/nologin
+
+- name: Copy prebuilt mock binary (from artifacts/)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../artifacts/linux-amd64/nexus-mock-provider"
+    dest: /usr/local/bin/nexus-mock-provider
+    mode: "0755"
+    owner: root
+    group: root
+  # Restart on a binary change too — without this, re-running the role with a new
+  # artifact copies the binary but leaves the OLD process running (only the unit-file
+  # task notified restart before), so an updated mock would silently not take effect.
+  notify: restart mock
+
+- name: "Install mock systemd unit (multi-box: reachable from the VPC subnet)"
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/nexus-mock-provider.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Nexus Mock Provider (OpenAI-compatible upstream for perf testing)
+      After=network.target
+
+      [Service]
+      Type=simple
+      User=nexus
+      Group=nexus
+      Environment=GIN_MODE=release
+      # --model-prefix mock: advertise the catalog as mock-* (e.g. mock-gpt-4o) so the rig's
+      # `mock-gpt-4o` model id is unmistakably the mock's, never a real provider's. The
+      # --spec openai rebuild dropped this, so /v1/models advertised real OpenAI names
+      # (gpt-5.5, gpt-4.1, …) and broke the mock's "returns mock-* ids" smoke.
+      ExecStart=/usr/local/bin/nexus-mock-provider --server-port {{ mock_port }} --spec openai --model-prefix mock
+      Restart=on-failure
+      RestartSec=5s
+      LimitNOFILE=1048576
+      # Access control is handled by the AWS security group (intra-SG traffic is
+      # allowed between all rig boxes; external :3062 access is limited to AccessCidr),
+      # so no systemd IP filter here — that keeps the mock reachable in any VPC CIDR.
+      NoNewPrivileges=yes
+      PrivateTmp=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      StandardOutput=journal
+      StandardError=journal
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart mock
+
+- name: Enable + start mock
+  ansible.builtin.systemd:
+    name: nexus-mock-provider
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# Apply a changed unit/binary NOW (run the "restart mock" handler before the smoke).
+# Without this the handler fires only at end-of-play, so on a config change (e.g. adding
+# --model-prefix) `state: started` is a no-op and the smoke below validates the STALE
+# process — and if the smoke then fails, the handler never runs at all (play aborts).
+- name: Apply pending mock restart before smoke
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for mock to listen
+  ansible.builtin.wait_for:
+    port: "{{ mock_port }}"
+    host: 127.0.0.1
+    timeout: 30
+
+- name: Smoke — /v1/models returns mock-* ids
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ mock_port }}/v1/models"
+    return_content: true
+  register: mock_models
+  failed_when: "'mock-' not in mock_models.content"
+
+- name: Report mock models
+  ansible.builtin.debug:
+    msg: "mock up on :{{ mock_port }} — /v1/models OK"

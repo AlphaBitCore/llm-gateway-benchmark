@@ -1,0 +1,81 @@
+---
+# Load generator box: the team's optimized Go loadtest (pre-generated sized prompts
+# + zero-copy body — validated NOT the bottleneck, sustained 8805 RPS clean) shipped
+# as a prebuilt binary from artifacts/. It is the ONLY load tool — it does the
+# LLM-specific things off-the-shelf tools don't (SSE TTFT/ITL/token accounting,
+# multi-protocol bodies, traffic_event DB cross-check) and now also open-loop
+# constant-arrival-rate + coordinated-omission-corrected tails (the one industry-
+# standard layer, folded into our own tool rather than shelling out to k6/vegeta).
+# Targets each gateway's PRIVATE IP (same subnet, low latency). The scripts/bench/
+# suite drives it and ships its own request profiles, so the private nexus repo is
+# NOT synced here.
+
+- name: Install prebuilt loadtest generator (from artifacts/)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../artifacts/linux-amd64/loadtest"
+    dest: /usr/local/bin/loadtest
+    mode: "0755"
+
+# Give the loadtest box passwordless SSH to EVERY rig box, so the orchestration
+# (clean/setup/restart/health) can run FROM the loadtest box, not only the operator
+# workstation. Every box trusts the stack key pair (its public half is in each
+# ec2-user's authorized_keys) and SgSelfIngress allows intra-SG :22 — so installing
+# the stack PRIVATE key here is sufficient; no per-box authorize step is needed.
+- name: Stack SSH private key on the loadtest box (inter-box access)
+  ansible.builtin.copy:
+    src: "{{ ansible_ssh_private_key_file }}"
+    dest: /home/ec2-user/.ssh/id_rsa
+    owner: ec2-user
+    group: ec2-user
+    mode: "0600"
+
+- name: SSH client config — reach rig private IPs without a host-key prompt
+  ansible.builtin.copy:
+    dest: /home/ec2-user/.ssh/config
+    owner: ec2-user
+    group: ec2-user
+    mode: "0600"
+    content: |
+      Host {{ (vpc_cidr | default('172.31.0.0/16')).split('/')[0].split('.')[0:2] | join('.') }}.* *.compute.internal
+        User ec2-user
+        IdentityFile ~/.ssh/id_rsa
+        StrictHostKeyChecking no
+        UserKnownHostsFile /dev/null
+
+# Driving the load is the scripts/bench/ suite's job. It can run from the control
+# machine OR from the loadtest box. To make the box self-sufficient, Ansible installs
+# the suite + the inventory here (the suite has no config file — all config is in
+# lib.sh). lib.sh derives ROOT=/opt/perf (BENCH_DIR/../..), so the suite goes to
+# /opt/perf/scripts/bench and the inventory to /opt/perf/ansible/inventory.ini.
+# See docs/LOADTEST-RUNBOOK.md.
+
+- name: Bench suite dirs (ec2-user-owned so the suite can run + write)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: ec2-user
+    group: ec2-user
+    mode: "0755"
+  loop:
+    - /opt/perf
+    - /opt/perf/scripts
+    - /opt/perf/ansible
+
+# rsync the suite, EXCLUDING the local pulled-results dir.
+- name: Deploy the bench orchestration suite to the loadtest box
+  ansible.posix.synchronize:
+    src: "{{ playbook_dir }}/../scripts/bench/"
+    dest: /opt/perf/scripts/bench/
+    delete: true
+    rsync_opts:
+      - "--exclude=results"
+
+# Box-local inventory (PRIVATE IPs) — regenerated every provision so a box recreate
+# auto-propagates new target IPs. lib.sh reads it as $ROOT/ansible/inventory.ini.
+- name: Box-local bench inventory (private IPs; regenerated each provision)
+  ansible.builtin.template:
+    src: bench-inventory.ini.j2
+    dest: /opt/perf/ansible/inventory.ini
+    owner: ec2-user
+    group: ec2-user
+    mode: "0644"

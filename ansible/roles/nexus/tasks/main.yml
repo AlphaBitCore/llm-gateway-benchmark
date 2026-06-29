@@ -1,0 +1,520 @@
+---
+# Nexus gateway (Go) host-native, from PREBUILT assets (artifacts/linux-amd64/ +
+# cp-ui-dist.zip). Services on this box: ai-gateway(:3050) + hub + control-plane
+# + cp-ui via nginx + PG/Redis/NATS. NO compliance-proxy, NO agent (not needed for bench).
+#
+# ASSET-ONLY: nothing is checked out from the nexus source repo. Go binaries + cp-ui
+# come from artifacts/; the Prisma DB tooling ships as the self-contained
+# artifacts/db-migrate asset; the OAuth login helper is vendored as
+# scripts/nexus-auth.sh. The provider is pointed at the mock via the admin API.
+# Binaries are the vectorscan build — see the build recipe.
+
+- name: Deps — nginx, Node 22 (prisma/seed), libstdc++ (run vectorscan bins), unzip (cp-ui)
+  ansible.builtin.dnf:
+    # The Go services + cp-ui are now shipped as prebuilt assets (artifacts/), so the
+    # Vectorscan/cgo build chain is gone. Runtime needs: nginx; Node 22 for prisma
+    # db:push + seed (AL2023's default node 18 is too old, allowerasing swaps it in);
+    # libstdc++ to run the vectorscan-linked Go binaries (libhs is statically linked,
+    # so no libhs runtime dep); unzip to unpack the cp-ui dist; git/jq/openssl utils.
+    name: [nginx, nodejs22, nodejs22-npm, libstdc++, unzip, git, jq, openssl]
+    state: present
+    allowerasing: true
+
+- name: Make node 22 the default (prisma rejects the 18 still registered as an alternative)
+  ansible.builtin.command: alternatives --set node /usr/bin/node-22
+  changed_when: false
+  failed_when: false
+
+# Vectorscan is no longer built on-box: it is statically linked into the prebuilt
+# Go binaries (artifacts/linux-amd64/), so the host only needs libstdc++ at runtime.
+
+- name: Install NATS server
+  ansible.builtin.shell: |
+    test -x /usr/local/bin/nats-server && exit 0
+    # The release asset name carries the version, so the version-less
+    # latest/download path 404s. Resolve the real asset URL from the API.
+    cd /tmp
+    url=$(curl -fsSL https://api.github.com/repos/nats-io/nats-server/releases/latest \
+      | grep -o 'https://[^"]*linux-amd64\.tar\.gz' | head -1)
+    test -n "$url"
+    curl -fsSL "$url" -o nats.tgz
+    tar xzf nats.tgz --strip-components=1 -C /usr/local/bin --wildcards '*/nats-server'
+  args: { creates: /usr/local/bin/nats-server }
+
+# The `nats` CLI (distinct from nats-server) is what the bench clean step uses to
+# authoritatively purge the NEXUS_EVENTS JetStream backlog between runs (deleting the
+# on-disk store dir does NOT work — nats restores it on restart). Ships as a versioned
+# linux-amd64 zip, so resolve the real asset URL from the API like nats-server above.
+- name: Install nats CLI (JetStream purge for bench deep-clean)
+  ansible.builtin.shell: |
+    test -x /usr/local/bin/nats && exit 0
+    cd /tmp
+    url=$(curl -fsSL https://api.github.com/repos/nats-io/natscli/releases/latest \
+      | grep -o 'https://[^"]*linux-amd64\.zip' | head -1)
+    test -n "$url"
+    curl -fsSL "$url" -o natscli.zip
+    rm -rf /tmp/natscli && python3 -c "import zipfile; zipfile.ZipFile('/tmp/natscli.zip').extractall('/tmp/natscli')"
+    install -m 0755 "$(find /tmp/natscli -type f -name nats | head -1)" /usr/local/bin/nats
+  args: { creates: /usr/local/bin/nats }
+
+# Asset-only deploy: the DB tooling (Prisma schema + seed) ships as a self-contained
+# asset in artifacts/db-migrate, and the OAuth login helper is vendored as
+# scripts/nexus-auth.sh. So NO source-repo checkout / full-repo rsync is needed —
+# we copy just those two assets onto the box. (cp-ui is unzipped from its asset below.)
+- name: Copy DB-migrate tooling (asset → /opt/perf/db-migrate)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../artifacts/db-migrate/"
+    dest: /opt/perf/db-migrate/
+    mode: preserve
+
+- name: cp-ui install dir (unarchive dest below; was created by the old repo sync)
+  ansible.builtin.file:
+    path: /opt/nexus/packages/control-plane-ui
+    state: directory
+    mode: "0755"
+
+# --- Install prebuilt Go services (vectorscan build; see artifacts/ + the build
+# recipe). On-box build was dropped: it needs CGO_LDFLAGS="-lstdc++ -lm" + the full
+# Vectorscan toolchain, and a missing flag silently falls back to a non-vectorscan
+# binary. The hub binary is installed as nexus-hub (matches its systemd unit). ---
+- name: Install prebuilt nexus Go binaries
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../artifacts/linux-amd64/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    mode: "0755"
+  loop: [nexus-ai-gateway, nexus-control-plane, nexus-hub]
+  notify: restart nexus services
+
+# The shared secrets must exist BEFORE the seed: the bootstrap seed hashes the
+# system-assistant VK with ADMIN_KEY_HMAC_SECRET (and encrypts with
+# CREDENTIAL_ENCRYPTION_KEY), and those MUST be the same values the running
+# control-plane/ai-gateway verify with — so secrets.env is generated here, once,
+# and consumed both by the seed (below) and the systemd EnvironmentFile (later).
+- name: Config dir for nexus.env + bench virtual key + secrets
+  ansible.builtin.file: { path: /etc/nexus, state: directory, mode: "0755" }
+
+- name: Generate nexus shared secrets (once)
+  ansible.builtin.shell: |
+    umask 077
+    {
+      echo "INTERNAL_SERVICE_TOKEN=$(openssl rand -hex 32)"
+      echo "CREDENTIAL_ENCRYPTION_KEY=$(openssl rand -hex 32)"
+      echo "HUB_CONFIG_TOKEN=$(openssl rand -hex 32)"
+      echo "ADMIN_KEY_HMAC_SECRET=$(openssl rand -hex 32)"
+      echo "COMPLIANCE_PROXY_API_TOKEN=$(openssl rand -hex 32)"
+      echo "AI_GATEWAY_API_TOKEN=$(openssl rand -hex 32)"
+    } > /etc/nexus/secrets.env
+    chmod 0640 /etc/nexus/secrets.env
+  args: { creates: /etc/nexus/secrets.env }
+
+- name: Apply DB schema + reference seed (Prisma)
+  # --accept-data-loss: this is a throwaway BENCHMARK DB (truncated every run, re-seeded
+  # right below), so it's safe — and it lets db:push HEAL schema drift on a box that was
+  # provisioned before a schema change. Postgres can't auto-cast e.g. TEXT→BYTEA, so a
+  # plain `prisma db push` errors on such a column (it leaves the old type → the gw writes
+  # s2-compressed bytes into a TEXT column → 22021 → hub poison-skips → nothing lands).
+  # With --accept-data-loss prisma recreates the column at the schema's type. Passed via
+  # `npm run db:push -- …` so the committed artifacts/db-migrate stays an exact mirror of
+  # nexus-gateway main (the rig-specific flag lives here in the role, not in the asset).
+  ansible.builtin.shell: |
+    cd /opt/perf/db-migrate
+    npm install --no-audit --no-fund
+    set -a; . /etc/nexus/secrets.env; set +a   # ADMIN_KEY_HMAC_SECRET + CREDENTIAL_ENCRYPTION_KEY for the bootstrap seed
+    DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run db:push -- --accept-data-loss
+    DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run seed:prod
+  changed_when: true
+
+# (cp-ui OAuth redirect URIs are registered AFTER the control-plane is up — see the
+# "Register this box's HTTPS origin(s)" task below; it adds both the public and private
+# IP origins. The old single-host task here used inventory_hostname, which is the PRIVATE
+# IP on a control-box run, so it was wrong; removed in favour of the public+private one.)
+
+# Copy the zip to the box FIRST so we can detect a content change. The old single-task
+# `creates: dist/index.html` guard skipped re-extraction whenever a dist already existed,
+# so an UPDATED cp-ui-dist.zip never deployed on re-provision — a silent stale-UI footgun.
+# Vite hashes asset filenames, so a new build must also clear the old dist or stale hashed
+# assets pile up; we wipe dist only when the zip actually changed.
+- name: Stage cp-ui dist zip on the box (to detect a content change)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../artifacts/cp-ui-dist.zip"
+    dest: /opt/nexus/cp-ui-dist.zip
+    mode: "0644"
+  register: cpui_zip
+
+- name: Wipe old cp-ui dist when the zip changed (clear vite's stale hashed assets)
+  ansible.builtin.file:
+    path: /opt/nexus/packages/control-plane-ui/dist
+    state: absent
+  when: cpui_zip.changed
+
+- name: Install prebuilt cp-ui (unzip dist asset; re-extracts when the zip changed)
+  ansible.builtin.unarchive:
+    src: /opt/nexus/cp-ui-dist.zip
+    remote_src: true
+    dest: /opt/nexus/packages/control-plane-ui/
+    creates: /opt/nexus/packages/control-plane-ui/dist/index.html
+
+# Clean base nginx.conf with NO default server (ours in conf.d is the :80 default),
+# so there's no duplicate-default_server conflict with the stock AL2023 config.
+- name: Base nginx.conf (no default server)
+  ansible.builtin.copy:
+    dest: /etc/nginx/nginx.conf
+    mode: "0644"
+    content: |
+      user nginx;
+      worker_processes auto;
+      error_log /var/log/nginx/error.log notice;
+      pid /run/nginx.pid;
+      events { worker_connections 65535; }
+      http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+        sendfile on;
+        keepalive_timeout 65;
+        include /etc/nginx/conf.d/*.conf;
+      }
+  notify: restart nginx
+
+# Self-signed TLS cert so cp-ui can be served over HTTPS. The login flow uses
+# WebCrypto (crypto.subtle.digest for PKCE SHA-256), which browsers expose ONLY
+# in a secure context (HTTPS or localhost) — plain HTTP at a public IP makes
+# crypto.subtle undefined and login crashes. SAN = the box's public IP so the
+# cert matches the URL the operator types (still a "proceed anyway" warning,
+# which is fine for a benchmark rig; the context is then secure and PKCE works).
+- name: Self-signed TLS cert for cp-ui HTTPS (SAN = public + private IP + loopback)
+  vars:
+    cert_pub: "{{ public_ip | default(inventory_hostname, true) }}"
+    cert_priv: "{{ private_ip | default(inventory_hostname, true) }}"
+  ansible.builtin.shell:
+    cmd: |
+      install -d -m0755 /etc/nginx/ssl
+      # Regenerate only if missing OR the existing cert's SAN doesn't cover this box's
+      # public IP (e.g. first signed for the private IP). The CP validates its own tokens
+      # over the public https issuer, so the cert MUST carry the public IP or self-calls 401.
+      if [ -f /etc/nginx/ssl/bench.crt ] && \
+         openssl x509 -in /etc/nginx/ssl/bench.crt -noout -text 2>/dev/null | grep -qF 'IP Address:{{ cert_pub }}'; then
+        echo cert-ok; exit 0
+      fi
+      openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+        -keyout /etc/nginx/ssl/bench.key -out /etc/nginx/ssl/bench.crt \
+        -subj "/CN={{ cert_pub }}" \
+        -addext "subjectAltName=IP:{{ cert_pub }},IP:{{ cert_priv }},IP:127.0.0.1,DNS:localhost"
+      chmod 0600 /etc/nginx/ssl/bench.key
+      echo cert-regenerated
+  register: cert_gen
+  changed_when: "'cert-regenerated' in cert_gen.stdout"
+  notify: restart nginx
+
+# The control-plane validates its own tokens by fetching JWKS (and revocation) over
+# the public https issuer (AUTH_SERVER_ISSUER). Go's HTTP client trusts the SYSTEM CA
+# pool, so the self-signed cert must be added to it or those self-calls fail TLS →
+# login succeeds but every admin call is 401. Must restart CP after, to reload the pool.
+- name: Trust the self-signed cert system-wide (CP JWKS/revocation self-call)
+  ansible.builtin.copy:
+    src: /etc/nginx/ssl/bench.crt
+    dest: /etc/pki/ca-trust/source/anchors/nexus-bench.crt
+    remote_src: true
+    mode: "0644"
+  register: ca_anchor
+  notify: restart nexus services
+
+- name: Update the system CA trust store
+  ansible.builtin.command: update-ca-trust
+  when: ca_anchor.changed
+  notify: restart nexus services
+
+# Serve cp-ui + reverse-proxy the control-plane over HTTPS at https://<public-ip>/.
+# The SPA is fully same-origin (derives API base + OAuth redirect from
+# window.location.origin), so everything shares this one https origin:
+# /api, /oauth, /authserver, /.well-known, /scim all proxy to the CP on :3001.
+# :80 just 301-redirects to :443.
+- name: nginx serves cp-ui + control-plane (HTTPS :443, :80 redirects)
+  ansible.builtin.copy:
+    dest: /etc/nginx/conf.d/cp-ui.conf
+    mode: "0644"
+    content: |
+      server {
+        listen 80 default_server;
+        server_name _;
+        return 301 https://$host$request_uri;
+      }
+      server {
+        listen 443 ssl default_server;
+        server_name _;
+        ssl_certificate     /etc/nginx/ssl/bench.crt;
+        ssl_certificate_key /etc/nginx/ssl/bench.key;
+        root /opt/nexus/packages/control-plane-ui/dist;
+        index index.html;
+        client_max_body_size 32m;
+
+        # Optional deployment overrides: 404 when absent instead of falling
+        # through to index.html (which would return HTML for a .json fetch).
+        location = /theme.json { try_files $uri =404; }
+        location = /brand.json { try_files $uri =404; }
+
+        location / { try_files $uri $uri/ /index.html; }
+        location /api/internal/ { return 403; }
+        location /api/ {
+          proxy_pass http://127.0.0.1:3001;
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_buffering off;
+          proxy_read_timeout 660s;
+          proxy_send_timeout 660s;
+        }
+        location /oauth/       { proxy_pass http://127.0.0.1:3001; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; }
+        location /authserver/  { proxy_pass http://127.0.0.1:3001; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; }
+        location /.well-known/ { proxy_pass http://127.0.0.1:3001; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; }
+        location /scim/        { proxy_pass http://127.0.0.1:3001; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; }
+        location = /healthz    { proxy_pass http://127.0.0.1:3001; }
+        location = /ready      { proxy_pass http://127.0.0.1:3001; }
+      }
+  notify: restart nginx
+
+# Raise the NATS server max_payload so the 4 MB audit frame (group_vars
+# nexus_audit_frame_max_bytes) isn't rejected — the gateway publishes a frame as ONE NATS message
+# and the server default is 1 MB. The hub consumer and the NEXUS_EVENTS stream inherit this server
+# limit, so this one setting covers publish + consume; nats-server is started with -c below.
+- name: NATS config dir
+  ansible.builtin.file: { path: /etc/nats, state: directory, mode: "0755" }
+
+- name: NATS server config (max_payload for the 4 MB audit frame)
+  ansible.builtin.copy:
+    dest: /etc/nats/nats.conf
+    mode: "0644"
+    content: |
+      max_payload: {{ nexus_nats_max_payload }}
+  # Restarting nats wipes the MEMORY-backed NEXUS_EVENTS stream, so the nexus services must restart
+  # right after to re-ensure it (handler order guarantees nats first — see handlers/main.yml).
+  notify:
+    - restart nats
+    - restart nexus services
+
+- name: systemd units (nats, hub, control-plane, ai-gateway)
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}.service"
+    mode: "0644"
+    content: |
+      [Unit]
+      Description={{ item.name }}
+      After=network.target postgresql.service {{ redis_pkg }}.service
+      StartLimitIntervalSec=0
+      [Service]
+      Type=simple
+      EnvironmentFile=/etc/nexus/nexus.env
+      EnvironmentFile=/etc/nexus/secrets.env
+      ExecStart={{ item.exec }}
+      Restart=on-failure
+      RestartSec=3s
+      LimitNOFILE=1048576
+      [Install]
+      WantedBy=multi-user.target
+  loop:
+    - { name: nats,                exec: "/usr/local/bin/nats-server -js -sd /var/lib/nats -c /etc/nats/nats.conf" }
+    - { name: nexus-hub,           exec: "/usr/local/bin/nexus-hub" }
+    - { name: nexus-control-plane, exec: "/usr/local/bin/nexus-control-plane" }
+    - { name: nexus-ai-gateway,    exec: "/usr/local/bin/nexus-ai-gateway" }
+  notify: reload systemd
+
+# GOMEMLIMIT soft cap for the co-located Go services with UNBOUNDED heaps: ai-gateway, hub,
+# control-plane. Bare EC2 has no cgroup memory cap, so an uncapped Go heap can grow until the OOM
+# killer kills it — observed: ai-gateway RES → ~30G → OOM @ high-concurrency SSE (~50KB bodies,
+# 12k tier ×2 with bodies-on) → connections RST → 0% ok; and the hub has OOM'd in prod on a
+# connectrpc alloc spike. An explicit GOMEMLIMIT makes the GC tighten as the heap nears the cap so
+# the process NEVER OOMs. Each is a PERCENT of box RAM (auto-scales with the instance), budgeted in
+# group_vars. NATS is deliberately EXCLUDED: its heap is the NEXUS_EVENTS JetStream stream, which is
+# memory-backed and already bounded by events_max_bytes (~15% RAM) — that IS nats's memory cap. A
+# GOMEMLIMIT below that footprint starves the stream (NATS err 10028 → hub can't ensure it →
+# crash-loop), and one above it is redundant. So nats self-manages.
+- name: systemd drop-in dirs for the capped Go services
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d"
+    state: directory
+    mode: "0755"
+  loop: [nexus-ai-gateway, nexus-hub, nexus-control-plane]
+
+- name: GOMEMLIMIT drop-in per Go service (GC tightens before OOM instead of being killed)
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.unit }}.service.d/gomemlimit.conf"
+    mode: "0644"
+    content: |
+      [Service]
+      # computed from the box's RAM (ansible_memtotal_mb) so it auto-scales with the instance
+      Environment=GOMEMLIMIT={{ item.limit }}
+  loop:
+    - { unit: nexus-ai-gateway,    limit: "{{ nexus_gomemlimit | default((ansible_memtotal_mb * nexus_gomemlimit_pct // 100) ~ 'MiB', true) }}" }
+    - { unit: nexus-hub,           limit: "{{ (ansible_memtotal_mb * nexus_hub_gomemlimit_pct // 100) ~ 'MiB' }}" }
+    - { unit: nexus-control-plane, limit: "{{ (ansible_memtotal_mb * nexus_cp_gomemlimit_pct // 100) ~ 'MiB' }}" }
+  loop_control: { label: "{{ item.unit }} → {{ item.limit }}" }
+  notify:
+    - reload systemd
+    - restart nexus services
+
+# Self-heal: a NATS GOMEMLIMIT drop-in starves the memory-backed JetStream stream (NATS err 10028).
+# Remove any stale one (e.g. left by an earlier mis-config) so re-provisioning a drifted box recovers.
+- name: Ensure NATS has no GOMEMLIMIT drop-in (it would starve the memory JetStream stream)
+  ansible.builtin.file:
+    path: /etc/systemd/system/nats.service.d/gomemlimit.conf
+    state: absent
+  notify:
+    - reload systemd
+    - restart nats
+
+# (/etc/nexus + secrets.env are created earlier — before the seed — since the
+# bootstrap seed needs ADMIN_KEY_HMAC_SECRET/CREDENTIAL_ENCRYPTION_KEY to match the
+# services. They are idempotent (creates:), so re-provisions keep the same keys.)
+- name: pprof output dir (kill -USR1 writes CPU profiles here)
+  ansible.builtin.file: { path: /var/log/nexus-pprof, state: directory, mode: "0755" }
+
+- name: audit spool dir + NATS jetstream store dir (on the real data disk, NOT /tmp tmpfs)
+  ansible.builtin.file: { path: "{{ item }}", state: directory, mode: "0755" }
+  loop:
+    - "{{ nexus_audit_spool_dir }}"
+    - /var/lib/nats   # nats unit runs with -sd /var/lib/nats so jetstream isn't on tmpfs/RAM
+
+- name: nexus env (shared by hub/control-plane/ai-gateway; each reads the vars it needs)
+  ansible.builtin.copy:
+    dest: /etc/nexus/nexus.env
+    mode: "0640"
+    content: |
+      # --- infra (Redis is REDIS_ADDRS host:port, no scheme; CP/AIG have no defaults) ---
+      DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }}?sslmode=disable
+      REDIS_ADDRS=localhost:6379
+      MQ_DRIVER=nats
+      NATS_URL=nats://localhost:4222
+      # --- per-service public URLs + ports (ai-gateway default port is 8080 → force 3050) ---
+      NEXUS_HUB_PUBLIC_URL=http://localhost:3060
+      NEXUS_HUB_PORT=3060
+      # CP + cp-ui are reached via nginx over HTTPS from your BROWSER, so the OAuth issuer
+      # + public URL must be the box's PUBLIC-IP origin (the SPA is strictly same-origin;
+      # HTTPS is required so WebCrypto/PKCE works — see the cert task). Use public_ip (set
+      # by gen-inventory), NOT inventory_hostname: the latter is the ANSIBLE ssh target,
+      # which is the PRIVATE IP when driven from an in-VPC control box — using it would
+      # register the OAuth redirect_uri on a private IP and reject browser logins from the
+      # public IP. Falls back to inventory_hostname when there is no public IP.
+      CONTROL_PLANE_PUBLIC_URL=https://{{ public_ip | default(inventory_hostname, true) }}/
+      CONTROL_PLANE_PORT=3001
+      # gateway API stays plain HTTP on :3050 (VK auth; load tests hit it directly)
+      AI_GATEWAY_PUBLIC_URL=http://{{ public_ip | default(inventory_hostname, true) }}:{{ ports.nexus }}
+      AI_GATEWAY_PORT={{ ports.nexus }}
+      AUTH_SERVER_ISSUER=https://{{ public_ip | default(inventory_hostname, true) }}/
+      # --- inter-service URLs ---
+      NEXUS_HUB_URL=http://localhost:3060
+      AI_GATEWAY_URL=http://localhost:{{ ports.nexus }}
+      # (shared secrets live in /etc/nexus/secrets.env, generated below)
+      # --- tuning: most perf env ships as a CODE DEFAULT in the gateway (and the default IS
+      # the rig's optimal), so it is not set here — a stock deploy is zero perf-config. GOMEMLIMIT
+      # stays explicit (drop-in above) — bare EC2 has no cgroup for the auto-set to read. (The audit
+      # queue AI_GATEWAY_AUDIT_MAX_QUEUED_RECORDS is NOT defaulted — set explicitly below.) ---
+      # Upstream (gw->mock) keepalive pool — right-sized from test data (peak total conns on the
+      # box ~1800 at c1600; outbound share well under that → 2000 covers it). Explicit because
+      # the code default per-host (500) can churn at c1600. See group_vars/all.yml.
+      AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS={{ nexus_upstream_max_idle_conns }}
+      AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS_PER_HOST={{ nexus_upstream_max_idle_conns_per_host }}
+      # On-disk spill spool (no-loss overflow target) + 256 KB audit frame + the gw's bounded in-heap
+      # audit queue (100k records) — not code defaults, kept. Small frames drain the queue fast and
+      # the large queue absorbs high-RPS bursts → fewest drops (both restored from the historical
+      # lossless-ish config; a 4 MB frame + 10k queue measured ~5× more loss). See group_vars.
+      AI_GATEWAY_AUDIT_SPOOL_DIR={{ nexus_audit_spool_dir }}
+      AI_GATEWAY_AUDIT_SPOOL_MAX_TOTAL_MB={{ nexus_audit_spool_max_total_mb }}
+      NEXUS_AUDIT_FRAME_MAX_BYTES={{ nexus_audit_frame_max_bytes }}
+      AI_GATEWAY_AUDIT_MAX_QUEUED_RECORDS={{ nexus_audit_max_queued_records }}
+      # Hub disk-write path: COPY→staging→INSERT…SELECT ON CONFLICT (tighter WAL, less server
+      # CPU) + a large drain batch (any COPY error fails safe to per-item pgx.Batch).
+      NEXUS_HUB_CONSUMER_BATCH_SIZE={{ nexus_hub_consumer_batch_size }}
+      NEXUS_HUB_TRAFFIC_COPY={{ nexus_hub_traffic_copy }}
+      # NEXUS_HUB_AUDIT_DRAIN_DUTY_CYCLE deliberately UNSET: the default fixed throttle (0.3)
+      # yields memory-bw/PG to the gateway core path (+~22% gateway RPS, no loss) on this
+      # single-box rig; =1 full-speed (dedicated-Hub only), =0 adaptive — do not set here.
+      # pprof: armed but zero-overhead at idle; a capture only happens on `kill -USR1
+      # <pid>`, writing a CPU profile (CPU_SECONDS long) into PPROF_DIR. monitor.sh uses it.
+      NEXUS_PPROF_ENABLED=true
+      NEXUS_PPROF_DIR=/var/log/nexus-pprof
+      NEXUS_PPROF_CPU_SECONDS={{ nexus_pprof_cpu_seconds }}
+  notify:
+    - reload systemd
+    - restart nexus services   # EnvironmentFile change needs a real restart to take effect
+
+- name: Enable + start services
+  ansible.builtin.systemd: { name: "{{ item }}", enabled: true, state: started, daemon_reload: true }
+  loop: [nats, nginx, nexus-hub, nexus-control-plane, nexus-ai-gateway]
+
+# Run pending restarts NOW (CA-trust / nexus.env changes) so the control-plane is
+# already running with the trusted CA before the configure step logs in — otherwise
+# its JWKS self-call over https fails TLS and every admin call 401s. Order: hub first.
+- name: Apply pending nexus restarts before configuring
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for ai-gateway
+  ansible.builtin.wait_for: { port: "{{ ports.nexus }}", host: 127.0.0.1, timeout: 120 }
+
+# Control-plane API (:3001) backs the admin API the configure script calls.
+- name: Wait for control-plane API
+  ansible.builtin.wait_for: { port: 3001, host: 127.0.0.1, timeout: 120 }
+
+# The cp-ui OAuth client ships (seed) with ONLY localhost redirect URIs, so a browser
+# reaching the box by IP gets "redirect_uri not registered". The seed's "*" port wildcard
+# matches loopback only (RFC 8252), so a real host must be added explicitly. Register this
+# box's HTTPS origins straight in the DB — public IP for your browser, private IP for
+# in-VPC. Idempotent: the @> guard makes it a no-op once both are present.
+# Use psql (the gateway box has the client; clean.sh uses it too) rather than the
+# community.postgresql module, which needs psycopg2 installed on the target — the gateway
+# boxes don't have it.
+- name: Register this box's HTTPS origin(s) as cp-ui OAuth redirect URIs
+  vars:
+    cb_pub: "https://{{ public_ip | default(inventory_hostname, true) }}/auth/callback"
+    cb_priv: "https://{{ private_ip | default(inventory_hostname, true) }}/auth/callback"
+  ansible.builtin.shell:
+    cmd: |
+      PGPASSWORD='{{ pg_bench_password }}' psql -h 127.0.0.1 -U '{{ pg_bench_user }}' -d '{{ pg_bench_db }}' -v ON_ERROR_STOP=1 -tAc "UPDATE \"OAuthClient\" SET \"redirectUris\" = ARRAY(SELECT DISTINCT unnest(\"redirectUris\" || ARRAY['{{ cb_pub }}','{{ cb_priv }}'])) WHERE id = 'cp-ui' AND NOT (\"redirectUris\" @> ARRAY['{{ cb_pub }}','{{ cb_priv }}']);"
+  register: cpui_redirect
+  changed_when: cpui_redirect.stdout is search('UPDATE [1-9]')
+
+# --- Register the mock as a provider/model + mint a virtual key (data via admin API) ---
+# nexus-configure.sh logs in with the seeded admin via the repo's OAuth helper
+# (tests/lib/auth.sh) and creates provider -> mock, the model, and a personal VK
+# (written to /etc/nexus/bench-vk). base_url = mock PRIVATE IP (mock is on another box).
+- name: Scripts dir
+  ansible.builtin.file: { path: /opt/perf/scripts, state: directory, mode: "0755" }
+
+- name: Install the configure script + its vendored OAuth helper
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../scripts/{{ item }}"
+    dest: "/opt/perf/scripts/{{ item }}"
+    mode: "0755"
+  loop:
+    - nexus-configure.sh
+    - nexus-auth.sh   # nexus-configure.sh sources this from its own dir
+
+- name: Configure provider + model + virtual key
+  ansible.builtin.shell: |
+    BASE_URL="{{ mock_base_url }}" MODEL="{{ mock_model }}" \
+      bash /opt/perf/scripts/nexus-configure.sh
+  register: nexus_cfg
+  changed_when: true
+
+# The gateway booted before the provider/model existed, so reload its in-memory
+# catalog (else routing returns ROUTING_NO_MATCH for the freshly-added model).
+- name: Reload ai-gateway catalog (provider/model were added after boot)
+  ansible.builtin.systemd: { name: nexus-ai-gateway, state: restarted }
+
+- name: Wait for ai-gateway (post-reload)
+  ansible.builtin.wait_for: { port: "{{ ports.nexus }}", host: 127.0.0.1, timeout: 60 }
+
+- name: Read the bench virtual key
+  ansible.builtin.slurp: { src: /etc/nexus/bench-vk }
+  register: bench_vk
+
+- name: Smoke — gateway must reach the mock (id == chatcmpl-mock)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.nexus }}/v1/chat/completions"
+    method: POST
+    headers: { Authorization: "Bearer {{ bench_vk.content | b64decode }}" }
+    body_format: json
+    return_content: true
+    body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_nexus" }] }
+  register: r
+  failed_when: "'chatcmpl-mock' not in (r.content | default(''))"

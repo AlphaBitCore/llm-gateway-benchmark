@@ -1,0 +1,32 @@
+# generated at deploy time (host IPs / secrets — never commit)
+ansible/inventory.ini
+ansible/host_targets.env
+*.pem
+*.retry
+ansible/*.retry
+
+# local results / scratch
+/results/
+*.jsonl
+
+# os / editor
+.DS_Store
+worktrees/
+
+# operator's own SSH public keys (passwordless login); not committed
+ansible/authorized_keys
+
+# legacy benchmark config — the suite has no config file now (all config is in lib.sh);
+# kept so any stray local bench.env is never committed
+scripts/bench/bench.env
+
+# NOTE: artifacts/ (prebuilt linux/amd64 bins + cp-ui zip) IS committed on purpose —
+# others need the binaries to run the rig (nexus is not buildable without the
+# private source). Single files are <100MB so plain git (no LFS) is fine.
+
+# never commit real .env under artifacts (secrets); keep .env.example
+artifacts/**/.env
+
+# Python bytecode
+__pycache__/
+*.pyc

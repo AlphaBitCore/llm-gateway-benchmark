@@ -1,0 +1,44 @@
+{
+  "_comment": "Perf tier 2/3 — REALISTIC-CHAT standard, the recommended headline number. 550 input (LLMPerf uses mean 550) / 150 output tokens — the de-facto 'average chat' shape from LLMPerf and the Anyscale LLM-API leaderboard, so results are directly comparable to most published gateway/inference benchmarks. Big enough that body handling is real, small enough that the gateway's fixed overhead still matters — a balanced operating point. Sized prompts on a MOCK upstream, cache bypassed (cache_mode bust + gateway cache off). Pass -vk and optionally -target/-model on the CLI. Companion tiers: perf-128-nonstream.json (pure routing overhead), perf-hotpath-nonstream.json (~12.5k long-context / RAG).",
+  "defaults": {
+    "protocol": "openai-chat",
+    "target": "http://localhost:3050/v1/chat/completions",
+    "headers": {
+      "Authorization": "Bearer REPLACE_WITH_VK"
+    },
+    "model": "mock-gpt-4o-mini",
+    "max_tokens": 150
+  },
+  "stages": [
+    { "concurrency": 50,  "duration": "30s" },
+    { "concurrency": 100, "duration": "30s" },
+    { "concurrency": 200, "duration": "30s" },
+    { "concurrency": 400, "duration": "30s" },
+    { "concurrency": 600, "duration": "30s" },
+    { "concurrency": 800, "duration": "30s" }
+  ],
+  "warmup": "15s",
+  "cache_mode": "bust",
+  "correlation": {
+    "uuid_in_prompt": true,
+    "header": "x-request-id"
+  },
+  "thresholds": {
+    "ttft_p95_ms": 0,
+    "p95_ms": 0,
+    "error_rate": 0.02
+  },
+  "scenarios": [
+    {
+      "name": "chat-550-nonstream",
+      "weight": 100,
+      "turns": 1,
+      "stream": false,
+      "max_tokens": 150,
+      "content": {
+        "mode": "sized",
+        "approx_input_tokens": 550
+      }
+    }
+  ]
+}

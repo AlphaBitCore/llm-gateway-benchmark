@@ -1,0 +1,160 @@
+---
+# Host-native PostgreSQL + Redis on each gateway box, so DB/cache tech is
+# identical across all contestants (per "everyone uses PG + Redis"). Both bind
+# loopback — each gateway talks to its own co-located datastores; only the mock
+# is cross-box. Idempotent.
+#
+# Selective install: a gateway that uses only one of the two passes the other off
+# (datastore_pg / datastore_redis, default true) from site.yml, so we don't run an
+# idle daemon it never touches. Gateways using neither skip this role entirely
+# (Portkey, TensorZero). PG used by: nexus, bifrost, kong. Redis used by: nexus, litellm.
+
+# ---------------- PostgreSQL (datastore_pg, default true) ----------------
+- name: PostgreSQL
+  when: datastore_pg | default(true)
+  block:
+    - name: Install PostgreSQL {{ postgres_major }}
+      ansible.builtin.dnf:
+        name:
+          - "postgresql{{ postgres_major }}-server"
+          - "postgresql{{ postgres_major }}"
+        state: present
+
+    - name: Find PG data dir state
+      ansible.builtin.stat:
+        path: "/var/lib/pgsql/data/PG_VERSION"
+      register: pg_initialized
+
+    - name: Initialize PostgreSQL cluster
+      ansible.builtin.command: "/usr/bin/postgresql-setup --initdb"
+      when: not pg_initialized.stat.exists
+      changed_when: true
+
+    # Create the include dir + wire it into postgresql.conf BEFORE dropping the tuning
+    # file into it (the cluster init does not create conf.d).
+    - name: Create PG conf.d
+      ansible.builtin.file:
+        path: /var/lib/pgsql/data/conf.d
+        state: directory
+        owner: postgres
+        group: postgres
+        mode: "0700"
+
+    - name: Ensure PG includes conf.d
+      ansible.builtin.lineinfile:
+        path: /var/lib/pgsql/data/postgresql.conf
+        line: "include_dir = 'conf.d'"
+        state: present
+      notify: restart postgresql
+
+    # max_wal_size sized from the ROOT DISK (ratio, not hardcoded — see group_vars). WAL shares the
+    # root volume with data + audit payload + the spill spool, so disk (not RAM) is its constraint.
+    # size_total default 0 → the clamp falls to the floor if facts are somehow missing.
+    - name: Size max_wal_size from the root disk
+      ansible.builtin.set_fact:
+        pg_max_wal_size_mb: "{{ [[ ((ansible_mounts | selectattr('mount', 'equalto', '/') | map(attribute='size_total') | first | default(0)) * pg_max_wal_size_pct / 100 / 1048576) | int, pg_max_wal_size_floor_mb] | max, pg_max_wal_size_cap_mb] | min }}"
+
+    - name: PG benchmark tuning (trade durability for throughput on a throwaway rig)
+      ansible.builtin.copy:
+        dest: /var/lib/pgsql/data/conf.d/99-bench.conf
+        content: |
+          listen_addresses = 'localhost'
+          max_connections = 600
+          shared_buffers = 1GB
+          synchronous_commit = off
+          fsync = off
+          full_page_writes = off
+          wal_writer_delay = 200ms
+          # Keep checkpoints time-driven, not WAL-size-forced. Default 1GB → ~7s checkpoint storms
+          # at the rig's WAL rate (checkpointer re-flushes hot pages). Ratio of the root disk,
+          # clamped [{{ pg_max_wal_size_floor_mb }}MB, {{ pg_max_wal_size_cap_mb }}MB] — see group_vars.
+          max_wal_size = {{ pg_max_wal_size_mb }}MB
+        owner: postgres
+        group: postgres
+        mode: "0644"
+      notify: restart postgresql
+
+    # AL2023's default pg_hba.conf authenticates 127.0.0.1 TCP via ident, which fails for
+    # the password-based bench user. Gateways connect over TCP with a password, so switch
+    # the localhost host rules to scram-sha-256 (PG16's default password encoding).
+    - name: PG allow password auth from localhost (gateways connect over TCP)
+      ansible.builtin.replace:
+        path: /var/lib/pgsql/data/pg_hba.conf
+        regexp: '^(host\s+all\s+all\s+(?:127\.0\.0\.1/32|::1/128)\s+)\w+\s*$'
+        replace: '\1scram-sha-256'
+      notify: restart postgresql
+
+    - name: Enable + start PostgreSQL
+      ansible.builtin.systemd:
+        name: postgresql
+        enabled: true
+        state: started
+
+    - name: Create benchmark role
+      become_user: postgres
+      community.postgresql.postgresql_user:
+        name: "{{ pg_bench_user }}"
+        password: "{{ pg_bench_password }}"
+        role_attr_flags: CREATEDB,LOGIN
+      failed_when: false        # community.postgresql may be absent on minimal control hosts
+
+    - name: Create benchmark database
+      become_user: postgres
+      community.postgresql.postgresql_db:
+        name: "{{ pg_bench_db }}"
+        owner: "{{ pg_bench_user }}"
+      failed_when: false
+
+    # Fallback for create when the postgresql collection isn't installed on the controller:
+    - name: Create role/db via psql (fallback, idempotent)
+      become_user: postgres
+      ansible.builtin.shell: |
+        psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='{{ pg_bench_user }}'" | grep -q 1 || \
+          psql -c "CREATE ROLE {{ pg_bench_user }} LOGIN CREATEDB PASSWORD '{{ pg_bench_password }}'"
+        psql -tAc "SELECT 1 FROM pg_database WHERE datname='{{ pg_bench_db }}'" | grep -q 1 || \
+          psql -c "CREATE DATABASE {{ pg_bench_db }} OWNER {{ pg_bench_user }}"
+      register: pg_bootstrap
+      changed_when: "'CREATE' in pg_bootstrap.stdout"
+
+# ---------------- Redis (datastore_redis, default true) ----------------
+- name: Redis
+  when: datastore_redis | default(true)
+  block:
+    - name: Install Redis
+      ansible.builtin.dnf:
+        name: "{{ redis_pkg }}"
+        state: present
+
+    - name: Redis benchmark tuning (cache only — no persistence)
+      ansible.builtin.copy:
+        dest: "/etc/{{ redis_pkg }}/{{ redis_pkg }}.conf.d/99-bench.conf"
+        content: |
+          maxmemory-policy allkeys-lru
+          save ""
+          appendonly no
+          tcp-backlog 65535
+        mode: "0644"
+      notify: restart redis
+      failed_when: false        # path varies; the include below guarantees load
+
+    - name: Ensure redis loads conf.d (and disable persistence inline as a safety net)
+      ansible.builtin.lineinfile:
+        path: "/etc/{{ redis_pkg }}/{{ redis_pkg }}.conf"
+        line: "{{ item }}"
+        state: present
+      loop:
+        - 'save ""'
+        - "appendonly no"
+        - "maxmemory-policy allkeys-lru"
+      notify: restart redis
+
+    - name: Enable + start Redis
+      ansible.builtin.systemd:
+        name: "{{ redis_pkg }}"
+        enabled: true
+        state: started
+
+# Apply pending PG/Redis restarts now (pg_hba change especially) so the gateway role
+# that follows in the same play connects against the updated datastore config.
+- name: Apply datastore restarts before the gateway starts
+  ansible.builtin.meta: flush_handlers
