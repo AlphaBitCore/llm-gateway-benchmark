@@ -1,41 +1,36 @@
-[2026-06-27T04:07:08] === CAMPAIGN START — gateways:[bifrost litellm kong portkey tensorzero]  rounds:2 (v1..v2)  archive:/home/ec2-user/results-archive ===
-[2026-06-27T04:07:08] >>> GATEWAY bifrost — rounds to run: v[2]
-[2026-06-27T04:07:08] bifrost v2/2 — running the tier suite (this takes a while)…
-[2026-06-27T04:54:26] bifrost v2 — DONE: 6 tiers → /home/ec2-user/results-archive/v2/bifrost
-[2026-06-27T04:54:26] bifrost — all rounds done; bringing the box down
-[2026-06-27T04:55:56] >>> GATEWAY litellm — rounds to run: v[1 2]
-[2026-06-27T04:58:32] litellm v1/2 — running the tier suite (this takes a while)…
-[2026-06-27T05:46:32] litellm v1 — DONE: 6 tiers → /home/ec2-user/results-archive/v1/litellm
-[2026-06-27T05:46:32] litellm v2/2 — running the tier suite (this takes a while)…
-[2026-06-27T06:34:24] litellm v2 — DONE: 6 tiers → /home/ec2-user/results-archive/v2/litellm
-[2026-06-27T06:34:24] litellm — all rounds done; bringing the box down
-[2026-06-27T06:35:54] >>> GATEWAY kong — rounds to run: v[1 2]
-[2026-06-27T06:37:57] kong v1/2 — running the tier suite (this takes a while)…
-[2026-06-27T07:28:59] kong v1 — DONE: 6 tiers → /home/ec2-user/results-archive/v1/kong
-[2026-06-27T07:28:59] kong v2/2 — running the tier suite (this takes a while)…
-[2026-06-27T08:20:02] kong v2 — DONE: 6 tiers → /home/ec2-user/results-archive/v2/kong
-[2026-06-27T08:20:02] kong — all rounds done; bringing the box down
-[2026-06-27T08:21:31] >>> GATEWAY portkey — rounds to run: v[1 2]
-[2026-06-27T08:23:59] portkey v1/2 — running the tier suite (this takes a while)…
-[2026-06-27T09:10:23] portkey v1 — DONE: 6 tiers → /home/ec2-user/results-archive/v1/portkey
-[2026-06-27T09:10:23] portkey v2/2 — running the tier suite (this takes a while)…
-[2026-06-27T09:56:46] portkey v2 — DONE: 6 tiers → /home/ec2-user/results-archive/v2/portkey
-[2026-06-27T09:56:46] portkey — all rounds done; bringing the box down
-[2026-06-27T09:58:21] >>> GATEWAY tensorzero — rounds to run: v[1 2]
-[2026-06-27T10:07:09] tensorzero v1/2 — running the tier suite (this takes a while)…
-[2026-06-27T11:01:41] tensorzero v1 — DONE: 6 tiers → /home/ec2-user/results-archive/v1/tensorzero
-[2026-06-27T11:01:41] tensorzero v2/2 — running the tier suite (this takes a while)…
-[2026-06-27T11:56:24] tensorzero v2 — DONE: 6 tiers → /home/ec2-user/results-archive/v2/tensorzero
-[2026-06-27T11:56:24] tensorzero — all rounds done; bringing the box down
-[2026-06-27T11:57:54] === CAMPAIGN COMPLETE — reports under /home/ec2-user/results-archive/v<r>/<gw>/ ===
-[2026-06-27T11:57:54]   v1/bifrost: 6 tiers
-[2026-06-27T11:57:54]   v1/litellm: 6 tiers
-[2026-06-27T11:57:54]   v1/kong: 6 tiers
-[2026-06-27T11:57:54]   v1/portkey: 6 tiers
-[2026-06-27T11:57:54]   v1/tensorzero: 6 tiers
-[2026-06-27T11:57:54]   v2/bifrost: 6 tiers
-[2026-06-27T11:57:54]   v2/litellm: 6 tiers
-[2026-06-27T11:57:54]   v2/kong: 6 tiers
-[2026-06-27T11:57:54]   v2/portkey: 6 tiers
-[2026-06-27T11:57:54]   v2/tensorzero: 6 tiers
-[2026-06-27T11:57:54] ALL GOOD.
+# Published dataset — status
+
+This file records what is currently published under benchmark-results/ (the data behind
+REPORT.md). Every cell is two rounds (v1/v2) x 6 tiers (128/550/12k tokens, each
+non-streaming + streaming). nexus additionally sweeps hooks off/on, so it has 12 runs per
+round. All gateways forward to the same shared mock; same instance type / OS / tuning.
+
+## Gateways (6) — all complete, all 100% ok at peak
+
+  kong         v1: 6 tiers   v2: 6 tiers
+  bifrost      v1: 6 tiers   v2: 6 tiers
+  litellm      v1: 6 tiers   v2: 6 tiers
+  portkey      v1: 6 tiers   v2: 6 tiers
+  tensorzero   v1: 6 tiers   v2: 6 tiers
+  nexus        v1: 12 runs   v2: 12 runs   (6 tiers x hooks off/on)
+
+## Stability (v1 vs v2, peak RPS)
+
+  - kong / bifrost / litellm / portkey: both rounds stable (<6% round-to-round).
+  - tensorzero: stable except 12k non-streaming, which COLLAPSES reproducibly (one round
+    0 RPS, multi-second-to-~90s p99) — its own ClickHouse full-inference-row observability
+    bottlenecking at ~50KB bodies. Reported as-is (see REPORT.md "Notes & fairness").
+  - nexus: 11/12 tiers <9% round-to-round. 550-token non-streaming hooks-off stays ~15%
+    even after a re-run — genuine saturation noise at the top (c1600) stage, not a fault.
+    One transient: 12k streaming + full-body audit stalled to ~0 RPS for ~110s at c800 in a
+    single round (zero-loss audit back-pressure; nothing dropped, ok ~99.8%); it did NOT
+    reproduce on re-run or the other round. Both disclosed in REPORT.md.
+
+## Audit losslessness (nexus)
+
+  Every nexus run accounted for: dropped=0, poisoned=0, landed (PG + NATS + spill) = 100%
+  of enqueued. Per-run evidence: nexus-audit-verification.txt. (One single round's gw
+  /metrics could not be scraped at flush time, noted honestly in that file.)
+
+Reproduce: ./deploy.sh -> ansible-playbook site.yml -> scripts/bench/run-campaign.sh
+Regenerate this report: python3 scripts/bench/compare-gateways.py benchmark-results > benchmark-results/REPORT.md

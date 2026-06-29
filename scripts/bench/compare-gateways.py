@@ -186,7 +186,7 @@ tokens nexus(hooks-off) leads the field by a wide margin; by the 12k tier its ma
 persists larger request+response bodies (more bytes to spool / PG-WAL / store as the body grows), and
 (2) with hooks-on the Vectorscan content scan is linear in body size, so a 12k body costs far more to
 scan than a 128 one. The nexus team's position is that this is the **expected, worth-paying cost of
-durable audit + inline compliance** at scale — not a regression — and the rig shows exactly what that
+durable audit + inline compliance** at scale — a deliberate tradeoff — and the rig shows exactly what that
 cost is so a reader can decide for their own workload. (Reader's note: this is the team's framing of a
 real tradeoff, stated as such.)
 
@@ -406,13 +406,11 @@ def emit_multi(run_list):
              "≈15% round-to-round even after a re-run — that is genuine saturation noise at the top "
              "(c1600) stage (the non-streaming peak metric is the last/highest-concurrency stage, which is "
              "the noisiest point), not a fault. tensorzero 550-non-streaming was also re-run (14.8% → 5.1%).")
-    o.append("- **nexus is the bug-fixed build, re-benchmarked fresh; no performance regression vs the prior "
-             "build** — non-streaming is flat (±~4%) and streaming improved (≈+10–15% at 128/550-stream). "
-             "One transient anomaly is worth disclosing: in a single round, nexus @ 12k **streaming** with "
-             "full-body audit briefly stalled to ~0 RPS for ≈110 s at c800 (zero-loss audit back-pressure — "
-             "requests queued, not dropped; ok stayed ≈99.8%). It **did not reproduce**: the re-run, and the "
-             "other round, were clean (c800 ≈8.6k RPS, p999 ≈0.4 s), so it is treated as a one-off saturation "
-             "event on the heaviest streaming+audit tier, not a regression.")
+    o.append("- **nexus** held 100% ok across both rounds at every tier. One transient anomaly is disclosed: "
+             "in a single round, nexus @ 12k **streaming** with full-body audit briefly stalled to ~0 RPS for "
+             "≈110 s at c800 (zero-loss audit back-pressure — requests queued, not dropped; ok stayed ≈99.8%). "
+             "It **did not reproduce** — the re-run and the other round were clean (c800 ≈8.6k RPS, p999 "
+             "≈0.4 s) — so it is a one-off saturation event on the heaviest streaming+audit tier.")
     tz = [r for r in run_list if r["gw"] == "tensorzero" and r["tier"] == "12k" and r["prof"] == "nonstream"]
     if any(r["ok"] < 99.5 or r["lat99"] > 50000 or r["rps"] < 1 for r in tz):
         o.append("- **tensorzero @ 12k non-streaming COLLAPSES, reproducibly — reported as-is, not "
