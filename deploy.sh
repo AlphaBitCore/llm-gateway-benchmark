@@ -417,11 +417,25 @@ echo
 ask "deploy this?" || die "aborted."
 
 # ---------- 5. deploy ----------
+# Resolve the AL2023 AMI id ONCE here and pass it as a LITERAL (LatestAmiId is AWS::EC2::Image::Id,
+# not an SSM-resolved param) so later `gateway.sh` toggles keep this exact AMI via UsePreviousValue
+# and never replace the running boxes. See LatestAmiId in the template for why.
+AMI_ID="$(aws cloudformation describe-stacks --region "$REGION" --stack-name "$STACK" \
+            --query "Stacks[0].Parameters[?ParameterKey=='LatestAmiId'].ParameterValue" --output text 2>/dev/null)"
+case "$AMI_ID" in
+  ami-*) inf "reusing pinned AMI from existing stack: $AMI_ID" ;;   # update: keep the box's AMI
+  *)     AMI_ID="$(aws ssm get-parameter --region "$REGION" \
+                     --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+                     --query Parameter.Value --output text 2>/dev/null)"
+         [ -n "$AMI_ID" ] && [ "$AMI_ID" != "None" ] || die "could not resolve the AL2023 AMI id from SSM"
+         inf "pinned AMI (fresh from SSM al2023-latest): $AMI_ID" ;;
+esac
 inf "deploying stack '$STACK' (a few minutes)…"
 aws cloudformation deploy --region "$REGION" --stack-name "$STACK" \
   --template-file "$ROOT/cloudformation/perf-matrix-stack.yaml" \
   --capabilities CAPABILITY_IAM \
   --parameter-overrides \
+    "LatestAmiId=$AMI_ID" \
     "ProjectName=$STACK" "KeyName=$KEY_NAME" "VpcId=$VPC_ID" "SubnetId=$SUBNET_ID" \
     "SecurityGroupId=$SECURITY_GROUP_ID" \
     "AdminCidr=$ADMIN_CIDR" "AccessCidr=$ACCESS_CIDR" "GatewayInstanceType=$GATEWAY_TYPE" "AuxInstanceType=$AUX_TYPE" \

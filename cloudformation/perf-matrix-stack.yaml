@@ -40,9 +40,14 @@ Parameters:
   # post-launch by scripts/set-ebs-throughput.sh (VOLUME_THROUGHPUT, default 1000 MiB/s),
   # which deploy.sh runs automatically. gp3 ratio rule: throughput(MiB/s) <= 0.25 x IOPS.
   VolumeIops:          { Type: Number, Default: 12000, MinValue: 3000, MaxValue: 80000, Description: "root gp3 provisioned IOPS (set at launch; >= 4 x the post-launch throughput-MB/s)" }
+  # A LITERAL AMI id (deploy.sh resolves the al2023-latest SSM path once and passes it). NOT an
+  # AWS::SSM::Parameter::Value<…>: that type RE-RESOLVES the SSM path on every stack op — even with
+  # UsePreviousValue, since the stored value is the path, not the id — so a newer AL2023 AMI makes
+  # ImageId change and CFN REPLACES every instance on a routine `gateway.sh` toggle. Pinning the id
+  # means later updates keep the same AMI (UsePreviousValue) and never replace the boxes.
   LatestAmiId:
-    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
-    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Type: AWS::EC2::Image::Id
+    Description: "AL2023 AMI id, pinned (resolved by deploy.sh from /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64)"
   # --- which boxes to deploy (subset selectable) ---
   DeployMock:       { Type: String, Default: "true",  AllowedValues: ["true","false"] }
   DeployNexus:      { Type: String, Default: "true",  AllowedValues: ["true","false"] }
@@ -165,9 +170,16 @@ Resources:
                 Action: cloudformation:UpdateStack
                 Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
               - Effect: Allow
-                # CFN launches gateway instances with the shared InstanceProfile → must pass its Role.
+                # CFN passes (a) the shared gateway Role when launching gateway/mock/loadtest boxes,
+                # and (b) the ControlRole when an update touches the ControlInstance itself (it carries
+                # that instance profile). Without (b), a control-box-driven `gateway.sh` update 403s on
+                # iam:PassRole for the ControlRole and the whole stack rolls back. The ControlRole has
+                # an auto-generated name, so match it by the stack-name prefix (avoids a self-referential
+                # !GetAtt ControlRole.Arn inside ControlRole's own policy → CFN circular dependency).
                 Action: iam:PassRole
-                Resource: !GetAtt Role.Arn
+                Resource:
+                  - !GetAtt Role.Arn
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AWS::StackName}-ControlRole-*"
                 Condition: { StringEquals: { "iam:PassedToService": "ec2.amazonaws.com" } }
   ControlInstanceProfile:
     Type: AWS::IAM::InstanceProfile
