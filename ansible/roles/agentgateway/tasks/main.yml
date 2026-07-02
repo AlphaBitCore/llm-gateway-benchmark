@@ -4,19 +4,21 @@
 # GitHub release (v1.3.1), shipped prebuilt in artifacts/ per the repo's prebuilt-
 # artifacts rule — nothing compiles on-box.
 #
-# FAIRNESS posture — default LLM-gateway config + request-log DB, parity with the rest:
+# FAIRNESS posture — default LLM-gateway config; request-log DB DISABLED (see below):
 #   ON: request/response body parsing + token-usage accounting + per-request stdout
-#        access log + Prometheus metrics on :15020 (all defaults), PLUS the request-log
-#        store (config.database.url → rig-standard local PG): one metadata row per
-#        request into request_logs via a dedicated async writer thread (unbounded
-#        queue, 64-row batched INSERTs, its own 5-conn PG pool; tables auto-created).
-#        That is the analogue of nexus audit→PG / bifrost logs_store→PG / kong
-#        file-log. Its cheaper `passthrough: opaque` (no-parse) mode exists but is NOT
-#        used — the other gateways all parse bodies, so opaque would be an unfair
-#        shortcut. request_log_payloads stays EMPTY: full-body capture only happens
-#        when a log field references llm.prompt/llm.completion, which we don't add —
-#        matching the other gateways' metadata-only logging (nexus bodies-on is a
-#        nexus-only knob).
+#        access log + Prometheus metrics on :15020 (all defaults).
+#   OFF: the request-log DB store (config.database.url → PG). It WAS enabled for parity
+#        with nexus audit→PG / bifrost logs_store→PG, but agentgateway's request-log
+#        writer uses an UNBOUNDED in-memory queue with NO backpressure, NO spill, and NO
+#        drop/cap — and the config exposes no knob to bound it. At benchmark RPS the PG
+#        insert rate (a few k rows/s) is far below the request rate (c200 sustained ~67k
+#        req/s), so the queue grows without limit and OOM-kills the box in ~30s: verified
+#        on c6i.4xlarge (32 GiB) — c50/c100 fine, then c200 collapsed 67k→0 RPS, latency
+#        to 100s+, box unreachable, requiring a stop/start to recover. Unlike nexus (audit
+#        queue bounded at 100k + on-disk spill + LOSS_MODE=block → backpressure, never
+#        OOMs), agentgateway cannot durably log at high RPS without crashing. So we run it
+#        as a plain proxy and DOCUMENT this honestly rather than ship a config that dies
+#        mid-run. (The cheaper `passthrough: opaque` no-parse mode is likewise unused.)
 #   OFF (defaults): promptGuard, rate limiting, JWT auth, OTel tracing, tokenize,
 #        routing/failover — no other gateway runs these in the benchmark tiers.
 # PERF knobs audited — the defaults are already the optimal posture, so none are set:
@@ -53,12 +55,9 @@
     dest: /etc/agentgateway/config.yaml
     mode: "0644"
     content: |
-      # database.url enables the request-log store: request_logs / request_log_payloads
-      # in the rig-standard local PG, auto-created on startup, written async (write-
-      # behind thread, batched INSERTs) — the parity "audit to DB" feature (see header).
-      config:
-        database:
-          url: "postgres://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }}"
+      # NO config.database block: the request-log DB store is deliberately disabled — its
+      # unbounded, backpressure-free writer OOM-kills the box at benchmark RPS (see header).
+      # agentgateway runs as a plain proxy; there is no config knob to bound the queue.
       # llm block = dedicated LLM-gateway mode: serves /v1/chat/completions (+ the other
       # OpenAI-compatible routes) on 0.0.0.0:{{ ports.agentgateway }}. `provider: openai`
       # is a bare string here (unit enum variant — `openai: {}` fails to parse in this
@@ -137,15 +136,5 @@
   register: r
   failed_when: "'chatcmpl-mock' not in (r.content | default(''))"
 
-# Prove the request-log DB store actually persists (the smoke request above must land
-# as a row) — a silently-dead store would un-level the "real work" comparison.
-- name: Smoke — request-log store persisted the request (request_logs > 0)
-  become_user: postgres
-  ansible.builtin.command:
-    cmd: psql -d {{ pg_bench_db }} -tAc "SELECT count(*) FROM request_logs"
-  register: agw_logcount
-  # async write-behind: give the writer a few seconds to flush the batch
-  retries: 10
-  delay: 2
-  until: (agw_logcount.stdout | trim | int) > 0
-  changed_when: false
+# (No request-log DB-persistence smoke: the request-log store is disabled — its unbounded
+# writer OOM-kills the box at benchmark RPS, see header. agentgateway runs as a plain proxy.)
