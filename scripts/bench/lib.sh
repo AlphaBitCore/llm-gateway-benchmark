@@ -114,7 +114,8 @@ load_env() { return 0; }
 confirm() {
   [ "${BENCH_ASSUME_YES:-0}" = "1" ] && return 0
   local a; read -r -p "$(c '1;33' '?') $1 [y/N] " a </dev/tty || true
-  [[ "$a" =~ ^[Yy]$ ]]
+  # case-insensitive y/yes, whitespace-tolerant (no ${a,,}: must run on macOS bash 3.2)
+  [[ "${a//[[:space:]]/}" =~ ^[Yy]([Ee][Ss])?$ ]]
 }
 
 # preflight : establish + SHOW which AWS account/region these inventory targets live

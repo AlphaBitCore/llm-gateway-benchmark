@@ -68,7 +68,8 @@ die(){ echo "$(c 31 "✗") $*" >&2; exit 1; }
 ask(){ # ask "question" -> returns 0 on yes
   [ "$ASSUME_YES" = "1" ] && return 0
   local a; read -r -p "$(c 33 "?") $1 [y/N] " a </dev/tty || true
-  [[ "$a" =~ ^[Yy]$ ]]
+  # case-insensitive y/yes, whitespace-tolerant (no ${a,,}: must run on macOS bash 3.2)
+  [[ "${a//[[:space:]]/}" =~ ^[Yy]([Ee][Ss])?$ ]]
 }
 # pick_one <title> <default> : reads "value|label" lines on stdin, prints a numbered
 # menu (to stderr) and echoes the chosen value (to stdout). Enter = the default. With
