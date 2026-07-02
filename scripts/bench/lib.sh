@@ -74,13 +74,17 @@ PORT_kong="8000";         PATH_kong="/v1/chat/completions";              MODEL_k
 KONG_AUDIT_LOG="/var/log/kong/audit.log"
 PORT_portkey="8787";      PATH_portkey="/v1/chat/completions";           MODEL_portkey="$MOCK_MODEL"
 PORT_tensorzero="3000";   PATH_tensorzero="/openai/v1/chat/completions"; MODEL_tensorzero="tensorzero::model_name::$MOCK_MODEL"
+PORT_agentgateway="8090"; PATH_agentgateway="/v1/chat/completions";      MODEL_agentgateway="$MOCK_MODEL"
 # auth (mock ignores the key; nexus mints/reads a real VK on the box). litellm now enforces
 # a master_key (Ansible group_vars litellm_master_key) — keep these two in sync.
 AUTH_nexus="auto"; AUTH_litellm="Bearer sk-benchpass"; AUTH_default="Bearer sk-bench"
 # per-request log table each gateway persists (verify-audit counts these); clean truncates CLEAN_TABLES
-AUDIT_TABLE_nexus="traffic_event"; AUDIT_TABLE_bifrost="logs"
+AUDIT_TABLE_nexus="traffic_event"; AUDIT_TABLE_bifrost="logs"; AUDIT_TABLE_agentgateway="request_logs"
 CLEAN_TABLES_nexus="traffic_event,traffic_event_payload,traffic_event_normalized,traffic_event_normalize_skip"
 CLEAN_TABLES_bifrost="logs"
+# agentgateway request-log store (config.database.url → local PG): async write-behind writer,
+# one metadata row per request in request_logs; request_log_payloads stays empty (bodies off).
+CLEAN_TABLES_agentgateway="request_logs,request_log_payloads"
 # output: on the loadtest box / pulled here under the repo (gitignored)
 REMOTE_OUT="/var/log/perf-bench"; LOCAL_OUT="results"
 # cooldown gate (between rounds): wait until the box is back to baseline

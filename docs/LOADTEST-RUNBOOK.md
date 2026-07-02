@@ -35,9 +35,9 @@ in the numbered sections below.
 |------------|----------|--------------|
 | **Test one gateway, all tiers** | `GATEWAY=bifrost scripts/bench/run-tiers.sh` | a full cycle per prompt-size tier (128/550/12.5k × non-SSE/SSE) → one `report.md` each → §5 |
 | **Test every deployed gateway** | `scripts/bench/run-all.sh` | run-tiers for each gateway found in the inventory → §5 |
-| **Run the whole campaign hands-off** (chosen gateways × N rounds) | `GATEWAYS="bifrost litellm kong portkey tensorzero" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &` | per gw: up→provision→run N rounds→purge jsonl→archive to `v<r>/<gw>/`→down, one box at a time; resumable; heartbeat → §5 |
+| **Run the whole campaign hands-off** (chosen gateways × N rounds) | `GATEWAYS="bifrost litellm kong portkey tensorzero agentgateway" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &` | per gw: up→provision→run N rounds→purge jsonl→archive to `v<r>/<gw>/`→down, one box at a time; resumable; heartbeat → §5 |
 | **Run a stress test** (one full cycle) | `scripts/bench/bench.sh` | clean → setup → restart → health → cooldown → run → verify-audit → report → §5 |
-| **Test a specific gateway** | `GATEWAY=nexus scripts/bench/run-tiers.sh` | any of nexus/bifrost/litellm/kong/portkey/tensorzero → §5 |
+| **Test a specific gateway** | `GATEWAY=nexus scripts/bench/run-tiers.sh` | any of nexus/bifrost/litellm/kong/portkey/tensorzero/agentgateway → §5 |
 | **Pick the prompt size** | `PROFILE=nonstream-550 scripts/bench/bench.sh` | 6 tiers — `nonstream-128`/`stream-128`, `nonstream-550`/`stream-550`, `nonstream`/`stream`; **run them all**, size decides the bottleneck → §5 |
 | **Set the concurrency / load** | `STAGES="200:60s" scripts/bench/bench.sh` | closed `N:dur` · open `@rate:dur` · ramp `@from-to:dur`; ladder is **tier-aware** → §5 |
 | **Read the report** | `cat results/<run>/report.md`  ·  A/B diff: `COMPARE="off on" scripts/bench/report.sh` | per-stage RPS/ok%/p99/TTFT + validity gate → §6 |
@@ -162,6 +162,7 @@ only the model-id string each gateway expects differs.
 | **kong** | comparison gateway (AI Gateway plugin) | Lua/OpenResty | `:8000` (`:8001` admin) | `mock-gpt-4o` |
 | **portkey** | comparison gateway | Node | `:8787` | `mock-gpt-4o` |
 | **tensorzero** | comparison gateway | Rust | `:3000` | `tensorzero::model_name::mock-gpt-4o` |
+| **agentgateway** | comparison gateway (request-log DB on) | Rust | `:8090` | `mock-gpt-4o` |
 | **loadtest** | the load generator (the project's own Go `loadtest` — the only load tool) + the benchmark scripts | Go | — | drives all the others over the private subnet |
 
 The benchmark scripts know each gateway's port / path / model / auth automatically
@@ -289,15 +290,15 @@ nexus runs only if you name it).
 ```bash
 # launch so an SSH logout can't kill it (the control box has lingering enabled):
 systemd-run --user --unit=gw-campaign --working-directory="$PWD" \
-  bash -lc 'GATEWAYS="bifrost litellm kong portkey tensorzero" scripts/bench/run-campaign.sh'
+  bash -lc 'GATEWAYS="bifrost litellm kong portkey tensorzero agentgateway" scripts/bench/run-campaign.sh'
 journalctl --user -u gw-campaign -f          # follow;  systemctl --user stop gw-campaign  to stop
 # …or plain nohup (also survives logout thanks to lingering):
-GATEWAYS="bifrost litellm kong portkey tensorzero" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &
+GATEWAYS="bifrost litellm kong portkey tensorzero agentgateway" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &
 ```
 
 | knob | default | meaning |
 |------|---------|---------|
-| `GATEWAYS` | **required** (no default) | which gateways to test, e.g. `"bifrost litellm kong portkey tensorzero"` — nexus only if you name it |
+| `GATEWAYS` | **required** (no default) | which gateways to test, e.g. `"bifrost litellm kong portkey tensorzero agentgateway"` — nexus only if you name it |
 | `SKIP` | (none) | gateways to drop from `GATEWAYS`, e.g. `SKIP="kong"` |
 | `ROUNDS` | `2` | how many rounds → archived as `v1 … vN` |
 | `ARCHIVE` | `~/results-archive` | reports land at `ARCHIVE/v<r>/<gw>/<tier>/report.md` |
@@ -685,7 +686,7 @@ These six are the whole list:
 
 | variable | default | what it controls |
 |----------|---------|------------------|
-| `GATEWAY` | `bifrost` | which gateway to drive (nexus/bifrost/litellm/kong/portkey/tensorzero) |
+| `GATEWAY` | `bifrost` | which gateway to drive (nexus/bifrost/litellm/kong/portkey/tensorzero/agentgateway) |
 | `STAGES` | `50:30s,100:30s,200:30s,400:30s,800:60s` | **load/concurrency** — closed `N:dur`, open `@rate:dur`, ramp `@from-to:dur` → §5 |
 | `PROFILE` | `nonstream-550` | request shape (single `bench.sh` cycle; `run-tiers.sh` runs all 6 bundled tiers) → §5 |
 | `RUN_ID` | timestamp | label for this run's output dir + compare |

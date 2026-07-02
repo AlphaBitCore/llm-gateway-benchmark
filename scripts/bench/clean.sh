@@ -40,6 +40,7 @@ load_env
 : "${DEEP_CLEAN_PURGE_kong:=[ -f $KONG_AUDIT_LOG ] && sudo truncate -s 0 $KONG_AUDIT_LOG || true}"
 : "${DEEP_CLEAN_STOP_portkey:=portkey}"
 : "${DEEP_CLEAN_STOP_tensorzero:=tensorzero}"
+: "${DEEP_CLEAN_STOP_agentgateway:=agentgateway}"
 
 clean_gw() {
   local gw="$1"

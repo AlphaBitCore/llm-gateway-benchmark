@@ -57,6 +57,7 @@ Parameters:
   DeployKong:       { Type: String, Default: "false", AllowedValues: ["true","false"] }
   DeployPortkey:    { Type: String, Default: "false", AllowedValues: ["true","false"] }
   DeployTensorzero: { Type: String, Default: "false", AllowedValues: ["true","false"] }
+  DeployAgentgateway: { Type: String, Default: "false", AllowedValues: ["true","false"] }
   DeployControl:    { Type: String, Default: "true",  AllowedValues: ["true","false"], Description: "an in-VPC control box to run the orchestration from (aws-cli/ansible/bench scripts)" }
 
 Conditions:
@@ -69,6 +70,7 @@ Conditions:
   cKong:       !Equals [!Ref DeployKong, "true"]
   cPortkey:    !Equals [!Ref DeployPortkey, "true"]
   cTensorzero: !Equals [!Ref DeployTensorzero, "true"]
+  cAgentgateway: !Equals [!Ref DeployAgentgateway, "true"]
   cControl:    !Equals [!Ref DeployControl, "true"]
 
 Resources:
@@ -88,6 +90,7 @@ Resources:
         - { IpProtocol: tcp, FromPort: 8000, ToPort: 8001, CidrIp: !Ref AccessCidr, Description: Kong }
         - { IpProtocol: tcp, FromPort: 8787, ToPort: 8787, CidrIp: !Ref AccessCidr, Description: Portkey }
         - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, CidrIp: !Ref AccessCidr, Description: TensorZero }
+        - { IpProtocol: tcp, FromPort: 8090, ToPort: 8090, CidrIp: !Ref AccessCidr, Description: agentgateway }
         - { IpProtocol: tcp, FromPort: 3062, ToPort: 3062, CidrIp: !Ref AccessCidr, Description: mock }
         - { IpProtocol: tcp, FromPort: 9090, ToPort: 9090, CidrIp: !Ref AccessCidr, Description: metrics }
       SecurityGroupEgress:
@@ -277,6 +280,19 @@ Resources:
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-tensorzero" }, { Key: Role, Value: tensorzero }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho tensorzero > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
 
+  AgentgatewayInstance:
+    Type: AWS::EC2::Instance
+    Condition: cAgentgateway
+    Properties:
+      InstanceType: !Ref GatewayInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-agentgateway" }, { Key: Role, Value: agentgateway }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho agentgateway > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
   LoadtestInstance:
     Type: AWS::EC2::Instance
     Condition: cLoadtest
@@ -317,6 +333,7 @@ Outputs:
   KongPublicIp:       { Condition: cKong,       Value: !GetAtt KongInstance.PublicIp }
   PortkeyPublicIp:    { Condition: cPortkey,    Value: !GetAtt PortkeyInstance.PublicIp }
   TensorzeroPublicIp: { Condition: cTensorzero, Value: !GetAtt TensorzeroInstance.PublicIp }
+  AgentgatewayPublicIp: { Condition: cAgentgateway, Value: !GetAtt AgentgatewayInstance.PublicIp }
   LoadtestPublicIp:   { Condition: cLoadtest,   Value: !GetAtt LoadtestInstance.PublicIp }
   ControlPublicIp:    { Condition: cControl,    Value: !GetAtt ControlInstance.PublicIp }
   ControlPrivateIp:   { Condition: cControl,    Value: !GetAtt ControlInstance.PrivateIp }

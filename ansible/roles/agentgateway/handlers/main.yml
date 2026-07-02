@@ -1,0 +1,6 @@
+---
+- name: restart agentgateway
+  ansible.builtin.systemd:
+    name: agentgateway
+    state: restarted
+    daemon_reload: true

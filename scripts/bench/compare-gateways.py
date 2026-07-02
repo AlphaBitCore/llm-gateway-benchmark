@@ -138,8 +138,8 @@ def discover(results):
 
 
 GW_LABEL = {"bifrost": "bifrost (Go)", "litellm": "litellm (Python)", "kong": "kong (OpenResty/Lua)",
-            "portkey": "portkey (Node)", "tensorzero": "tensorzero (Rust)", "nexus": "nexus (Go)"}
-GW_PREF = ["nexus", "kong", "bifrost", "tensorzero", "portkey", "litellm"]
+            "portkey": "portkey (Node)", "tensorzero": "tensorzero (Rust)", "nexus": "nexus (Go)", "agentgateway": "agentgateway (Rust)"}
+GW_PREF = ["nexus", "kong", "bifrost", "tensorzero", "agentgateway", "portkey", "litellm"]
 
 # Architecture analysis + reference index — grounded in each project's official docs + open-source
 # code (see References). Appended to every generated report.

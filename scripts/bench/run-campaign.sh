@@ -9,11 +9,11 @@
 #
 #   # BEST — a transient user service; survives logout (control box has loginctl enable-linger):
 #   systemd-run --user --unit=gw-campaign --working-directory="$PWD" \
-#     bash -lc 'GATEWAYS="bifrost litellm kong portkey tensorzero" scripts/bench/run-campaign.sh'
+#     bash -lc 'GATEWAYS="bifrost litellm kong portkey tensorzero agentgateway" scripts/bench/run-campaign.sh'
 #   journalctl --user -u gw-campaign -f          # follow;  systemctl --user stop gw-campaign  to stop
 #
 #   # OR — plain nohup (also fine, linger keeps the user manager alive after logout):
-#   GATEWAYS="bifrost litellm kong portkey tensorzero" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &
+#   GATEWAYS="bifrost litellm kong portkey tensorzero agentgateway" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &
 #   tail -f ~/campaign.log
 #
 # Liveness at a glance (HEARTBEAT is refreshed every 30s; STALE == the campaign died):
@@ -34,7 +34,7 @@
 # (/var/log/perf-bench) — only report.md + summaries/csv/prom + monitor/ are archived (all small).
 #
 # Knobs (inline env — no config file, same style as the rest of the bench suite):
-#   GATEWAYS    REQUIRED — list the gateways to test, e.g. "bifrost litellm kong portkey tensorzero".
+#   GATEWAYS    REQUIRED — list the gateways to test, e.g. "bifrost litellm kong portkey tensorzero agentgateway".
 #               NO default on purpose: you name the set every run, so the tested set is always visible
 #               in the command and nothing hidden in the script can run later by accident. nexus is
 #               never implied — it runs ONLY if you put it in GATEWAYS.
@@ -80,7 +80,7 @@ note(){ mkdir -p "$ARCHIVE"; echo "[$(date +'%Y-%m-%dT%H:%M:%S')] $*" >> "$STATU
 # GATEWAYS is required — no default, so the set under test is always spelled out in the command
 # (nothing baked into the script can run by surprise; nexus runs ONLY if you name it).
 [ -n "$GATEWAYS" ] || { echo "✗ set GATEWAYS explicitly, e.g.:" >&2;
-  echo "    GATEWAYS=\"bifrost litellm kong portkey tensorzero\" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &" >&2; exit 1; }
+  echo "    GATEWAYS=\"bifrost litellm kong portkey tensorzero agentgateway\" nohup scripts/bench/run-campaign.sh > ~/campaign.log 2>&1 &" >&2; exit 1; }
 
 # Guard: never start a campaign while another generator is live (it would double-load the box).
 existing="$(pgrep -af 'bench/(run-tiers|bench)\.sh' 2>/dev/null | grep -v 'run-campaign' || true)"

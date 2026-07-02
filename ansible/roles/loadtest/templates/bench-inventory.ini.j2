@@ -6,7 +6,7 @@
 # recreate (new private IP) propagates here automatically on the next provision —
 # no hand-editing of targets. lib.sh resolves this as $ROOT/ansible/inventory.ini
 # (ROOT = /opt/perf, the bench suite lives at /opt/perf/scripts/bench).
-{% for role in ['mock','nexus','bifrost','litellm','kong','portkey','tensorzero','loadtest'] %}
+{% for role in ['mock','nexus','bifrost','litellm','kong','portkey','tensorzero','agentgateway','loadtest'] %}
 {% if groups.get(role) and (hostvars[groups[role][0]].private_ip | default('')) %}
 [{{ role }}]
 {{ hostvars[groups[role][0]].private_ip }} private_ip={{ hostvars[groups[role][0]].private_ip }}

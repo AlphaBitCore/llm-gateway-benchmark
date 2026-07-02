@@ -105,6 +105,16 @@
   roles:
     - { role: tensorzero, tags: [tensorzero] }
 
+- name: agentgateway (Rust)
+  hosts: agentgateway
+  become: true
+  roles:
+    # agentgateway uses PG for its request-log store (config.database.url → one metadata row
+    # per request in request_logs, async write-behind) — parity with nexus audit / bifrost
+    # logs_store / kong file-log. No Redis anywhere in it → skip Redis.
+    - { role: datastore, datastore_redis: false, tags: [agentgateway] }
+    - { role: agentgateway, tags: [agentgateway] }
+
 - name: Load generator (tools/loadtest)
   hosts: loadtest
   become: true

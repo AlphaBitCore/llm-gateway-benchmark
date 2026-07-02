@@ -83,7 +83,7 @@ fi
   # NOTE: 'control' is deliberately NOT here — the control box is the orchestrator, not a
   # managed host. Adding it would pull it into site.yml's `hosts: all` common play (and it
   # can't SSH to itself), so it stays out of the provisioning inventory.
-  for role in mock nexus bifrost litellm kong portkey tensorzero loadtest; do
+  for role in mock nexus bifrost litellm kong portkey tensorzero agentgateway loadtest; do
     host_ip=$(field "$role" "$IP_COL"); priv=$(field "$role" 3); pub=$(field "$role" 2)
     [ -n "$host_ip" ] || continue
     echo "[$role]"
@@ -108,6 +108,7 @@ fi
   echo "KONG=$(field kong 3):8000;              KONG_MODEL=mock-gpt-4o"
   echo "PORTKEY=$(field portkey 3):8787;        PORTKEY_MODEL=mock-gpt-4o"
   echo "TENSORZERO=$(field tensorzero 3):3000;  TENSORZERO_MODEL=tensorzero::model_name::mock-gpt-4o"
+  echo "AGENTGATEWAY=$(field agentgateway 3):8090;  AGENTGATEWAY_MODEL=mock-gpt-4o"
 } > "$TARGETS"
 
 echo "✓ wrote $INV  (Ansible SSH target: $ip_kind IP)"

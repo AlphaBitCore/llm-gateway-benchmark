@@ -1,0 +1,151 @@
+---
+# agentgateway (agentgateway.dev) — Rust "agentic AI" gateway, run in its dedicated
+# LLM-gateway mode (`llm:` config block). Single STATIC musl binary from the official
+# GitHub release (v1.3.1), shipped prebuilt in artifacts/ per the repo's prebuilt-
+# artifacts rule — nothing compiles on-box.
+#
+# FAIRNESS posture — default LLM-gateway config + request-log DB, parity with the rest:
+#   ON: request/response body parsing + token-usage accounting + per-request stdout
+#        access log + Prometheus metrics on :15020 (all defaults), PLUS the request-log
+#        store (config.database.url → rig-standard local PG): one metadata row per
+#        request into request_logs via a dedicated async writer thread (unbounded
+#        queue, 64-row batched INSERTs, its own 5-conn PG pool; tables auto-created).
+#        That is the analogue of nexus audit→PG / bifrost logs_store→PG / kong
+#        file-log. Its cheaper `passthrough: opaque` (no-parse) mode exists but is NOT
+#        used — the other gateways all parse bodies, so opaque would be an unfair
+#        shortcut. request_log_payloads stays EMPTY: full-body capture only happens
+#        when a log field references llm.prompt/llm.completion, which we don't add —
+#        matching the other gateways' metadata-only logging (nexus bodies-on is a
+#        nexus-only knob).
+#   OFF (defaults): promptGuard, rate limiting, JWT auth, OTel tracing, tokenize,
+#        routing/failover — no other gateway runs these in the benchmark tiers.
+# PERF knobs audited — the defaults are already the optimal posture, so none are set:
+#   upstream pool: UNLIMITED idle conns per host (poolMaxSize unset), 90s idle timeout
+#     → no reconnect churn under load (the problem nexus had to fix with an explicit
+#     pool size does not exist here); workerThreads: defaults to the CPU count (auto-
+#     scales with the instance); no GC → no GOMEMLIMIT analogue. What the process does
+#     need is a high fd ceiling → LimitNOFILE in the unit below.
+# Client Authorization headers are passed through to the upstream by default, so the
+# benchmark's "Bearer sk-bench" reaches the mock (which ignores it) — no key config.
+
+- name: Create agentgateway service user
+  ansible.builtin.user:
+    name: agentgateway
+    system: true
+    create_home: false
+    shell: /sbin/nologin
+
+- name: Install prebuilt agentgateway binary (from artifacts/)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../artifacts/linux-amd64/agentgateway"
+    dest: /usr/local/bin/agentgateway
+    mode: "0755"
+    owner: root
+    group: root
+  # Restart on a binary change too, or a refreshed artifact leaves the old process running.
+  notify: restart agentgateway
+
+- name: Config dir
+  ansible.builtin.file: { path: /etc/agentgateway, state: directory, mode: "0755" }
+
+- name: agentgateway config.yaml (llm mode → shared mock, model {{ mock_model }})
+  ansible.builtin.copy:
+    dest: /etc/agentgateway/config.yaml
+    mode: "0644"
+    content: |
+      # database.url enables the request-log store: request_logs / request_log_payloads
+      # in the rig-standard local PG, auto-created on startup, written async (write-
+      # behind thread, batched INSERTs) — the parity "audit to DB" feature (see header).
+      config:
+        database:
+          url: "postgres://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }}"
+      # llm block = dedicated LLM-gateway mode: serves /v1/chat/completions (+ the other
+      # OpenAI-compatible routes) on 0.0.0.0:{{ ports.agentgateway }}. `provider: openai`
+      # is a bare string here (unit enum variant — `openai: {}` fails to parse in this
+      # block, unlike the generic binds/ai style). params.baseUrl points the provider at
+      # the shared mock; the openai adapter appends /v1/chat/completions itself.
+      llm:
+        port: {{ ports.agentgateway }}
+        models:
+        - name: {{ mock_model }}
+          provider: openai
+          params:
+            baseUrl: "{{ mock_base_url }}"
+  notify: restart agentgateway
+
+# Fail the play at deploy time on a bad config, not at first request time.
+- name: Validate the config with the binary itself
+  ansible.builtin.command:
+    cmd: /usr/local/bin/agentgateway -f /etc/agentgateway/config.yaml --validate-only
+  changed_when: false
+
+- name: agentgateway systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/agentgateway.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=agentgateway LLM gateway (static Rust binary, llm mode)
+      After=network-online.target postgresql.service
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      User=agentgateway
+      Group=agentgateway
+      ExecStart=/usr/local/bin/agentgateway -f /etc/agentgateway/config.yaml
+      Restart=on-failure
+      RestartSec=5s
+      LimitNOFILE=1048576
+      NoNewPrivileges=yes
+      PrivateTmp=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      StandardOutput=journal
+      StandardError=journal
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart agentgateway
+
+- name: Enable + start agentgateway
+  ansible.builtin.systemd:
+    name: agentgateway
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# Apply a pending binary/config restart NOW so the smoke below validates the fresh
+# process, not a stale one (same rationale as the mock role's flush).
+- name: Apply pending agentgateway restart before smoke
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for agentgateway to listen
+  ansible.builtin.wait_for:
+    port: "{{ ports.agentgateway }}"
+    host: 127.0.0.1
+    timeout: 60
+
+- name: Smoke — must hit the mock (id == chatcmpl-mock)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.agentgateway }}/v1/chat/completions"
+    method: POST
+    body_format: json
+    return_content: true
+    headers: { Authorization: "Bearer {{ mock_api_key }}" }
+    body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_agentgateway" }] }
+  register: r
+  failed_when: "'chatcmpl-mock' not in (r.content | default(''))"
+
+# Prove the request-log DB store actually persists (the smoke request above must land
+# as a row) — a silently-dead store would un-level the "real work" comparison.
+- name: Smoke — request-log store persisted the request (request_logs > 0)
+  become_user: postgres
+  ansible.builtin.command:
+    cmd: psql -d {{ pg_bench_db }} -tAc "SELECT count(*) FROM request_logs"
+  register: agw_logcount
+  # async write-behind: give the writer a few seconds to flush the batch
+  retries: 10
+  delay: 2
+  until: (agw_logcount.stdout | trim | int) > 0
+  changed_when: false

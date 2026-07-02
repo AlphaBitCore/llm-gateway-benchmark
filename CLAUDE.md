@@ -9,7 +9,7 @@ for the quickstart.
 ## What this is
 
 - A **multi-box** matrix: each gateway (Nexus, Bifrost, LiteLLM, Kong, Portkey,
-  TensorZero) runs **isolated on its own EC2 box**, all in one subnet, all forwarding
+  TensorZero, agentgateway) runs **isolated on its own EC2 box**, all in one subnet, all forwarding
   to a single **shared mock provider** (`id == chatcmpl-mock`). Plus a load-
   generator box running the project's own Go `loadtest` (the only load tool).
 - **Host-native, no containers** — every service is a package/binary + systemd unit
@@ -22,7 +22,7 @@ for the quickstart.
 ```
 cloudformation/   perf-matrix-stack.yaml (8 benchmark boxes + optional control box, SG, IAM) · network-stack · validate-stack
 ansible/          site.yml + group_vars + roles/: common · datastore · mock · loadtest
-                  · 6 gateway roles (nexus/bifrost/litellm/kong/portkey/tensorzero)
+                  · 7 gateway roles (nexus/bifrost/litellm/kong/portkey/tensorzero/agentgateway)
 deploy.sh · down.sh   (repo root: bring up / tear down)
 scripts/          gen-inventory.sh · box.sh · boxes.sh · nexus-configure.sh · nexus-auth.sh
 scripts/bench/    load-test orchestration suite (clean/setup/restart/health/cooldown/run/monitor/verify-audit/report)
@@ -73,7 +73,7 @@ Each gateway role ends with a smoke check asserting it reaches the shared mock.
 ## Tech stack
 
 AWS (CloudFormation, EC2 Amazon Linux 2023, IAM); Ansible (`ansible.posix`,
-`community.postgresql`); host-native PostgreSQL + Redis + NATS; the six gateways in
+`community.postgresql`); host-native PostgreSQL + Redis + NATS; the seven gateways in
 Go / Python / Lua / Node / Rust; the project's own Go `loadtest` as the only generator. Control machine
 needs the AWS CLI, an EC2 key pair, and `ansible-core`.
 

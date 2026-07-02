@@ -55,6 +55,7 @@ DEPLOY_LITELLM="${DEPLOY_LITELLM:-false}"
 DEPLOY_KONG="${DEPLOY_KONG:-false}"
 DEPLOY_PORTKEY="${DEPLOY_PORTKEY:-false}"
 DEPLOY_TENSORZERO="${DEPLOY_TENSORZERO:-false}"
+DEPLOY_AGENTGATEWAY="${DEPLOY_AGENTGATEWAY:-false}"
 DEPLOY_CONTROL="${DEPLOY_CONTROL:-true}"    # in-VPC control box (set DEPLOY_CONTROL=false in deploy.env to skip it)
 ASSUME_YES="${ASSUME_YES:-0}"
 PROVISION="${PROVISION:-0}"
@@ -151,7 +152,7 @@ ask "deploy into account $ACCT?" || die "aborted — set AWS_PROFILE to the righ
 # running vCPUs; other running instances reduce the real headroom.)
 check_vcpu_quota() {
   local gw=0 aux=0 v
-  for v in "$DEPLOY_NEXUS" "$DEPLOY_BIFROST" "$DEPLOY_LITELLM" "$DEPLOY_KONG" "$DEPLOY_PORTKEY" "$DEPLOY_TENSORZERO"; do
+  for v in "$DEPLOY_NEXUS" "$DEPLOY_BIFROST" "$DEPLOY_LITELLM" "$DEPLOY_KONG" "$DEPLOY_PORTKEY" "$DEPLOY_TENSORZERO" "$DEPLOY_AGENTGATEWAY"; do
     [ "$v" = "true" ] && gw=$((gw+1)); done
   for v in "$DEPLOY_MOCK" "$DEPLOY_LOADTEST"; do [ "$v" = "true" ] && aux=$((aux+1)); done
   local ctl=0; [ "$DEPLOY_CONTROL" = "true" ] && ctl=1
@@ -338,8 +339,8 @@ VPC_CIDR=$(aws_ ec2 describe-vpcs --vpc-ids "$VPC_ID" \
 
 # ---------- 2c. security group ----------
 # The rig needs these TCP ports open (the exact set the stack's SG opens):
-SG_REQUIRED_TCP="22 80 443 3050 8080 4000 8000 8001 8787 3000 3062 9090"
-sg_rules_human="SSH:22, http:80, https:443, nexus:3050, bifrost:8080, litellm:4000, kong:8000-8001, portkey:8787, tensorzero:3000, mock:3062, metrics:9090, + intra-SG (all)"
+SG_REQUIRED_TCP="22 80 443 3050 8080 4000 8000 8001 8787 3000 8090 3062 9090"
+sg_rules_human="SSH:22, http:80, https:443, nexus:3050, bifrost:8080, litellm:4000, kong:8000-8001, portkey:8787, tensorzero:3000, agentgateway:8090, mock:3062, metrics:9090, + intra-SG (all)"
 # echo the required TCP ports an existing SG does NOT cover (for 0.0.0.0/0 or any CIDR)
 sg_missing_ports() {
   local perms; perms="$(aws_ ec2 describe-security-groups --group-ids "$1" \
@@ -397,7 +398,7 @@ ADMIN_CIDR="${ADMIN_CIDR:-0.0.0.0/0}"
 boxes=""
 for kv in MOCK:$DEPLOY_MOCK NEXUS:$DEPLOY_NEXUS BIFROST:$DEPLOY_BIFROST LOADTEST:$DEPLOY_LOADTEST \
           LITELLM:$DEPLOY_LITELLM KONG:$DEPLOY_KONG PORTKEY:$DEPLOY_PORTKEY TENSORZERO:$DEPLOY_TENSORZERO \
-          CONTROL:$DEPLOY_CONTROL; do
+          AGENTGATEWAY:$DEPLOY_AGENTGATEWAY CONTROL:$DEPLOY_CONTROL; do
   [ "${kv#*:}" = "true" ] && boxes="$boxes ${kv%%:*}"
 done
 echo
@@ -443,7 +444,8 @@ aws cloudformation deploy --region "$REGION" --stack-name "$STACK" \
     "VolumeSizeGiB=$VOLUME_GIB" "VolumeIops=$VOLUME_IOPS" \
     "DeployMock=$DEPLOY_MOCK" "DeployNexus=$DEPLOY_NEXUS" "DeployBifrost=$DEPLOY_BIFROST" \
     "DeployLoadtest=$DEPLOY_LOADTEST" "DeployLitellm=$DEPLOY_LITELLM" "DeployKong=$DEPLOY_KONG" \
-    "DeployPortkey=$DEPLOY_PORTKEY" "DeployTensorzero=$DEPLOY_TENSORZERO" "DeployControl=$DEPLOY_CONTROL"
+    "DeployPortkey=$DEPLOY_PORTKEY" "DeployTensorzero=$DEPLOY_TENSORZERO" \
+    "DeployAgentgateway=$DEPLOY_AGENTGATEWAY" "DeployControl=$DEPLOY_CONTROL"
 ok "stack '$STACK' is up"
 
 # gp3 root-volume throughput can't be set inline on an EC2::Instance (the Ebs schema

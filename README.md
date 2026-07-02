@@ -15,6 +15,7 @@ CloudFormation (infra) + Ansible (host-native install) for a fair, reproducible,
 | kong | Kong AI Gateway (ai-proxy) | Lua | 8000 | PG |
 | portkey | Portkey | Node | 8787 | PG+Redis(idle) |
 | tensorzero | TensorZero (obs off) | Rust | 3000 | — (ClickHouse-native, disabled) |
+| agentgateway | agentgateway (request-log DB on) | Rust | 8090 | PG |
 | loadtest | Go loadtest (the only load tool) | — | — | — |
 
 ## Prerequisites (control machine)
@@ -97,7 +98,7 @@ Nothing persists except the IaC in git. Delete when idle to control cost.
 ## Layout
 ```
 cloudformation/   perf-matrix-stack.yaml (8 benchmark boxes + optional control box, SG, IAM) · network-stack · validate-stack
-ansible/          site.yml + group_vars + roles/ (common · datastore · mock · 6 gateways · loadtest)
+ansible/          site.yml + group_vars + roles/ (common · datastore · mock · 7 gateways · loadtest)
 deploy.sh · down.sh   (repo root: bring up / tear down)
 scripts/          gen-inventory.sh · box.sh · nexus-configure.sh · spin-control-box.sh
                   control-ssh-setup.sh · control-bootstrap.sh (in-VPC control box)

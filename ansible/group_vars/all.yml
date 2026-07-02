@@ -49,6 +49,7 @@ ports:
   kong_admin: 8001
   portkey: 8787
   tensorzero: 3000
+  agentgateway: 8090
 
 # --- Kong audit log (file-log plugin) ---
 # Parity with the other gateways' "doing real work" feature (nexus audit spool, bifrost

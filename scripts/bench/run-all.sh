@@ -23,7 +23,7 @@ INV="${INVENTORY:-$ROOT/ansible/inventory.ini}"
 
 # Discover deployed gateways = inventory groups that exist AND have a host line. Honour an
 # explicit GATEWAY override, but still filter it to what's actually in the inventory.
-ALL="nexus bifrost litellm kong portkey tensorzero"
+ALL="nexus bifrost litellm kong portkey tensorzero agentgateway"
 candidates="${GATEWAY:-$ALL}"
 found=""
 for gw in $candidates; do
