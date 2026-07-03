@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # measure-audit-ceiling.sh — agentgateway "audit-on" RPS ceiling + OOM crash-point, fully automated.
 #
+# ⚠ RECLASSIFIED AS INTERNAL CALIBRATION — NEVER PUBLISHED (Audit-Endurance spec §3). This is
+# CLOSED-LOOP concurrency + CO-LOCATED PG, methodologically incompatible with the report (closed-loop
+# self-throttles and hides the drain-rate failure; co-located PG makes the ceiling a resource split).
+# The report's governed numbers come from the OPEN-LOOP, dedicated-DB harness: scripts/bench/
+# phase-a-ceiling.sh (Phase A) + phase-b-soak.sh (Phase B). Keep running THIS only for calibration —
+# RSS/recovery shakedown, request_logs provenance, agentgateway drain-rate band, Nexus spool sizing.
+# See scripts/bench/calibration/README.md.
+#
 # WHY: agentgateway's request-log DB store has an unbounded, backpressure-free writer queue (no cap,
 # no spill — confirmed from the binary), so with the store ON it OOM-kills the box once the request
 # rate exceeds the DB drain rate. Driven the SAME way as the other gateways (closed-loop concurrency

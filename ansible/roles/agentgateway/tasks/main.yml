@@ -30,6 +30,13 @@
 # Client Authorization headers are passed through to the upstream by default, so the
 # benchmark's "Bearer sk-bench" reaches the mock (which ignores it) — no key config.
 
+# psql CLIENT only — the request-log store lives on agentgateway-db; this box just needs psql to
+# run the reconciliation/smoke count against it over TCP (datastore no longer runs here).
+- name: psql client (query request_logs on agentgateway-db)
+  ansible.builtin.dnf:
+    name: "postgresql{{ postgres_major }}"
+    state: present
+
 - name: Create agentgateway service user
   ansible.builtin.user:
     name: agentgateway
@@ -64,7 +71,7 @@
       # this on. To go back to the bare-proxy posture, drop the `config:` block below.
       config:
         database:
-          url: "postgres://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }}"
+          url: "postgres://{{ pg_bench_user }}:{{ pg_bench_password }}@{{ pg_host }}:5432/{{ pg_bench_db }}"
       # llm block = dedicated LLM-gateway mode: serves /v1/chat/completions (+ the other
       # OpenAI-compatible routes) on 0.0.0.0:{{ ports.agentgateway }}. `provider: openai`
       # is a bare string here (unit enum variant — `openai: {}` fails to parse in this
@@ -145,11 +152,12 @@
 
 # request-log DB store is ON, so prove it actually persists — the smoke request above must land as a
 # row in request_logs. Async write-behind → retry a few times for the batch to flush. (This confirms
-# the store is wired for the Option 2 audit-on measurement.)
+# the store is wired for the Option 2 audit-on measurement.) PG is on agentgateway-db → count over TCP.
 - name: Smoke — request-log store persisted the request (request_logs > 0)
-  become_user: postgres
   ansible.builtin.command:
-    cmd: psql -d {{ pg_bench_db }} -tAc "SELECT count(*) FROM request_logs"
+    cmd: psql -h {{ pg_host }} -U {{ pg_bench_user }} -d {{ pg_bench_db }} -tAc "SELECT count(*) FROM request_logs"
+  environment:
+    PGPASSWORD: "{{ pg_bench_password }}"
   register: agw_logcount
   retries: 10
   delay: 2

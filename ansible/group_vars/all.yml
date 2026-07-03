@@ -136,7 +136,16 @@ nexus_upstream_max_idle_conns_per_host: 2000
 
 # Not in the code-default set — keep. On-disk spill spool (no-loss overflow target) + frame:
 nexus_audit_spool_dir: "/var/lib/nexus/audit-spool"
-nexus_audit_spool_max_total_mb: 51200    # 50 GiB on-disk spill buffer
+# Audit-Endurance sizing rule (spec §4.1): spoolMaxTotalMb >= 10x the Phase-B fault-window volume
+# (30s DB outage at 5k req/s + NATS backlog + restart lag). Calibration measures records/s and
+# bytes/record; at 5k req/s × 30s ≈ 150k records × a few KB full-body ≈ ~1 GB, so 50 GiB is already
+# >40x — no bump needed unless calibration reports a much larger bytes/record. Disclosed in Appendix
+# A under the "Nexus tunes its own subsystems" convention. Wired to AI_GATEWAY_AUDIT_SPOOL_MAX_TOTAL_MB.
+nexus_audit_spool_max_total_mb: 51200    # 50 GiB on-disk spill buffer (>=10x the fault-window volume)
+# Per-spill-file size (spec §4.1 spoolMaxFileMb: 64). ⚠ VERIFY the binary's env name before wiring —
+# our config uses the AI_GATEWAY_AUDIT_* prefix but this knob isn't exposed today; kept here so the
+# value is pinned/disclosed, and the nexus role wires it once the env name is confirmed (see role).
+nexus_audit_spool_max_file_mb: 64
 # 256 KB audit frame. Small frames publish OFTEN → drain the gw's bounded audit queue fast → fewest
 # drops (drops are RPS-driven; a 4 MB frame measured ~5× more loss at the worst tier — 12.4% vs
 # 2.6%). Also < NATS's 1 MB default max_payload.
@@ -188,6 +197,13 @@ portkey_repo: "https://github.com/Portkey-AI/gateway"
 pg_bench_db: "gatewaybench"
 pg_bench_user: "bench"
 pg_bench_password: "benchpass"      # local rig only; never a real secret
+# Dedicated-DB topology (Audit-Endurance spec §2). By DEFAULT PG binds loopback (co-located,
+# legacy — kong and any un-migrated gateway keep this). A *-db box's site.yml play overrides these
+# so PG accepts the gateway over the private network. The SG (intra-SG traffic only) is the real
+# boundary; pg_hba_allow_cidr just matches it. Gateways resolve their DB host via `pg_host` (set
+# per play from the <gw>-db inventory group; falls back to localhost when no DB box is deployed).
+pg_listen_addresses: "localhost"
+pg_hba_allow_cidr: ""               # set to vpc_cidr on a dedicated DB box (see site.yml)
 # PG max_wal_size as a RATIO of the ROOT DISK (not hardcoded) — same principle as GOMEMLIMIT being
 # a % of RAM, but WAL's constraint is DISK SPACE (pg_wal shares the root volume with data + audit
 # payload + the audit spill spool), so the base is disk, not RAM. The PG default 1GB is pathological
@@ -203,6 +219,10 @@ pg_max_wal_size_cap_mb: 32768       # 32 GiB max (caps WAL footprint + crash-rec
 # password = this key) AND makes the proxy require it — so the benchmark passes it as
 # litellm's virtual key (lib.sh AUTH_litellm must match). Local rig only; never a real secret.
 litellm_master_key: "sk-benchpass"
+# Audit-Endurance (spec §4.4): run LiteLLM GOVERNED — Postgres spend logs (on litellm-db) with
+# prompt storage, correcting the v1.0 pure-proxy posture. Set false to reproduce the v1.0 baseline
+# (no DATABASE_URL, message logging off). Governed = the measured path now, so default true.
+litellm_spend_logs: true
 
 # Portkey local-UI admin token (conf.json.admin_token). Without it the bundled /public UI is
 # locked. Unlock the UI by entering this token (or send `Authorization: Bearer <token>`). The

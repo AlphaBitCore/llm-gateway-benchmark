@@ -83,7 +83,11 @@ fi
   # NOTE: 'control' is deliberately NOT here — the control box is the orchestrator, not a
   # managed host. Adding it would pull it into site.yml's `hosts: all` common play (and it
   # can't SSH to itself), so it stays out of the provisioning inventory.
-  for role in mock nexus bifrost litellm kong portkey tensorzero agentgateway loadtest; do
+  # *-db = dedicated PostgreSQL boxes (Audit-Endurance spec §2). Emitted as their own inventory
+  # groups so Ansible provisions PG on them (--tags <gw>-db) and the gateway roles resolve their
+  # DB private IP via hostvars[groups['<gw>-db'][0]].private_ip; bench fault-injection SSHes them.
+  for role in mock nexus bifrost litellm kong portkey tensorzero agentgateway loadtest \
+              nexus-db bifrost-db litellm-db agentgateway-db; do
     host_ip=$(field "$role" "$IP_COL"); priv=$(field "$role" 3); pub=$(field "$role" 2)
     [ -n "$host_ip" ] || continue
     echo "[$role]"
@@ -109,6 +113,12 @@ fi
   echo "PORTKEY=$(field portkey 3):8787;        PORTKEY_MODEL=mock-gpt-4o"
   echo "TENSORZERO=$(field tensorzero 3):3000;  TENSORZERO_MODEL=tensorzero::model_name::mock-gpt-4o"
   echo "AGENTGATEWAY=$(field agentgateway 3):8090;  AGENTGATEWAY_MODEL=mock-gpt-4o"
+  # Dedicated PG boxes (spec §2): PRIVATE IP:5432. Empty when that gateway's DB box isn't
+  # deployed. Gateway roles point their connection string here; bench fault-injection stops PG here.
+  echo "NEXUS_DB=$(field nexus-db 3):5432"
+  echo "BIFROST_DB=$(field bifrost-db 3):5432"
+  echo "LITELLM_DB=$(field litellm-db 3):5432"
+  echo "AGENTGATEWAY_DB=$(field agentgateway-db 3):5432"
 } > "$TARGETS"
 
 echo "✓ wrote $INV  (Ansible SSH target: $ip_kind IP)"

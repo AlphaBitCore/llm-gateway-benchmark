@@ -6,9 +6,9 @@
 # (CONFIGURE-LITELLM-BIFROST.md): no OPENAI_API_KEY in the env, or openai/* routes to
 # real OpenAI — the loadtest calls the model as `mock-provider/<model>`.
 
-- name: Node.js + npm (only to run the bifrost npx launcher)
+- name: Node.js + npm (bifrost npx launcher) + psql client (reset the DB on bifrost-db over TCP)
   ansible.builtin.dnf:
-    name: [nodejs, npm]
+    name: [nodejs, npm, "postgresql{{ postgres_major }}"]
     state: present
 
 - name: Bifrost app-dir
@@ -31,9 +31,9 @@
           }
         },
         "config_store": { "enabled": true, "type": "postgres",
-          "config": { "host": "localhost", "port": "5432", "user": "{{ pg_bench_user }}", "password": "{{ pg_bench_password }}", "db_name": "{{ pg_bench_db }}", "ssl_mode": "disable", "max_idle_conns": 10, "max_open_conns": 50 } },
+          "config": { "host": "{{ pg_host }}", "port": "5432", "user": "{{ pg_bench_user }}", "password": "{{ pg_bench_password }}", "db_name": "{{ pg_bench_db }}", "ssl_mode": "disable", "max_idle_conns": 10, "max_open_conns": 50 } },
         "logs_store": { "enabled": true, "type": "postgres",
-          "config": { "host": "localhost", "port": "5432", "user": "{{ pg_bench_user }}", "password": "{{ pg_bench_password }}", "db_name": "{{ pg_bench_db }}", "ssl_mode": "disable", "max_idle_conns": 10, "max_open_conns": 50 } },
+          "config": { "host": "{{ pg_host }}", "port": "5432", "user": "{{ pg_bench_user }}", "password": "{{ pg_bench_password }}", "db_name": "{{ pg_bench_db }}", "ssl_mode": "disable", "max_idle_conns": 10, "max_open_conns": 50 } },
         "vector_store": { "enabled": false, "type": "redis", "config": { "addr": "localhost:6379", "db": 0 } }
       }
   notify: restart bifrost
@@ -74,11 +74,13 @@
   ansible.builtin.systemd: { name: bifrost, state: stopped }
   failed_when: false
 
+# PG lives on bifrost-db now, so reset over TCP as the bench user (owner of the db → can DROP),
+# connected to the maintenance `postgres` db (can't drop the db you're connected to).
 - name: Reset the bifrost PG database so config.json is the authoritative seed
-  become_user: postgres
   ansible.builtin.shell: |
-    psql -c "DROP DATABASE IF EXISTS {{ pg_bench_db }} WITH (FORCE);"
-    psql -c "CREATE DATABASE {{ pg_bench_db }} OWNER {{ pg_bench_user }};"
+    export PGPASSWORD='{{ pg_bench_password }}'
+    psql -h {{ pg_host }} -U {{ pg_bench_user }} -d postgres -c "DROP DATABASE IF EXISTS {{ pg_bench_db }} WITH (FORCE);"
+    psql -h {{ pg_host }} -U {{ pg_bench_user }} -d postgres -c "CREATE DATABASE {{ pg_bench_db }} OWNER {{ pg_bench_user }};"
   changed_when: true
 
 - name: Enable + start Bifrost

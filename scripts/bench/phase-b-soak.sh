@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# phase-b-soak.sh — Audit-Endurance PHASE B: fixed-load endurance soak with a fault leg (spec §1).
+#
+# The question: at one defensible common load, held for real duration, who keeps a COMPLETE record —
+# including through a persistence-backend restart? 30 min at a fixed OPEN-LOOP arrival rate, persistence
+# ON; at minute 15 the dedicated PG box is stopped for 30s and restarted (identical per gateway, §2).
+# End-state reconciliation: requests the generator completed (2xx within the 10s timeout) vs. records
+# durably present afterwards. The headline is the LOST column (completed − persisted) — the thesis in
+# integers. Nexus should read 0 (spill buffer absorbs the outage); agentgateway's warn-and-clear path
+# should show Lost > 0 in ≤64-record gaps.
+#
+# Load (spec §1): 5,000 req/s (≈432M req/day — large-enterprise AI traffic, below every included
+# gateway's bare ceiling). LiteLLM runs at 80% of its measured Phase A ceiling (5k would only measure
+# its GIL) — pass LITELLM_CEILING=<req/s> (this script uses 0.8×), disclosed in its row.
+#
+# RUN ON THE CONTROL BOX, one gateway (row) per invocation; each appends to the shared headline table:
+#   ROW_LABEL=nexus-scanoff GW=nexus NEXUS_HOOKS=off scripts/bench/phase-b-soak.sh
+#   ROW_LABEL=nexus-scanon  GW=nexus NEXUS_HOOKS=on  scripts/bench/phase-b-soak.sh
+#   GW=agentgateway scripts/bench/phase-b-soak.sh
+#   GW=bifrost      scripts/bench/phase-b-soak.sh
+#   LITELLM_CEILING=1000 GW=litellm scripts/bench/phase-b-soak.sh      # runs at 800 req/s (0.8×)
+# then render the 5-row table any time:  scripts/bench/phase-b-soak.sh --table
+set -uo pipefail
+BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# --table renders the shared 5-row headline from the accumulated rows — no inventory needed, so
+# handle it BEFORE sourcing lib.sh (which requires a generated inventory).
+ROWS="${PHASE_B_ROWS:-$HOME/phaseB-rows.tsv}"          # shared across the 5 runs → the headline table
+render_table(){
+  [ -f "$ROWS" ] || { echo "no rows yet ($ROWS)"; return; }
+  echo "# Phase B — endurance soak (headline)"
+  echo
+  echo "| Gateway | Mode | Load req/s | Survived 30 min | Memory bounded | p99 ms | Records expected | Persisted | **Lost** |"
+  echo "|---|---|--:|:--:|:--:|--:|--:|--:|--:|"
+  awk -F'\t' '{printf "| %s | %s | %s | %s | %s | %s | %s | %s | **%s** |\n",$1,$2,$3,$4,$5,$6,$7,$8,$9}' "$ROWS"
+}
+[ "${1:-}" = "--table" ] && { render_table; exit 0; }
+
+. "$BENCH_DIR/lib.sh"
+
+GW="${GW:-${GATEWAY:-agentgateway}}"
+ROW_LABEL="${ROW_LABEL:-$GW}"
+DURATION="${DURATION:-1800}"                 # 30 min (spec §1)
+FAULT_AT="${FAULT_AT:-900}"                  # minute 15 (spec §1)
+FAULT_DUR="${FAULT_DUR:-30}"                 # 30s backend outage (spec §1)
+PROFILE="${PROFILE:-nonstream-550}"
+SAMPLE_EVERY="${SAMPLE_EVERY:-5}"
+SLOPE_WINDOW="${SLOPE_WINDOW:-180}"
+SLOPE_TOL_MB_MIN="${SLOPE_TOL_MB_MIN:-50}"
+SLO_P99_MS="${SLO_P99_MS:-2000}"
+SETTLE="${SETTLE:-${AUDIT_SETTLE_SECONDS:-120}}"   # drain the writer + re-ingest spill before counting
+ROUNDS="${ROUNDS:-2}"                         # n=2 (report keeps the worse row; >10% disagreement → 3rd)
+# Load: 5k common, or 80% of LiteLLM's Phase A ceiling.
+if [ "$GW" = litellm ]; then
+  [ -n "${LITELLM_CEILING:-}" ] || die "set LITELLM_CEILING=<measured Phase A req/s> (Phase B runs at 0.8×)"
+  LOAD="${LOAD:-$(awk "BEGIN{printf \"%d\", 0.8*$LITELLM_CEILING}")}"
+else
+  LOAD="${LOAD:-5000}"
+fi
+ARCHIVE="${ARCHIVE:-$HOME/results-archive-${ROW_LABEL}-phaseB-$(date +%m%d)}"
+
+PORT="$(cfg PORT "$GW")"; PATHQ="$(cfg PATH "$GW")"; MODEL="$(cfg MODEL "$GW")"
+AUTH="$(cfg AUTH "$GW")"; [ -n "$AUTH" ] || AUTH="$AUTH_default"
+TABLE="$(cfg AUDIT_TABLE "$GW")"; [ "$GW" = litellm ] && TABLE="LiteLLM_SpendLogs"
+case "$GW" in
+  nexus)        RSS_PAT="nexus-ai-gateway|nexus-hub";;
+  agentgateway) RSS_PAT="agentgateway";;
+  bifrost)      RSS_PAT="bifrost";;
+  litellm)      RSS_PAT="litellm";;
+  *)            RSS_PAT="$GW";;
+esac
+
+mkdir -p "$ARCHIVE"; STATUS="$ARCHIVE/PHASE-B-STATUS.txt"
+log(){ echo "[$(date +%H:%M:%S)] $*"; }
+note(){ echo "[$(date +'%Y-%m-%dT%H:%M:%S')] $*" >> "$STATUS"; log "$*"; }
+GWPRIV="$(inv_priv "$GW")"; DBPRIV="$(inv_priv "${GW}-db")"
+[ -n "$GWPRIV" ] || die "gateway '$GW' not in inventory"
+[ -n "$DBPRIV" ] || die "no dedicated DB box '${GW}-db' — provision the spec §2 topology"
+
+rss_mb(){ on "$GW" "pids=\$(pgrep -f '$RSS_PAT'); tot=0; for p in \$pids; do r=\$(awk '/^VmRSS:/{print \$2}' /proc/\$p/status 2>/dev/null); tot=\$((tot+\${r:-0})); done; echo \$((tot/1024))" 2>/dev/null; }
+host_mem_pct(){ on "$GW" "awk '/MemTotal/{t=\$2}/MemAvailable/{a=\$2}END{printf \"%d\",(t-a)/t*100}' /proc/meminfo" 2>/dev/null; }
+db_count(){ on "${GW}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -tAc 'SELECT count(*) FROM \"$TABLE\"'" 2>/dev/null | tr -dc '0-9'; }
+db_truncate(){ on "${GW}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -c 'TRUNCATE \"$TABLE\"'" >/dev/null 2>&1; }
+gw_restart(){ on "$GW" "sudo systemctl restart $GW" >/dev/null 2>&1; sleep 4; }
+# FAULT (spec §1, §2): stop the dedicated PG box for FAULT_DUR, then restart. Identical for every
+# PG-backed gateway — a realistic failover/patch event no one can call contrived.
+fault_inject(){
+  note "FAULT: stopping postgresql on ${GW}-db for ${FAULT_DUR}s (minute $((FAULT_AT/60)))"
+  on "${GW}-db" "sudo systemctl stop postgresql" >/dev/null 2>&1
+  sleep "$FAULT_DUR"
+  on "${GW}-db" "sudo systemctl start postgresql" >/dev/null 2>&1
+  note "FAULT: postgresql restarted on ${GW}-db"
+}
+on_lt(){ ssh "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
+
+soak_round(){ # <round> → appends a row to steps + returns the worse-case fields via globals
+  local r="$1" dir="$ARCHIVE/v$r"; mkdir -p "$dir"
+  local memcsv="$dir/rss.csv" base end slope peak_host=0 faulted=0
+  note "v$r — $ROW_LABEL @${LOAD} req/s for ${DURATION}s, fault at ${FAULT_AT}s; clean store + restart"
+  db_truncate; gw_restart
+  base="$(rss_mb)"; : "${base:=0}"; end="$base"
+  echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
+
+  local out="/var/log/perf-bench/phaseB-v$r-$ROW_LABEL/$GW"
+  on_lt "sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out" >/dev/null 2>&1
+  on_lt "nohup /usr/local/bin/loadtest --config /tmp/bench-profile-${PROFILE}.json \
+           --target 'http://$GWPRIV:$PORT$PATHQ' --model '$MODEL' --vk '$VK' \
+           --header 'X-Bench-Req-Id: {{uuid}}' --stages '@${LOAD}:${DURATION}s' --out $out \
+           > $out/console.txt 2>&1 &" >/dev/null 2>&1
+
+  local start now h m; start=$(date +%s)
+  while :; do
+    now=$(date +%s); local el=$((now-start)); [ "$el" -ge "$DURATION" ] && break
+    if [ "$faulted" = 0 ] && [ "$el" -ge "$FAULT_AT" ]; then fault_inject; faulted=1; fi
+    m="$(rss_mb)"; : "${m:=0}"; h="$(host_mem_pct)"; : "${h:=0}"
+    echo "$now,$m,$h" >> "$memcsv"; end="$m"; [ "$h" -gt "$peak_host" ] && peak_host="$h"
+    sleep "$SAMPLE_EVERY"
+  done
+  on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1
+
+  local completed=0 total=0 p99=0
+  read -r completed total p99 <<<"$(on_lt "python3 -c \"import json,glob
+d=json.load(open(sorted(glob.glob('$out/summary-*.json'))[-1])); a=d.get('aggregate',{}); s=(d.get('stages') or [{}])[-1]; t=s.get('total',{}) or {}
+print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms',{}) or {}).get('P99',0) or 0))\" 2>/dev/null")"
+  : "${completed:=0}"; : "${p99:=0}"
+
+  note "v$r reconciling — settle ${SETTLE}s for the writer to drain + spill to re-ingest"
+  sleep "$SETTLE"
+  local persisted lost; persisted="$(db_count)"; : "${persisted:=0}"
+  lost=$(( completed - persisted )); [ "$lost" -lt 0 ] && lost=0
+  slope="$(awk -F, -v w="$SLOPE_WINDOW" 'NR>1{e[NR]=$1;y[NR]=$2;n=NR} END{
+    if(n<3){print 0; exit} tmax=e[n]; c=0; for(i=2;i<=n;i++) if(e[i]>=tmax-w){x[c]=e[i];yy[c]=y[i];c++}
+    if(c<3){print 0; exit} sx=sy=sxx=sxy=0; for(i=0;i<c;i++){sx+=x[i];sy+=yy[i];sxx+=x[i]*x[i];sxy+=x[i]*yy[i]}
+    d=c*sxx-sx*sx; if(d==0){print 0; exit} printf "%.2f", (c*sxy-sx*sy)/d*60 }' "$memcsv")"; : "${slope:=0}"
+
+  local survived membound
+  survived=$([ "$peak_host" -lt 97 ] && echo yes || echo no)      # box didn't OOM
+  membound=$(awk "BEGIN{print (($slope<0?-$slope:$slope) < $SLOPE_TOL_MB_MIN)?\"yes\":\"no\"}")
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "v$r" "$LOAD" "$survived" "$membound" "$p99" "$completed" "$persisted" "$lost" "$slope" >> "$ARCHIVE/rounds.tsv"
+  note "v$r: survived=$survived membound=$membound p99=${p99}ms expected=$completed persisted=$persisted LOST=$lost (slope=${slope}MB/min hostpeak=${peak_host}%)"
+  R_SURV="$survived"; R_MEM="$membound"; R_P99="$p99"; R_EXP="$completed"; R_PERS="$persisted"; R_LOST="$lost"
+}
+
+# ---- main ------------------------------------------------------------------------------------
+note "=== PHASE B — $ROW_LABEL (gw:$GW) @${LOAD} req/s · ${DURATION}s · fault@${FAULT_AT}s for ${FAULT_DUR}s · rounds:$ROUNDS ==="
+on "$GW" true >/dev/null 2>&1 || die "$GW box not reachable"
+if [ "$GW" = nexus ] && [ "$AUTH" = auto ]; then
+  VK="$(on nexus 'sudo cat /etc/nexus/bench-vk 2>/dev/null')"; [ -n "$VK" ] || die "nexus VK not found (/etc/nexus/bench-vk)"
+else VK="${AUTH#Bearer }"; fi
+{ [ -f "$BENCH_DIR/profiles/${PROFILE}.json" ] && scp "${SSH_OPTS[@]}" "$BENCH_DIR/profiles/${PROFILE}.json" "$SSH_USER@$(inv_pub loadtest):/tmp/bench-profile-${PROFILE}.json" >/dev/null 2>&1; } || die "could not push profile"
+: > "$ARCHIVE/rounds.tsv"
+
+# n=2; keep the WORSE row (max Lost) for the headline — the honest durability number (spec §1).
+WORST_LOST=-1
+for r in $(seq 1 "$ROUNDS"); do
+  soak_round "$r"
+  if [ "$R_LOST" -gt "$WORST_LOST" ]; then
+    WORST_LOST="$R_LOST"; W_SURV="$R_SURV"; W_MEM="$R_MEM"; W_P99="$R_P99"; W_EXP="$R_EXP"; W_PERS="$R_PERS"
+  fi
+done
+# >10% disagreement between rounds → flag for a third round (report rule).
+DISAGREE="$(awk -F'\t' 'NR>1{l[NR]=$8} END{if(NR>=3){a=l[2];b=l[3]; m=(a>b?a:b); if(m>0 && (a>b?a-b:b-a)/m>0.10) print "yes"; else print "no"} else print "n/a"}' "$ARCHIVE/rounds.tsv")"
+[ "$DISAGREE" = yes ] && note "⚠ rounds disagree >10% on Lost — run a third round (spec §1)"
+
+case "$GW" in
+  nexus)        MODE="full-body audit${NEXUS_HOOKS:+, scan=$NEXUS_HOOKS}";;
+  agentgateway) MODE="request-log DB (admin-UI store)";;
+  bifrost)      MODE="PG logging";;
+  litellm)      MODE="PG spend logs (0.8x ceiling)";;
+  *)            MODE="-";;
+esac
+# append/replace this row in the shared headline table
+[ -f "$ROWS" ] && grep -v -P "^${ROW_LABEL}\t" "$ROWS" > "$ROWS.tmp" 2>/dev/null && mv "$ROWS.tmp" "$ROWS"
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ROW_LABEL" "$MODE" "$LOAD" "$W_SURV" "$W_MEM" "$W_P99" "$W_EXP" "$W_PERS" "$WORST_LOST" >> "$ROWS"
+
+REPORT="$ARCHIVE/PHASE-B-REPORT.md"
+{
+  echo "# Phase B — endurance soak: $ROW_LABEL"
+  echo
+  echo "Load ${LOAD} req/s, ${DURATION}s, profile \`$PROFILE\`, fault (stop ${GW}-db PG ${FAULT_DUR}s) at ${FAULT_AT}s, $ROUNDS rounds."
+  echo "Reconciliation: requests completed (2xx) vs durable rows in \`$TABLE\` after a ${SETTLE}s settle. Headline keeps the worse round."
+  echo
+  echo "| round | load | survived | mem bounded | p99 ms | expected | persisted | LOST | slope MB/min |"
+  echo "|---|--:|:--:|:--:|--:|--:|--:|--:|--:|"
+  awk -F'\t' '{printf "| %s | %s | %s | %s | %s | %s | %s | **%s** | %s |\n",$1,$2,$3,$4,$5,$6,$7,$8,$9}' "$ARCHIVE/rounds.tsv"
+  echo; echo "Round agreement (>10% Lost disagreement → third round): **$DISAGREE**"
+  echo; echo "---"; echo
+  render_table
+} > "$REPORT"
+note "=== DONE — report: $REPORT ==="
+cat "$REPORT"

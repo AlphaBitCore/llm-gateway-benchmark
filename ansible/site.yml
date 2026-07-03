@@ -56,27 +56,71 @@
   roles:
     - { role: mock, tags: [mock] }
 
-- name: Nexus gateway (Go) — ai-gateway + hub + control-plane + cp-ui(nginx) + PG/Redis/NATS
+# --- Dedicated PostgreSQL boxes (Audit-Endurance spec §2, option B) ----------------------------
+# PG for each PG-backed gateway lives on its OWN box, not co-located, so the ceiling isn't a
+# gateway-vs-DB resource split and the minute-15 fault (stopping PG) doesn't free CPU/RAM on the
+# gateway's own host. These plays run BEFORE the matching gateway play so PG is up when the gateway
+# provisions. PG only (no Redis); bound to the private network (SG bounds who can reach 5432).
+# Tagged BOTH <gw> and <gw>-db so `--tags nexus` provisions the DB too. NATS + Redis stay
+# co-located on the Nexus box (audit pipeline / cache, not the durable store) — disclosed.
+- name: Nexus dedicated PostgreSQL box
+  hosts: nexus-db
+  become: true
+  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ vpc_cidr }}" }
+  roles:
+    - { role: datastore, tags: [nexus, nexus-db] }
+
+- name: Bifrost dedicated PostgreSQL box
+  hosts: bifrost-db
+  become: true
+  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ vpc_cidr }}" }
+  roles:
+    - { role: datastore, tags: [bifrost, bifrost-db] }
+
+- name: LiteLLM dedicated PostgreSQL box
+  hosts: litellm-db
+  become: true
+  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ vpc_cidr }}" }
+  roles:
+    - { role: datastore, tags: [litellm, litellm-db] }
+
+- name: agentgateway dedicated PostgreSQL box
+  hosts: agentgateway-db
+  become: true
+  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ vpc_cidr }}" }
+  roles:
+    - { role: datastore, tags: [agentgateway, agentgateway-db] }
+
+# pg_host per gateway play = its dedicated DB box's private IP (from the <gw>-db inventory group),
+# or 'localhost' when no DB box is deployed (legacy co-located — kong keeps that). The gateway
+# roles use {{ pg_host }} in their connection strings.
+- name: Nexus gateway (Go) — ai-gateway + hub + control-plane + cp-ui(nginx) + Redis/NATS (PG on nexus-db)
   hosts: nexus
   become: true
+  vars:
+    pg_host: "{{ hostvars[groups['nexus-db'][0]].private_ip if ('nexus-db' in groups and groups['nexus-db'] | length > 0) else 'localhost' }}"
   roles:
-    - { role: datastore, tags: [nexus] }
+    # Redis (+ NATS, installed by the nexus role) stay co-located; PG moved to nexus-db, so this
+    # datastore run is Redis-only.
+    - { role: datastore, datastore_pg: false, tags: [nexus] }
     - { role: nexus,     tags: [nexus] }
 
-- name: Bifrost gateway (Go)
+- name: Bifrost gateway (Go) — PG on bifrost-db
   hosts: bifrost
   become: true
+  vars:
+    pg_host: "{{ hostvars[groups['bifrost-db'][0]].private_ip if ('bifrost-db' in groups and groups['bifrost-db'] | length > 0) else 'localhost' }}"
   roles:
-    # Bifrost uses PG (config + logs); its Redis vector_store is disabled → skip Redis.
-    - { role: datastore, datastore_redis: false, tags: [bifrost] }
-    - { role: bifrost,   tags: [bifrost] }
+    # No datastore here: PG is on bifrost-db and Bifrost's Redis vector_store is disabled.
+    - { role: bifrost, tags: [bifrost] }
 
-- name: LiteLLM proxy (Python)
+- name: LiteLLM proxy (Python) — spend-logs PG on litellm-db
   hosts: litellm
   become: true
+  vars:
+    pg_host: "{{ hostvars[groups['litellm-db'][0]].private_ip if ('litellm-db' in groups and groups['litellm-db'] | length > 0) else 'localhost' }}"
   roles:
-    # No datastore role: no DATABASE_URL (PG off the hot path) and cache is off, so LiteLLM
-    # uses neither PG nor Redis. Same documented parity exception as Portkey/TensorZero.
+    # Governed run (spec §4.4): DATABASE_URL → litellm-db, spend logs + prompt storage on. No Redis.
     - { role: litellm, tags: [litellm] }
 
 - name: Kong AI Gateway (Lua/OpenResty)
@@ -105,14 +149,14 @@
   roles:
     - { role: tensorzero, tags: [tensorzero] }
 
-- name: agentgateway (Rust)
+- name: agentgateway (Rust) — request-log PG on agentgateway-db
   hosts: agentgateway
   become: true
+  vars:
+    pg_host: "{{ hostvars[groups['agentgateway-db'][0]].private_ip if ('agentgateway-db' in groups and groups['agentgateway-db'] | length > 0) else 'localhost' }}"
   roles:
-    # agentgateway uses PG for its request-log store (config.database.url → one metadata row
-    # per request in request_logs, async write-behind) — parity with nexus audit / bifrost
-    # logs_store / kong file-log. No Redis anywhere in it → skip Redis.
-    - { role: datastore, datastore_redis: false, tags: [agentgateway] }
+    # agentgateway uses PG for its request-log store (config.database.url → one row per request in
+    # request_logs, async write-behind). PG is on agentgateway-db; no Redis anywhere in it.
     - { role: agentgateway, tags: [agentgateway] }
 
 - name: Load generator (tools/loadtest)

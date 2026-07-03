@@ -27,6 +27,11 @@ Parameters:
     AllowedPattern: ^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$
     Description: CIDR allowed to reach the gateway/UI/mock/metrics ports (public by default so others can reproduce the benchmark).
   GatewayInstanceType: { Type: String, Default: c6i.4xlarge, Description: "gateway boxes (compute-optimized; not burstable)" }
+  # Audit-Endurance (spec §2, option B): each PG-backed gateway gets a DEDICATED PostgreSQL box
+  # instead of co-located host-native PG, so the measured ceiling isn't a gateway-vs-DB resource
+  # split and the minute-15 fault (stopping PG) doesn't free RAM/CPU on the gateway's own host.
+  # Identical class to the gateway boxes so the DB is never the disclosed variable.
+  DbInstanceType:      { Type: String, Default: c6i.4xlarge, Description: "dedicated per-gateway PostgreSQL boxes (identical class to the gateway boxes — Audit-Endurance spec §2)" }
   AuxInstanceType:     { Type: String, Default: c6i.4xlarge, Description: "mock + loadtest boxes" }
   ControlInstanceType: { Type: String, Default: c6i.xlarge, Description: "control box — orchestration only (aws-cli + ansible + bench scripts), not under test; c6i.xlarge = 4 vCPU / 8 GiB" }
   ControlVolumeSizeGiB: { Type: Number, Default: 200, Description: "control box root gp3 size (GiB). Plain gp3 (3000 IOPS / 125 MB/s baseline) — it only drives Ansible/SSH, not load, so it needs no provisioned IOPS." }
@@ -293,6 +298,67 @@ Resources:
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-agentgateway" }, { Key: Role, Value: agentgateway }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho agentgateway > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
 
+  # --- Dedicated PostgreSQL boxes (Audit-Endurance spec §2, option B) --------------------------
+  # One per PG-backed gateway (nexus, bifrost, litellm, agentgateway), gated on the SAME Deploy
+  # flag as its gateway so toggling a gateway brings its DB with it. Same subnet + SG as the
+  # gateways: the created SG's self-ingress ("-1") already lets the gateway reach PG on 5432
+  # intra-SG, and PG is intentionally NOT added to the public AccessCidr ingress. Ansible installs
+  # PostgreSQL on the *-db box (role tag <gw>-db) and points the gateway's connection string at the
+  # db box's PRIVATE IP. NATS + hub stay co-located on the Nexus gateway box (audit pipeline, not
+  # the durable store) — disclosed in the report. TensorZero (ClickHouse) / Kong (file) / Portkey
+  # (none) are out of this round, so they get no PG box here.
+  NexusDbInstance:
+    Type: AWS::EC2::Instance
+    Condition: cNexus
+    Properties:
+      InstanceType: !Ref DbInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-nexus-db" }, { Key: Role, Value: nexus-db }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho nexus-db > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  BifrostDbInstance:
+    Type: AWS::EC2::Instance
+    Condition: cBifrost
+    Properties:
+      InstanceType: !Ref DbInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-bifrost-db" }, { Key: Role, Value: bifrost-db }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho bifrost-db > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  LitellmDbInstance:
+    Type: AWS::EC2::Instance
+    Condition: cLitellm
+    Properties:
+      InstanceType: !Ref DbInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-litellm-db" }, { Key: Role, Value: litellm-db }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho litellm-db > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  AgentgatewayDbInstance:
+    Type: AWS::EC2::Instance
+    Condition: cAgentgateway
+    Properties:
+      InstanceType: !Ref DbInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-agentgateway-db" }, { Key: Role, Value: agentgateway-db }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho agentgateway-db > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
   LoadtestInstance:
     Type: AWS::EC2::Instance
     Condition: cLoadtest
@@ -334,6 +400,16 @@ Outputs:
   PortkeyPublicIp:    { Condition: cPortkey,    Value: !GetAtt PortkeyInstance.PublicIp }
   TensorzeroPublicIp: { Condition: cTensorzero, Value: !GetAtt TensorzeroInstance.PublicIp }
   AgentgatewayPublicIp: { Condition: cAgentgateway, Value: !GetAtt AgentgatewayInstance.PublicIp }
+  # Dedicated PG boxes (spec §2): PublicIp for Ansible to provision them; PrivateIp is what the
+  # gateway's connection string points at (intra-SG, never public). gen-inventory reads both.
+  NexusDbPublicIp:        { Condition: cNexus,        Value: !GetAtt NexusDbInstance.PublicIp }
+  NexusDbPrivateIp:       { Condition: cNexus,        Value: !GetAtt NexusDbInstance.PrivateIp }
+  BifrostDbPublicIp:      { Condition: cBifrost,      Value: !GetAtt BifrostDbInstance.PublicIp }
+  BifrostDbPrivateIp:     { Condition: cBifrost,      Value: !GetAtt BifrostDbInstance.PrivateIp }
+  LitellmDbPublicIp:      { Condition: cLitellm,      Value: !GetAtt LitellmDbInstance.PublicIp }
+  LitellmDbPrivateIp:     { Condition: cLitellm,      Value: !GetAtt LitellmDbInstance.PrivateIp }
+  AgentgatewayDbPublicIp:  { Condition: cAgentgateway, Value: !GetAtt AgentgatewayDbInstance.PublicIp }
+  AgentgatewayDbPrivateIp: { Condition: cAgentgateway, Value: !GetAtt AgentgatewayDbInstance.PrivateIp }
   LoadtestPublicIp:   { Condition: cLoadtest,   Value: !GetAtt LoadtestInstance.PublicIp }
   ControlPublicIp:    { Condition: cControl,    Value: !GetAtt ControlInstance.PublicIp }
   ControlPrivateIp:   { Condition: cControl,    Value: !GetAtt ControlInstance.PrivateIp }

@@ -58,7 +58,9 @@
       ansible.builtin.copy:
         dest: /var/lib/pgsql/data/conf.d/99-bench.conf
         content: |
-          listen_addresses = 'localhost'
+          # localhost by default (co-located); a dedicated *-db box sets pg_listen_addresses='*'
+          # so the gateway box reaches it over the private network (spec §2). SG bounds access.
+          listen_addresses = '{{ pg_listen_addresses | default("localhost") }}'
           max_connections = 600
           shared_buffers = 1GB
           synchronous_commit = off
@@ -82,6 +84,17 @@
         path: /var/lib/pgsql/data/pg_hba.conf
         regexp: '^(host\s+all\s+all\s+(?:127\.0\.0\.1/32|::1/128)\s+)\w+\s*$'
         replace: '\1scram-sha-256'
+      notify: restart postgresql
+
+    # Dedicated DB box (spec §2): also accept the gateway over the private network. Guarded by
+    # pg_hba_allow_cidr (empty on a co-located box → no rule added). The SG already limits 5432 to
+    # intra-SG traffic, so this line just lets the bench user authenticate over TCP with a password.
+    - name: PG allow the private-network CIDR (dedicated DB box only)
+      ansible.builtin.lineinfile:
+        path: /var/lib/pgsql/data/pg_hba.conf
+        line: "host all all {{ pg_hba_allow_cidr }} scram-sha-256"
+        state: present
+      when: (pg_hba_allow_cidr | default('')) | length > 0
       notify: restart postgresql
 
     - name: Enable + start PostgreSQL

@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# phase-a-ceiling.sh — Audit-Endurance PHASE A: the governed ceiling of ONE gateway (spec §1).
+#
+# The question: with its most complete persistence mode ON, what is the highest OPEN-LOOP arrival
+# rate the gateway sustains indefinitely? Open-loop (fixed req/s) — NOT the rig's closed-loop
+# concurrency — because drain-rate failures are an arrival-rate phenomenon; closed-loop self-throttles
+# when the gateway slows and hides exactly what we measure. Uses the loadtest binary's built-in
+# open-loop mode (`--stages '@RATE:DURs'`, coordinated-omission-corrected tails).
+#
+# Per step (default 5 min), a step PASSES only if ALL THREE hold (spec §1):
+#   1. memory bounded   — the gateway PROCESS's RSS slope ≈ 0 over the final 3 min (queue drains)
+#   2. latency sane     — p99 < SLO (default 2s), so "survived by queueing forever" doesn't count
+#   3. complete         — records persisted == requests completed (post-step reconciliation)
+# The highest passing step is the GOVERNED CEILING. The first failing step's mode is recorded:
+# memory-growth / latency-runaway / record-loss — the column where architectures diverge.
+# A host-RSS watchdog aborts a step at 80% (never ride an unbounded queue to OOM).
+#
+# RUN ON THE CONTROL BOX (reaches every box + the loadtest box via the inventory):
+#   GW=agentgateway nohup scripts/bench/phase-a-ceiling.sh > ~/phaseA-agentgateway.log 2>&1 &
+#   tail -f ~/phaseA-agentgateway.log ;  cat $ARCHIVE/PHASE-A-REPORT.md   when done
+#
+# Persistence must already be ON + provisioned (dedicated DB box per spec §2). No loadtest change —
+# this is orchestration around the existing binary, same pattern as measure-audit-ceiling.sh (which
+# this generalizes: all gateways, open-loop, per-process RSS + the three pass criteria).
+set -uo pipefail
+BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$BENCH_DIR/lib.sh"                       # on/inv_priv, PORT_/PATH_/MODEL_/AUTH_, AUDIT_TABLE_, PG_*
+
+GW="${GW:-${GATEWAY:-agentgateway}}"
+# Open-loop arrival-rate ladder (req/s). LiteLLM starts far lower — its GIL ceiling is ~1.1k
+# non-streaming (v1.0 §4.6), so 24k would only measure that (spec §1). Override with RATES=.
+case "$GW" in
+  litellm) RATES="${RATES:-250 500 1000 2000}";;
+  *)       RATES="${RATES:-2000 4000 8000 16000 24000}";;
+esac
+STEP_DUR="${STEP_DUR:-300}"                 # 5 min per step (spec §1)
+SLOPE_WINDOW="${SLOPE_WINDOW:-180}"         # final 3 min for the RSS-slope test
+ROUNDS="${ROUNDS:-2}"                       # n=2 (spec §1)
+PROFILE="${PROFILE:-nonstream-550}"         # 550/150 realistic-chat tier
+SAMPLE_EVERY="${SAMPLE_EVERY:-5}"           # RSS/host sampling interval (s) — spec §2: 5s
+SLO_P99_MS="${SLO_P99_MS:-2000}"            # latency SLO (spec §1)
+SLOPE_TOL_MB_MIN="${SLOPE_TOL_MB_MIN:-50}"  # |RSS slope| at/above this MB/min = NOT bounded ("≈0")
+COMPLETE_TOL="${COMPLETE_TOL:-0.999}"       # persisted/completed at/above this = complete
+HOST_RSS_ABORT_PCT="${HOST_RSS_ABORT_PCT:-80}"   # host-memory watchdog: abort the step (spec §1)
+SETTLE="${SETTLE:-${AUDIT_SETTLE_SECONDS:-120}}"  # let the async writer drain before reconciling
+ARCHIVE="${ARCHIVE:-$HOME/results-archive-${GW}-phaseA-$(date +%m%d)}"
+
+PORT="$(cfg PORT "$GW")"; PATHQ="$(cfg PATH "$GW")"; MODEL="$(cfg MODEL "$GW")"
+AUTH="$(cfg AUTH "$GW")"; [ -n "$AUTH" ] || AUTH="$AUTH_default"
+# Resolve the virtual key. nexus mints a real VK on the box (AUTH_nexus=auto) → read it; others use
+# the static bearer from lib.sh. VK is resolved after lib/inventory is loaded (needs `on`), below.
+TABLE="$(cfg AUDIT_TABLE "$GW")"; [ "$GW" = litellm ] && TABLE="${TABLE:-LiteLLM_SpendLogs}"
+# ⚠ VERIFY the durable table name on the pinned version: bifrost=logs, litellm=LiteLLM_SpendLogs.
+[ "$GW" = litellm ] && TABLE="LiteLLM_SpendLogs"
+
+# Which PROCESSES' RSS to sum for the "memory bounded" test — the gateway + its writer/sidecars
+# (spec §2). pgrep -f patterns, on the GATEWAY box.
+case "$GW" in
+  nexus)        RSS_PAT="nexus-ai-gateway|nexus-hub";;   # gateway core + the hub audit writer
+  agentgateway) RSS_PAT="agentgateway";;                 # writer is an in-process thread (shared RSS)
+  bifrost)      RSS_PAT="bifrost";;
+  litellm)      RSS_PAT="litellm";;                       # sum all uvicorn workers
+  *)            RSS_PAT="$GW";;
+esac
+
+mkdir -p "$ARCHIVE"
+STATUS="$ARCHIVE/PHASE-A-STATUS.txt"; RESULTS="$ARCHIVE/steps.tsv"
+log(){ echo "[$(date +%H:%M:%S)] $*"; }
+note(){ echo "[$(date +'%Y-%m-%dT%H:%M:%S')] $*" >> "$STATUS"; log "$*"; }
+printf 'round\trate\tverdict\tfail_mode\tachieved_rps\tok_pct\tp99_ms\trss_base_mb\trss_end_mb\tslope_mb_min\tcompleted\tpersisted\tcomplete_ratio\thost_mem_peak_pct\n' > "$RESULTS"
+
+DBPRIV="$(inv_priv "${GW}-db")"; : "${DBPRIV:=$(inv_priv "$GW")}"   # dedicated DB box (§2); fallback co-located
+GWPRIV="$(inv_priv "$GW")"
+[ -n "$GWPRIV" ] || die "gateway '$GW' not in inventory — provisioned?"
+
+# Sum RSS (MB) of the gateway's process set, on the gateway box.
+rss_mb(){ on "$GW" "pids=\$(pgrep -f '$RSS_PAT'); tot=0; for p in \$pids; do r=\$(awk '/^VmRSS:/{print \$2}' /proc/\$p/status 2>/dev/null); tot=\$((tot+\${r:-0})); done; echo \$((tot/1024))" 2>/dev/null; }
+# Host unavailable-memory % (the 80% watchdog) — (MemTotal-MemAvailable)/MemTotal.
+host_mem_pct(){ on "$GW" "awk '/MemTotal/{t=\$2}/MemAvailable/{a=\$2}END{printf \"%d\",(t-a)/t*100}' /proc/meminfo" 2>/dev/null; }
+# Count durable records on the dedicated DB box (persisted). psql runs ON the db box (localhost rule).
+db_count(){ on "${GW}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -tAc 'SELECT count(*) FROM \"$TABLE\"'" 2>/dev/null | tr -dc '0-9'; }
+db_truncate(){ on "${GW}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -c 'TRUNCATE \"$TABLE\"'" >/dev/null 2>&1; }
+gw_restart(){ on "$GW" "sudo systemctl restart $GW" >/dev/null 2>&1; sleep 4; }
+
+push_profile(){
+  local f="$BENCH_DIR/profiles/${PROFILE}.json"
+  [ -f "$f" ] || die "profile not found: $f"
+  scp "${SSH_OPTS[@]}" "$f" "$SSH_USER@$(inv_pub loadtest):/tmp/bench-profile-${PROFILE}.json" >/dev/null 2>&1 \
+    || die "could not push profile to loadtest box"
+}
+on_lt(){ ssh "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
+
+run_step(){ # <round> <rate> → one row in steps.tsv
+  local r="$1" rate="$2" dir="$ARCHIVE/v$r/rate-$rate"; mkdir -p "$dir"
+  local memcsv="$dir/rss.csv" base end slope peak_host=0 verdict fail="" aborted=0
+  note "v$r @${rate} req/s — clean store + restart $GW, then ${STEP_DUR}s open-loop"
+  db_truncate; gw_restart
+  base="$(rss_mb)"; : "${base:=0}"; end="$base"
+  echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
+
+  local out="/var/log/perf-bench/phaseA-v$r-$rate/$GW"
+  on_lt "sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out" >/dev/null 2>&1
+  # OPEN-LOOP: fixed arrival rate for the step. X-Bench-Req-Id per request for reconciliation (§2).
+  on_lt "nohup /usr/local/bin/loadtest --config /tmp/bench-profile-${PROFILE}.json \
+           --target 'http://$GWPRIV:$PORT$PATHQ' --model '$MODEL' --vk '$VK' \
+           --header 'X-Bench-Req-Id: {{uuid}}' --stages '@${rate}:${STEP_DUR}s' --out $out \
+           > $out/console.txt 2>&1 &" >/dev/null 2>&1
+
+  # sample RSS + host mem until the step elapses OR the 80% host-RSS watchdog fires (spec §1).
+  local start now h m; start=$(date +%s)
+  while :; do
+    now=$(date +%s); [ $((now-start)) -ge "$STEP_DUR" ] && break
+    m="$(rss_mb)"; : "${m:=0}"; h="$(host_mem_pct)"; : "${h:=0}"
+    echo "$now,$m,$h" >> "$memcsv"; end="$m"; [ "$h" -gt "$peak_host" ] && peak_host="$h"
+    if [ "$h" -ge "$HOST_RSS_ABORT_PCT" ]; then
+      aborted=1; note "v$r @${rate}: host mem ${h}% ≥ ${HOST_RSS_ABORT_PCT}% — WATCHDOG ABORT (unbounded queue)"; break
+    fi
+    sleep "$SAMPLE_EVERY"
+  done
+  on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1
+
+  # metrics: achieved rps, ok%, p99 from the loadtest summary (single open-loop stage).
+  local completed=0 total=0 rps=0 p99=0 okp=0
+  read -r completed total rps p99 <<<"$(on_lt "python3 -c \"import json,glob
+d=json.load(open(sorted(glob.glob('$out/summary-*.json'))[-1])); a=d.get('aggregate',{}); s=(d.get('stages') or [{}])[-1]; t=s.get('total',{}) or {}
+lat=t.get('latency_ms',{}) or {}
+print(a.get('successful',0), a.get('total_turns',0) or 0, int(t.get('throughput_rps',0) or 0), int(lat.get('P99',0) or 0))\" 2>/dev/null")"
+  : "${completed:=0}"; : "${total:=0}"; : "${rps:=0}"; : "${p99:=0}"
+  okp="$(awk "BEGIN{printf \"%.1f\", ($total>0?100*$completed/$total:0)}")"
+
+  # reconcile: let the async writer drain, then count durable rows vs completed (spec §1 criterion 3).
+  local persisted ratio; sleep "$SETTLE"
+  persisted="$(db_count)"; : "${persisted:=0}"
+  ratio="$(awk "BEGIN{printf \"%.4f\", ($completed>0?$persisted/$completed:0)}")"
+
+  # RSS slope over the final SLOPE_WINDOW seconds (MB/min) via least-squares on rss.csv.
+  slope="$(awk -F, -v w="$SLOPE_WINDOW" 'NR>1{e[NR]=$1;y[NR]=$2;n=NR} END{
+    if(n<3){print 0; exit} tmax=e[n];
+    c=0; for(i=2;i<=n;i++) if(e[i]>=tmax-w){x[c]=e[i];yy[c]=y[i];c++}
+    if(c<3){print 0; exit}
+    sx=sy=sxx=sxy=0; for(i=0;i<c;i++){sx+=x[i];sy+=yy[i];sxx+=x[i]*x[i];sxy+=x[i]*yy[i]}
+    d=c*sxx-sx*sx; if(d==0){print 0; exit}
+    b=(c*sxy-sx*sy)/d; printf "%.2f", b*60      # MB per second → MB per minute
+  }' "$memcsv")"; : "${slope:=0}"
+
+  # verdict — all three criteria (spec §1). Watchdog abort = memory-growth (rode toward OOM).
+  local mem_ok lat_ok comp_ok
+  mem_ok=$(awk "BEGIN{print ($aborted==0 && ($slope<0? -$slope:$slope) < $SLOPE_TOL_MB_MIN)?1:0}")
+  lat_ok=$(awk "BEGIN{print ($aborted==0 && $p99>0 && $p99 < $SLO_P99_MS)?1:0}")
+  comp_ok=$(awk "BEGIN{print ($aborted==0 && $ratio >= $COMPLETE_TOL)?1:0}")
+  if [ "$mem_ok" = 1 ] && [ "$lat_ok" = 1 ] && [ "$comp_ok" = 1 ]; then verdict=PASS; fail="-"
+  else
+    verdict=FAIL
+    if   [ "$mem_ok" != 1 ]; then fail="memory-growth"
+    elif [ "$lat_ok" != 1 ]; then fail="latency-runaway"
+    else fail="record-loss"; fi
+  fi
+
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "v$r" "$rate" "$verdict" "$fail" "$rps" "$okp" "$p99" "$base" "$end" "$slope" "$completed" "$persisted" "$ratio" "$peak_host" >> "$RESULTS"
+  note "v$r @${rate}: $verdict${fail:+ ($fail)}  rps=$rps ok=${okp}% p99=${p99}ms rss ${base}→${end}MB slope=${slope}MB/min persisted=$persisted/$completed (${ratio}) hostmem_peak=${peak_host}%"
+
+  # If it OOM-aborted, restart the gateway so the next step starts clean (dedicated DB box survives).
+  [ "$aborted" = 1 ] && gw_restart
+}
+
+# ---- main ------------------------------------------------------------------------------------
+note "=== PHASE A — governed ceiling · gw:$GW · rates:{$RATES} · ${STEP_DUR}s/step · rounds:$ROUNDS · SLO p99<${SLO_P99_MS}ms ==="
+on "$GW" true >/dev/null 2>&1 || die "$GW box not reachable — up + provision it (persistence ON) first"
+[ -n "$DBPRIV" ] || die "no dedicated DB box '${GW}-db' in inventory — provision with the spec §2 topology"
+# VK: nexus mints a real one on the box (bench-vk); others use the static bearer.
+if [ "$GW" = nexus ] && [ "$AUTH" = auto ]; then
+  VK="$(on nexus 'sudo cat /etc/nexus/bench-vk 2>/dev/null')"; [ -n "$VK" ] || die "nexus VK not found (/etc/nexus/bench-vk) — configure nexus first"
+else VK="${AUTH#Bearer }"; fi
+on "${GW}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -tAc \"SELECT to_regclass('public.\\\"$TABLE\\\"')\"" 2>/dev/null | grep -qi "$TABLE" \
+  || note "⚠ table '$TABLE' not found yet on ${GW}-db — it may be created on first request (agentgateway/litellm); continuing"
+push_profile
+
+for r in $(seq 1 "$ROUNDS"); do for rate in $RATES; do run_step "$r" "$rate"; done; done
+
+# ---- report ----------------------------------------------------------------------------------
+REPORT="$ARCHIVE/PHASE-A-REPORT.md"
+{
+  echo "# Phase A — governed ceiling: $GW"
+  echo
+  echo "Open-loop arrival-rate steps, ${STEP_DUR}s each, profile \`$PROFILE\`, $ROUNDS rounds. Persistence ON."
+  echo "A step PASSES only if all three hold: RSS slope ≈ 0 over the final ${SLOPE_WINDOW}s (|slope| < ${SLOPE_TOL_MB_MIN} MB/min),"
+  echo "p99 < ${SLO_P99_MS}ms, and persisted/completed ≥ ${COMPLETE_TOL}. Host-memory watchdog aborts a step at ${HOST_RSS_ABORT_PCT}%."
+  echo
+  echo "| round | rate req/s | verdict | fail mode | achieved rps | ok% | p99 ms | RSS base→end MB | slope MB/min | persisted/completed | host mem peak |"
+  echo "|---|--:|---|---|--:|--:|--:|--:|--:|--:|--:|"
+  awk -F'\t' 'NR>1{printf "| %s | %s | %s | %s | %s | %s | %s | %s→%s | %s | %s/%s (%s) | %s%% |\n",$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12,$11,$13,$14}' "$RESULTS"
+  echo
+  ceil="$(awk -F'\t' 'NR>1 && $3=="PASS"{if($2+0>m)m=$2+0}END{print m+0}' "$RESULTS")"
+  if [ "${ceil:-0}" -gt 0 ]; then
+    echo "**Governed ceiling: ${ceil} req/s** — the highest open-loop rate that stayed bounded, sane, and complete."
+  else
+    echo "**No step passed** — even the lowest rate failed a criterion (see the fail-mode column)."
+  fi
+  echo
+  echo "**First failing step (per round):**"
+  awk -F'\t' 'NR>1 && $3=="FAIL" && !seen[$1]++ {printf "- %s: @%s req/s → %s\n",$1,$2,$4}' "$RESULTS"
+} > "$REPORT"
+note "=== DONE — report: $REPORT ==="
+cat "$REPORT"

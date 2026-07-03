@@ -85,7 +85,10 @@ refresh_access(){
 provision_gw(){
   local gw="$1"
   echo "→ provisioning $gw via Ansible (common + datastore + $gw role; site.yml's gate reconciles disk throughput)…"
-  ( cd "$ROOT/ansible" && ansible-playbook -i inventory.ini site.yml --tags "$gw" --limit "$gw" )
+  # Include the gateway's dedicated DB box in the limit (spec §2): the *-db play must run so PG is
+  # provisioned before the gateway connects. A gateway with no DB box (kong/portkey/tensorzero) has
+  # no <gw>-db group → that limit pattern simply matches nothing, harmlessly.
+  ( cd "$ROOT/ansible" && ansible-playbook -i inventory.ini site.yml --tags "$gw" --limit "$gw,$gw-db" )
 }
 
 # up == redeploy: cfn_apply(true) is idempotent (creates if absent, re-applies template if present)

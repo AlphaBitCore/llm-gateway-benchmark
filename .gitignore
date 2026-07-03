@@ -30,3 +30,12 @@ artifacts/**/.env
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Our binaries are built from source at pinned commits via scripts/build-box.sh (see
+# artifacts/SOURCE.lock) — not committed, so they never go stale in git. agentgateway
+# (third-party Rust release) and the libhs cache stay committed.
+artifacts/linux-amd64/loadtest
+artifacts/linux-amd64/nexus-ai-gateway
+artifacts/linux-amd64/nexus-control-plane
+artifacts/linux-amd64/nexus-hub
+artifacts/linux-amd64/nexus-mock-provider

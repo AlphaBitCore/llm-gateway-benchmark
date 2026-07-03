@@ -16,7 +16,9 @@
     # db:push + seed (AL2023's default node 18 is too old, allowerasing swaps it in);
     # libstdc++ to run the vectorscan-linked Go binaries (libhs is statically linked,
     # so no libhs runtime dep); unzip to unpack the cp-ui dist; git/jq/openssl utils.
-    name: [nginx, nodejs22, nodejs22-npm, libstdc++, unzip, git, jq, openssl]
+    # postgresql{{ postgres_major }} = the psql CLIENT (the OAuth-redirect task below shells to
+    # psql against nexus-db over TCP; datastore no longer runs here so it isn't pulled in otherwise).
+    name: [nginx, nodejs22, nodejs22-npm, libstdc++, unzip, git, jq, openssl, "postgresql{{ postgres_major }}"]
     state: present
     allowerasing: true
 
@@ -120,8 +122,8 @@
     cd /opt/perf/db-migrate
     npm install --no-audit --no-fund
     set -a; . /etc/nexus/secrets.env; set +a   # ADMIN_KEY_HMAC_SECRET + CREDENTIAL_ENCRYPTION_KEY for the bootstrap seed
-    DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run db:push -- --accept-data-loss
-    DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }} npm run seed:prod
+    DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@{{ pg_host }}:5432/{{ pg_bench_db }} npm run db:push -- --accept-data-loss
+    DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@{{ pg_host }}:5432/{{ pg_bench_db }} npm run seed:prod
   changed_when: true
 
 # (cp-ui OAuth redirect URIs are registered AFTER the control-plane is up — see the
@@ -381,7 +383,7 @@
     mode: "0640"
     content: |
       # --- infra (Redis is REDIS_ADDRS host:port, no scheme; CP/AIG have no defaults) ---
-      DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }}?sslmode=disable
+      DATABASE_URL=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@{{ pg_host }}:5432/{{ pg_bench_db }}?sslmode=disable
       REDIS_ADDRS=localhost:6379
       MQ_DRIVER=nats
       NATS_URL=nats://localhost:4222
@@ -420,6 +422,9 @@
       # lossless-ish config; a 4 MB frame + 10k queue measured ~5× more loss). See group_vars.
       AI_GATEWAY_AUDIT_SPOOL_DIR={{ nexus_audit_spool_dir }}
       AI_GATEWAY_AUDIT_SPOOL_MAX_TOTAL_MB={{ nexus_audit_spool_max_total_mb }}
+      # Per-spill-file cap (spec §4.1 spoolMaxFileMb). ⚠ VERIFY the env name against the binary, then
+      # uncomment — leaving it commented avoids setting a silently-ignored env (value in group_vars):
+      # AI_GATEWAY_AUDIT_SPOOL_MAX_FILE_MB={{ nexus_audit_spool_max_file_mb }}
       NEXUS_AUDIT_FRAME_MAX_BYTES={{ nexus_audit_frame_max_bytes }}
       AI_GATEWAY_AUDIT_MAX_QUEUED_RECORDS={{ nexus_audit_max_queued_records }}
       # Hub disk-write path: COPY→staging→INSERT…SELECT ON CONFLICT (tighter WAL, less server
@@ -469,7 +474,7 @@
     cb_priv: "https://{{ private_ip | default(inventory_hostname, true) }}/auth/callback"
   ansible.builtin.shell:
     cmd: |
-      PGPASSWORD='{{ pg_bench_password }}' psql -h 127.0.0.1 -U '{{ pg_bench_user }}' -d '{{ pg_bench_db }}' -v ON_ERROR_STOP=1 -tAc "UPDATE \"OAuthClient\" SET \"redirectUris\" = ARRAY(SELECT DISTINCT unnest(\"redirectUris\" || ARRAY['{{ cb_pub }}','{{ cb_priv }}'])) WHERE id = 'cp-ui' AND NOT (\"redirectUris\" @> ARRAY['{{ cb_pub }}','{{ cb_priv }}']);"
+      PGPASSWORD='{{ pg_bench_password }}' psql -h {{ pg_host }} -U '{{ pg_bench_user }}' -d '{{ pg_bench_db }}' -v ON_ERROR_STOP=1 -tAc "UPDATE \"OAuthClient\" SET \"redirectUris\" = ARRAY(SELECT DISTINCT unnest(\"redirectUris\" || ARRAY['{{ cb_pub }}','{{ cb_priv }}'])) WHERE id = 'cp-ui' AND NOT (\"redirectUris\" @> ARRAY['{{ cb_pub }}','{{ cb_priv }}']);"
   register: cpui_redirect
   changed_when: cpui_redirect.stdout is search('UPDATE [1-9]')
 
