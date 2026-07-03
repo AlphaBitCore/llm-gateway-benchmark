@@ -24,6 +24,41 @@
   args:
     creates: /opt/litellm-venv/bin/litellm
 
+# Governed mode (spec §4.4) turns on database_url → LiteLLM's proxy imports `prisma` and needs a
+# GENERATED Prisma client to persist spend logs. `litellm[proxy]` on the pinned version does NOT pull
+# prisma, so the proxy died at startup with "No module named 'prisma'" / "Unable to find Prisma
+# binaries. Please run 'prisma generate' first." → port 4000 never bound → the box "failed to come up".
+# Fix (governed only): install the prisma client into the venv, install Node (its `prisma generate`
+# shells out to the Node CLI to fetch the query-engine), and generate the client against LiteLLM's
+# bundled schema. Validated on the live box: port 4000 up in ~11s, routes to the mock. Pure-proxy
+# baseline (litellm_spend_logs=false) skips all of this — it never touches a DB.
+- name: Governed spend-logs need a generated Prisma client
+  when: litellm_spend_logs | default(true)
+  block:
+    - name: Node.js (Prisma's generate step shells out to the Node CLI)
+      ansible.builtin.dnf: { name: [nodejs, npm], state: present }
+
+    - name: Install the prisma client into the litellm venv
+      ansible.builtin.pip:
+        name: prisma
+        virtualenv: /opt/litellm-venv
+
+    - name: Locate LiteLLM's bundled prisma schema
+      ansible.builtin.shell: "find /opt/litellm-venv -name schema.prisma 2>/dev/null | head -1"
+      register: litellm_prisma_schema
+      changed_when: false
+
+    - name: prisma generate (build the client; fetches the query-engine via Node)
+      ansible.builtin.command: /opt/litellm-venv/bin/prisma generate --schema {{ litellm_prisma_schema.stdout }}
+      environment:
+        # prisma-client-py's `generate` runs the Node prisma CLI, which invokes the
+        # `prisma-client-py` generator from the venv — both must be on PATH.
+        PATH: "/opt/litellm-venv/bin:/usr/bin:/bin"
+        DATABASE_URL: "postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@{{ pg_host }}:5432/{{ pg_bench_db }}"
+      args:
+        creates: /opt/litellm-venv/lib64/python3.11/site-packages/prisma/client.py
+      when: litellm_prisma_schema.stdout | length > 0
+
 - name: LiteLLM config dir
   ansible.builtin.file: { path: /etc/litellm, state: directory, mode: "0755" }
 
