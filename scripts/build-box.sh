@@ -99,9 +99,20 @@ IID="$(aws_ ec2 run-instances \
   --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$NAME},{Key=Role,Value=builder}]" \
   --query 'Instances[0].InstanceId' --output text)"
 rm -f "$UD"
+# Terminate ONLY on success (cost discipline). On FAILURE keep the builder so you can SSH in and
+# debug — print how to reach it + how to terminate when done. KEEP_BUILD_BOX=1 always keeps it.
 teardown() {
-  if [ "${KEEP_BUILD_BOX:-0}" = "1" ]; then say "KEEP_BUILD_BOX=1 — leaving $IID up (terminate: aws ec2 terminate-instances --region $REGION --instance-ids $IID)"
-  else say "terminating builder $IID …"; aws_ ec2 terminate-instances --instance-ids "$IID" >/dev/null 2>&1 || true; fi
+  local rc=$?
+  local term="aws ec2 terminate-instances --region $REGION --instance-ids $IID"
+  if [ "${KEEP_BUILD_BOX:-0}" = "1" ]; then
+    say "KEEP_BUILD_BOX=1 — leaving builder $IID up. Terminate when done:  $term"
+  elif [ "$rc" -ne 0 ]; then
+    say "build FAILED (rc=$rc) — LEAVING builder $IID up to inspect:"
+    [ -n "${PUB:-}" ] && say "  ssh ${IDOPT[*]} ec2-user@$PUB       # SSH in (build ran under ~; deps/logs are there)"
+    say "  $term      # ← terminate it yourself when done"
+  else
+    say "terminating builder $IID …"; aws_ ec2 terminate-instances --instance-ids "$IID" >/dev/null 2>&1 || true
+  fi
 }
 trap teardown EXIT
 say "launched $IID — waiting for running + sshd …"
