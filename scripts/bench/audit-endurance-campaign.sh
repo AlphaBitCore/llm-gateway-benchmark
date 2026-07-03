@@ -141,7 +141,11 @@ for row in $ROWS; do
     note "$row — Phase A already archived — skip to Phase B"
   else
     note "$row — PHASE A (full ladder × $ROUNDS rounds)…"
-    ARCHIVE="$adir/phaseA" ROUNDS="$ROUNDS" GW="$gw" ${hooks:+NEXUS_HOOKS="$hooks"} \
+    # `env` prefix is REQUIRED: ${hooks:+NEXUS_HOOKS="$hooks"} expands at RUNTIME, so bash does NOT
+    # treat the result as an assignment prefix (the parser already decided) — without `env` it becomes
+    # a command word → "NEXUS_HOOKS=off: command not found" and Phase A never runs. env parses its own
+    # leading NAME=value args at runtime, so it handles the conditional var correctly (as phase-b does).
+    env ARCHIVE="$adir/phaseA" ROUNDS="$ROUNDS" GW="$gw" ${hooks:+NEXUS_HOOKS="$hooks"} \
       bash "$BENCH_DIR/phase-a-ceiling.sh" || { note "warn: $row Phase A returned non-zero"; overall_fail=1; }
     purge_jsonl
   fi
