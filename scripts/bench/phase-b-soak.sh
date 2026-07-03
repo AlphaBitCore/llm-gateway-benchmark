@@ -110,7 +110,7 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
       m="$(rss_mb)"; : "${m:=0}"; h="$(host_mem_pct)"; : "${h:=0}"
       echo "$now,$m,$h" >> "$memcsv"
       sleep "$SAMPLE_EVERY"
-    done ) &
+    done ) 2>/dev/null &
   local sampler=$!; disown "$sampler" 2>/dev/null || true
   # FOREGROUND soak load (run.sh pattern; ssh blocks for the full DURATION). timeout = DURATION + slack.
   timeout $((DURATION+120)) ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" \

@@ -116,7 +116,7 @@ run_step(){ # <round> <rate> → one row in steps.tsv
       echo "$now,$m,$h" >> "$memcsv"
       if [ "$h" -ge "$HOST_RSS_ABORT_PCT" ]; then touch "$abortflag"; on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1; break; fi
       sleep "$SAMPLE_EVERY"
-    done ) &
+    done ) 2>/dev/null &
   local sampler=$!; disown "$sampler" 2>/dev/null || true
   # FOREGROUND open-loop load — exactly run.sh's pattern (ssh blocks until the load finishes; NOTHING
   # is backgrounded over ssh). timeout = STEP_DUR + slack so a wedge still can't hang forever.
