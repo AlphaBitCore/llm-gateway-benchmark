@@ -3,15 +3,17 @@
 #
 # WHY: agentgateway's request-log DB store has an unbounded, backpressure-free writer queue (no cap,
 # no spill — confirmed from the binary), so with the store ON it OOM-kills the box once the request
-# rate exceeds the DB drain rate. This measures, per rate step and over N rounds:
-#   • the sustainable audit-on ceiling  = highest open-loop rate where memory stays FLAT (queue drains)
-#   • the crash point                   = the rate(s) where memory climbs to OOM, and how long it lasts
+# rate exceeds the DB drain rate. Driven the SAME way as the other gateways (closed-loop concurrency
+# stages), this measures, per stage and over N rounds:
+#   • the sustainable audit-on ceiling  = highest concurrency where memory stays FLAT (queue drains)
+#   • the crash point                   = the concurrency(ies) where memory climbs to OOM, and how long
 # and records both clearly for the report.
 #
-# HOW (per round r, per rate R): clean (truncate request_logs + restart agentgateway → empty queue) →
-# run open-loop @R for STEP_DUR while sampling the agentgateway box's memory + request_logs rows →
-# classify SUSTAINED / CLIMBING / OOM. On OOM (box unreachable): record time-to-OOM, stop/start the
-# EC2 box to recover, TRUNCATE its PG, and CONTINUE to the next rate — so every step gets measured.
+# HOW (per round r, per concurrency N): clean (truncate request_logs + restart agentgateway → empty
+# queue) → run closed-loop N:STEP_DUR while sampling the box's memory + request_logs rows → classify
+# SUSTAINED / CLIMBING / OOM. On OOM (box unreachable / mem≥threshold): record time-to-OOM, stop/start
+# the EC2 box to recover, TRUNCATE its PG, and CONTINUE to the next stage — so every stage is measured
+# cleanly (a single run-tiers invocation would crash-loop through the stages after the first OOM).
 #
 # RUN ON THE CONTROL BOX (it has ec2:Start/StopInstances via its role, and ssh aliases to the boxes):
 #   nohup scripts/bench/measure-audit-ceiling.sh > ~/ceiling.log 2>&1 &
@@ -26,10 +28,15 @@ ROOT="$(cd "$BENCH_DIR/../.." && pwd)"
 
 # ---- knobs (inline env) ------------------------------------------------------------------------
 GW=agentgateway
-RATES="${RATES:-500 1000 2000 3000 4000 6000 8000 12000 20000}"  # open-loop req/s ladder (low→high)
-STEP_DUR="${STEP_DUR:-120}"           # seconds of sustained load per rate step
+# CLOSED-LOOP concurrency ladder — the SAME driving mode + stages the other gateways used
+# (run-tiers RAMP_SMALL 50→1600), so agentgateway's audit-on numbers are directly comparable. The
+# ONLY difference vs a normal run: each stage is a separate loadtest invocation with clean-between,
+# and an OOM auto-recovers (stop/start + wipe PG) and continues to the next stage — so a crash at one
+# concurrency doesn't crash-loop and corrupt the rest (which a single run-tiers invocation would).
+RATES="${RATES:-50 100 200 400 800 1200 1600}"   # closed-loop concurrency (VUs), matching other gw
+STEP_DUR="${STEP_DUR:-60}"            # seconds per stage (other gw used 30-60s closed-loop stages)
 ROUNDS="${ROUNDS:-2}"                 # v1..vN
-PROFILE="${PROFILE:-nonstream-128}"   # request shape (small body = highest RPS = worst case for the queue)
+PROFILE="${PROFILE:-nonstream-550}"   # tier/body shape — same profiles the other gateways ran
 SAMPLE_EVERY="${SAMPLE_EVERY:-2}"     # memory sampling interval (s)
 OOM_PCT="${OOM_PCT:-97}"              # mem_used% at/above which we call it OOM-imminent (also: box unreachable = OOM)
 CLIMB_PP="${CLIMB_PP:-12}"            # end-minus-baseline mem percentage-points above which a step is CLIMBING
@@ -42,7 +49,9 @@ mkdir -p "$ARCHIVE"
 STATUS="$ARCHIVE/CEILING-STATUS.txt"; RESULTS="$ARCHIVE/steps.tsv"
 log(){ echo "[$(date +%H:%M:%S)] $*"; }
 note(){ echo "[$(date +'%Y-%m-%dT%H:%M:%S')] $*" >> "$STATUS"; log "$*"; }
-[ -f "$RESULTS" ] || printf 'round\trate\tverdict\trps\tok_pct\tmem_base\tmem_peak\tmem_end\ttime_to_oom_s\trows_persisted\treqs_sent\n' > "$RESULTS"
+# Fresh run each invocation (this is a measurement, not a resumable campaign): start steps.tsv clean
+# so the report never mixes rows from an earlier run into the same day's archive dir.
+printf 'round\trate\tverdict\trps\tok_pct\tmem_base\tmem_peak\tmem_end\ttime_to_oom_s\trows_persisted\treqs_sent\n' > "$RESULTS"
 
 on_gw(){ timeout 15 ssh "${SSH_OPTS[@]}" "$GW" "$@" 2>/dev/null; }           # run on agentgateway box
 on_lt(){ timeout 20 ssh "${SSH_OPTS[@]}" loadtest "$@" 2>/dev/null; }         # run on loadtest box
@@ -115,7 +124,7 @@ run_step(){ # <round> <rate>  → appends one row to steps.tsv
   on_lt "sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out" >/dev/null 2>&1
   on_lt "nohup /usr/local/bin/loadtest --config /tmp/bench-profile-${PROFILE}.json \
            --target 'http://$priv:$PORT$PATHQ' --model '$MODEL' --vk '$VK' \
-           --stages '@${rate}:${STEP_DUR}s' --out $out > $out/console.txt 2>&1 &" >/dev/null 2>&1
+           --stages '${rate}:${STEP_DUR}s' --out $out > $out/console.txt 2>&1 &" >/dev/null 2>&1
 
   # sample memory + rows until the step duration elapses OR the box OOMs (unreachable / mem≥OOM_PCT).
   local start now m fails=0
@@ -133,8 +142,18 @@ run_step(){ # <round> <rate>  → appends one row to steps.tsv
   on_lt "pkill -f '[l]oadtest --config' 2>/dev/null" >/dev/null 2>&1
   if [ "${verdict:-}" != "OOM" ]; then
     sent="$(on_lt "cat $out/results-*.jsonl 2>/dev/null | wc -l" | tr -dc '0-9')"; : "${sent:=0}"
-    rps="$(on_lt "awk '/overhead|OVERALL|rps/{next} /\| /{print \$3}' $out/report-*.txt 2>/dev/null | sort -n | tail -1" | tr -dc '0-9.')"
-    okp="$(on_lt "grep -oE '100\.0|[0-9]+\.[0-9]' $out/report-*.txt 2>/dev/null | tail -1")"
+    # ok% + achieved RPS from the loadtest summary json (structured fields). Closed-loop, so the
+    # achieved throughput_rps is measured (not the concurrency); rows-persisted/sent shows whether
+    # the DB actually kept up. Warmup is excluded from the summary aggregate.
+    read -r succ tot rr <<<"$(on_lt "python3 -c \"import json,glob
+d=json.load(open(sorted(glob.glob('$out/summary-*.json'))[-1])); a=d.get('aggregate',{})
+r=0
+for s in d.get('stages',[]):
+ t=(s.get('total') or {}); r=max(r, t.get('throughput_rps',0) or 0)
+print(a.get('successful',0), a.get('total_turns',0) or 0, int(r))\" 2>/dev/null")"
+    : "${succ:=0}"; : "${tot:=0}"; : "${rr:=0}"
+    okp="$(awk "BEGIN{printf \"%.1f\", ($tot>0?100*$succ/$tot:0)}")"
+    rps="$rr"
     rows="$(psql_gw "SELECT count(*) FROM $LOG_TABLE")"; : "${rows:=0}"
     if [ $(( ${end%.*} - ${base%.*} )) -ge "$CLIMB_PP" ]; then verdict=CLIMBING; else verdict=SUSTAINED; fi
   fi
@@ -169,7 +188,7 @@ REPORT="$ARCHIVE/CEILING-REPORT.md"
   echo "> above its DB drain rate. We tuned PostgreSQL as hard as we could **specifically to help it survive / delay"
   echo "> the crash**, kept the audit durable, and measured the highest request rate it can sustain — and where it still crashes."
   echo
-  echo "Request-log DB store ON (durable, LOGGED). Open-loop, ${STEP_DUR}s/step, profile \`$PROFILE\`, $ROUNDS rounds."
+  echo "Request-log DB store ON (durable, LOGGED). Closed-loop concurrency stages (same driving mode as the other gateways), ${STEP_DUR}s/step, profile \`$PROFILE\`, $ROUNDS rounds."
   echo
   echo "## Fairness disclosure — PostgreSQL was tuned FOR agentgateway (this box only)"
   echo
@@ -195,15 +214,15 @@ REPORT="$ARCHIVE/CEILING-REPORT.md"
   echo
   echo "Per step: SUSTAINED = memory flat (queue drains, safe) · CLIMBING = memory rising (would OOM given time) · OOM = box crashed (time-to-OOM noted)."
   echo
-  echo "| round | rate (req/s) | verdict | RPS | ok% | mem base→peak→end % | rows persisted | reqs sent | time-to-OOM |"
+  echo "| round | concurrency | verdict | achieved rps | ok% | mem base→peak→end % | rows persisted | reqs sent | time-to-OOM |"
   echo "|---|--:|---|--:|--:|---|--:|--:|--:|"
   awk -F'\t' 'NR>1{printf "| %s | %s | %s | %s | %s | %s→%s→%s | %s | %s | %s |\n",$1,$2,$3,$4,$5,$6,$7,$8,$10,$11,($9==""?"—":$9"s")}' "$RESULTS"
   echo
   ceil="$(awk -F'\t' 'NR>1 && $3=="SUSTAINED"{if($2>m)m=$2}END{print m+0}' "$RESULTS")"
-  echo "**Sustainable audit-on ceiling: ~${ceil} req/s** (highest rate where memory stayed flat across rounds)."
+  echo "**Sustainable audit-on ceiling: ~${ceil} req/s** (highest concurrency where memory stayed flat across rounds)."
   echo
   echo "**Crash points (OOM):**"
-  awk -F'\t' 'NR>1 && $3=="OOM"{printf "- %s req/s → OOM after %ss (persisted %s of %s rows before dying)\n",$2,$9,$10,$11}' "$RESULTS"
+  awk -F'\t' 'NR>1 && $3=="OOM"{printf "- concurrency %s → OOM after %ss (persisted %s of %s rows before dying)\n",$2,$9,$10,$11}' "$RESULTS"
 } > "$REPORT"
 note "=== DONE — report: $REPORT ==="
 cat "$REPORT"
