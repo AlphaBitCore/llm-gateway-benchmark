@@ -159,12 +159,26 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms
   # logs warmup requests too; summary-aggregate excludes warmup and skews Lost. (See phase-a note.)
   local completed; completed="$(on_lt "cat $out/results-*.jsonl 2>/dev/null | wc -l" | tr -dc '0-9')"; : "${completed:=0}"
 
-  note "v$r reconciling — settle ${SETTLE}s for the writer to drain + spill to re-ingest"
+  note "v$r reconciling — settle ${SETTLE}s + adaptive drain (durable queue keeps writing after load)"
   sleep "$SETTLE"
   # 'none' (portkey) has no store → expected/persisted/lost are N/A, not a huge false loss.
   local persisted lost
   if [ "$STORE" = none ]; then persisted="0"; lost="N/A"
-  else persisted="$(store_count "$GW")"; : "${persisted:=0}"; lost=$(( completed - persisted )); [ "$lost" -lt 0 ] && lost=0; fi
+  else
+    # ADAPTIVE DRAIN (same rationale as phase-a): poll until the durable count stops rising, so a
+    # queue-backed gateway (nexus) is credited its EVENTUAL persistence rather than a fixed-window
+    # snapshot. The minute-15 fault backlog especially needs this — re-ingest continues for a while.
+    local prev=-1 waited=0
+    local DRAIN_STEP="${DRAIN_STEP:-15}" MAX_DRAIN="${MAX_DRAIN:-600}"
+    while :; do
+      persisted="$(store_count "$GW")"; : "${persisted:=0}"
+      [ "$persisted" = "$prev" ] && break
+      [ "$waited" -ge "$MAX_DRAIN" ] && break
+      prev="$persisted"; sleep "$DRAIN_STEP"; waited=$((waited+DRAIN_STEP))
+    done
+    [ "$waited" -gt 0 ] && note "  drain: settled after ${SETTLE}+${waited}s (persisted=$persisted)"
+    lost=$(( completed - persisted )); [ "$lost" -lt 0 ] && lost=0
+  fi
   slope="$(awk -F, -v w="$SLOPE_WINDOW" 'NR>1{e[NR]=$1;y[NR]=$2;n=NR} END{
     if(n<3){print 0; exit} tmax=e[n]; c=0; for(i=2;i<=n;i++) if(e[i]>=tmax-w){x[c]=e[i];yy[c]=y[i];c++}
     if(c<3){print 0; exit} sx=sy=sxx=sxy=0; for(i=0;i<c;i++){sx+=x[i];sy+=yy[i];sxx+=x[i]*x[i];sxy+=x[i]*yy[i]}

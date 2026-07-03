@@ -193,10 +193,24 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int(t.get('throughput_
   # made persisted/completed read 2.7 on the smoke. Same source measure-audit-ceiling used ('sent').
   local completed; completed="$(on_lt "cat $out/results-*.jsonl 2>/dev/null | wc -l" | tr -dc '0-9')"; : "${completed:=0}"
 
-  # reconcile: let the async writer drain, then count durable rows vs completed (spec §1 criterion 3).
-  local persisted ratio; sleep "$SETTLE"
-  persisted="$(store_count "$GW")"; : "${persisted:=0}"
+  # reconcile: ADAPTIVE DRAIN, then count durable rows vs completed (spec §1 criterion 3). A durable-
+  # queue gateway (nexus: gateway→NATS→hub→PG, batched COPY) keeps writing AFTER the load ends, so a
+  # fixed settle would under-count at high rates and read as false record-loss. Poll store_count until
+  # it stops rising (stable across two reads DRAIN_STEP apart) or a hard cap (MAX_DRAIN) — measuring
+  # EVENTUAL persistence, the honest completeness signal. bifrost/agentgateway stabilize almost at once
+  # (they drop or write synchronously); nexus's queue drains over seconds→minutes. If it never
+  # stabilizes within MAX_DRAIN, the backlog couldn't clear at that rate — itself a ceiling signal.
+  local persisted ratio prev=-1 waited=0 drained_s=0
+  local DRAIN_STEP="${DRAIN_STEP:-15}" MAX_DRAIN="${MAX_DRAIN:-600}"
+  sleep "$SETTLE"
+  while :; do
+    persisted="$(store_count "$GW")"; : "${persisted:=0}"
+    [ "$persisted" = "$prev" ] && break                       # stabilized → fully drained
+    [ "$waited" -ge "$MAX_DRAIN" ] && break                   # hard cap → couldn't drain in time
+    prev="$persisted"; sleep "$DRAIN_STEP"; waited=$((waited+DRAIN_STEP)); drained_s="$waited"
+  done
   ratio="$(awk "BEGIN{printf \"%.4f\", ($completed>0?$persisted/$completed:0)}")"
+  [ "$drained_s" -gt 0 ] && note "  drain: $GW settled after ${SETTLE}+${drained_s}s (persisted stabilized at $persisted)"
 
   # RSS slope over the final SLOPE_WINDOW seconds (MB/min) via least-squares on rss.csv.
   slope="$(awk -F, -v w="$SLOPE_WINDOW" 'NR>1{e[NR]=$1;y[NR]=$2;n=NR} END{
