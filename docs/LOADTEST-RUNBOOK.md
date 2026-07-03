@@ -24,7 +24,8 @@ in the numbered sections below.
 
 | I want to… | run this | what it does |
 |------------|----------|--------------|
-| **Build the whole environment** (boxes **and** software, one shot) | `PROVISION=1 ./deploy.sh` | interactive bring-up (pick account/region/key/VPC/SG) **then** auto-runs Ansible. (Or `./deploy.sh` then `cd ansible && ansible-playbook -i inventory.ini site.yml`.) → §1–3 |
+| **Build our binaries from source** (once per campaign, before provisioning) | `scripts/build-box.sh` | spins a throwaway builder, compiles nexus×3 + cp-ui + mock + loadtest at pinned commits → `artifacts/` (gitignored), writes SOURCE.lock, self-terminates. Skip if `artifacts/` already populated. |
+| **Build the whole environment** (boxes **and** software, one shot) | `PROVISION=1 ./deploy.sh` | interactive bring-up (pick account/region/key/VPC/SG) **then** auto-runs Ansible. Needs `artifacts/` populated first (run `build-box.sh`). (Or `./deploy.sh` then `cd ansible && ansible-playbook -i inventory.ini site.yml`.) → §1–3 |
 | **Stop one or more machines** (save cost) | `scripts/boxes.sh` | menu: pick account/region → list boxes → select one/many → **stop**. (Scriptable: `scripts/box.sh stop nexus bifrost`.) → §8 |
 | **Start stopped machines** | `scripts/box.sh start nexus` | then `scripts/gen-inventory.sh gw-bench ~/.ssh/<key>.pem us-east-1` (public IPs changed) → §8 |
 | **Destroy the entire environment** | `./down.sh` | deletes the whole CloudFormation stack (all boxes) → §8 |

@@ -24,24 +24,31 @@ cloudformation/   perf-matrix-stack.yaml (8 benchmark boxes + optional control b
 ansible/          site.yml + group_vars + roles/: common · datastore · mock · loadtest
                   · 7 gateway roles (nexus/bifrost/litellm/kong/portkey/tensorzero/agentgateway)
 deploy.sh · down.sh   (repo root: bring up / tear down)
-scripts/          gen-inventory.sh · box.sh · boxes.sh · nexus-configure.sh · nexus-auth.sh
-scripts/bench/    load-test orchestration suite (clean/setup/restart/health/cooldown/run/monitor/verify-audit/report)
-artifacts/        prebuilt linux/amd64 binaries + cp-ui zip + prisma db-migrate (committed)
+scripts/          build-box.sh (from-source builder) · gen-inventory.sh · box.sh · boxes.sh · nexus-configure.sh · nexus-auth.sh
+scripts/bench/    load-test orchestration suite (clean/setup/restart/health/cooldown/run/monitor/verify-audit/report) · phase-a-ceiling · phase-b-soak (Audit-Endurance)
+artifacts/        vectorscan/libhs.a build-once cache (committed) · linux-amd64 bins + cp-ui zip + db-migrate populated by build-box.sh (gitignored)
 docs/             LOADTEST-RUNBOOK.md (how to run + read results)
 ```
 
 ## Workflow
 
 ```
-deploy (CFN) → gen-inventory → provision (Ansible) → smoke-verify → load-test → tear down / stop
+build-box (from source) → deploy (CFN) → gen-inventory → provision (Ansible) → smoke-verify → load-test → tear down / stop
 ```
 
 ```bash
+scripts/build-box.sh                                     # build our binaries from pinned source → artifacts/ (see below)
 ./deploy.sh                                              # CFN: bring up the boxes
 scripts/gen-inventory.sh <stack> <key.pem> <region>      # inventory from stack outputs
 cd ansible && ansible-playbook -i inventory.ini site.yml # host-native install + per-role smoke
 GATEWAY=bifrost scripts/bench/run-tiers.sh               # benchmark a gateway (all tiers)
 ```
+
+`build-box.sh` spins a throwaway EC2 builder, compiles our binaries (nexus ×3 + cp-ui + mock +
+loadtest) from pinned commits, and self-terminates — it populates `artifacts/` (gitignored), so run
+it **before** the first `ansible-playbook`. It links a cached `artifacts/vectorscan/libhs.a` if
+present (fast) or compiles libhs once and caches it. Skip it on a re-provision if `artifacts/` is
+already populated from an earlier build.
 
 Each gateway role ends with a smoke check asserting it reaches the shared mock.
 `docs/LOADTEST-RUNBOOK.md` covers running the benchmark and reading the report
@@ -60,9 +67,14 @@ Each gateway role ends with a smoke check asserting it reaches the shared mock.
   the clearly-labelled local-rig default (`benchpass`) live in the repo. The benchmark
   has no config file — run knobs are inline env vars (see `scripts/bench/README.md`).
 - **Host-native only.** No Docker; each service is a package/binary + systemd unit.
-- **Prebuilt artifacts.** Gateway binaries that can't be built on a stock box (Nexus
-  with Vectorscan, the mock, loadtest) ship prebuilt in `artifacts/` and roles **copy**
-  them — roles don't compile on-box.
+- **Built from source, not committed.** Our binaries (Nexus ×3 with Vectorscan, cp-ui, mock,
+  loadtest) are compiled from **pinned commits** by `scripts/build-box.sh` on a throwaway builder,
+  landing in `artifacts/` (gitignored, recorded in `artifacts/SOURCE.lock`) — so nothing goes stale
+  in git. Roles still only **copy** from `artifacts/` — they never compile on-box. Third-party
+  gateways install themselves at provision (agentgateway `get_url`s its pinned+checksummed release;
+  bifrost/kong/portkey/litellm/tensorzero via their own pkg/npm/pip/cargo). The **only** committed
+  build asset is `artifacts/vectorscan/libhs.a` — a build-once cache (FAT_RUNTIME=OFF, AVX512VBMI,
+  tied to the c6i target; see its README) that `build-box.sh` links instead of recompiling each run.
 - **Fairness is the point.** Same OS/instance/tuning, same mock, same load stages;
   standardized PostgreSQL+Redis where applicable. Document any per-gateway exception
   (e.g. TensorZero observability off) honestly rather than hiding it.

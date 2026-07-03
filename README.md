@@ -21,11 +21,20 @@ CloudFormation (infra) + Ansible (host-native install) for a fair, reproducible,
 ## Prerequisites (control machine)
 - AWS CLI configured; an EC2 key pair.
 - `ansible-core` + collections: `ansible-galaxy collection install ansible.posix community.postgresql`
-- Gateway/mock/loadtest binaries + cp-ui ship **prebuilt in `artifacts/`** — the roles
-  copy them, nothing compiles on-box. Nexus's DB tooling (Prisma) ships as the
-  self-contained `artifacts/db-migrate` asset and the OAuth login helper is vendored
-  as `scripts/nexus-auth.sh`, so **no Nexus source checkout is needed** — the rig
-  deploys from assets only.
+- Our binaries + cp-ui + db-migrate are **built from pinned source** by `scripts/build-box.sh`
+  (a throwaway EC2 builder) into `artifacts/` — run it **before** provisioning (step 0 below).
+  The roles only copy from `artifacts/`, nothing compiles on-box. Third-party gateways install
+  themselves at provision (agentgateway `get_url`s its pinned release; others via pkg/npm/pip/cargo).
+  The OAuth login helper is vendored as `scripts/nexus-auth.sh`, so **no Nexus source checkout is
+  needed on the control machine** — the rig deploys from build-box artifacts + assets only.
+
+## 0. Build our binaries from source (once per campaign)
+```bash
+scripts/build-box.sh    # spins a builder, compiles nexus×3 + cp-ui + mock + loadtest at pinned
+                        # commits → artifacts/ (gitignored), writes SOURCE.lock, self-terminates.
+```
+Links `artifacts/vectorscan/libhs.a` if present (fast) or compiles libhs once and caches it. Skip
+if `artifacts/` is already populated from an earlier build.
 
 ## 1. Deploy infra
 ```bash
@@ -103,6 +112,6 @@ deploy.sh · down.sh   (repo root: bring up / tear down)
 scripts/          gen-inventory.sh · box.sh · nexus-configure.sh · spin-control-box.sh
                   control-ssh-setup.sh · control-bootstrap.sh (in-VPC control box)
 scripts/bench/    load-test orchestration (clean/setup/restart/run/monitor/report) + profiles
-artifacts/        prebuilt linux/amd64 binaries + cp-ui zip + prisma db-migrate
+artifacts/        vectorscan/libhs.a build-once cache (committed); linux-amd64 bins + cp-ui zip + db-migrate populated by build-box.sh (gitignored)
 docs/             LOADTEST-RUNBOOK.md · CONTROL-BOX-RUNBOOK.md · CONTROL-BOX.md
 ```
