@@ -91,9 +91,22 @@
   roles:
     - { role: datastore, tags: [agentgateway, agentgateway-db] }
 
-# pg_host per gateway play = its dedicated DB box's private IP (from the <gw>-db inventory group),
-# or 'localhost' when no DB box is deployed (legacy co-located — kong keeps that). The gateway
-# roles use {{ pg_host }} in their connection strings.
+- name: Kong dedicated PostgreSQL box
+  hosts: kong-db
+  become: true
+  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ vpc_cidr }}" }
+  roles:
+    - { role: datastore, tags: [kong, kong-db] }
+
+- name: TensorZero dedicated ClickHouse box
+  hosts: tensorzero-db
+  become: true
+  roles:
+    - { role: clickhouse, tags: [tensorzero, tensorzero-db] }
+
+# pg_host / clickhouse_host per gateway play = its dedicated DB box's private IP (from the <gw>-db
+# inventory group), or 'localhost' as a legacy fallback when no DB box is deployed. The gateway
+# roles use {{ pg_host }} (or {{ clickhouse_host }}) in their connection strings.
 - name: Nexus gateway (Go) — ai-gateway + hub + control-plane + cp-ui(nginx) + Redis/NATS (PG on nexus-db)
   hosts: nexus
   become: true
@@ -123,13 +136,16 @@
     # Governed run (spec §4.4): DATABASE_URL → litellm-db, spend logs + prompt storage on. No Redis.
     - { role: litellm, tags: [litellm] }
 
-- name: Kong AI Gateway (Lua/OpenResty)
+- name: Kong AI Gateway (Lua/OpenResty) — config PG on kong-db
   hosts: kong
   become: true
+  vars:
+    pg_host: "{{ hostvars[groups['kong-db'][0]].private_ip if ('kong-db' in groups and groups['kong-db'] | length > 0) else 'localhost' }}"
   roles:
-    # Kong uses PG (DB-mode: routes/plugins/config); no Redis plugin → skip Redis.
-    - { role: datastore, datastore_redis: false, tags: [kong] }
-    - { role: kong,      tags: [kong] }
+    # PG (DB-mode: routes/plugins/config) is on kong-db now; no Redis. NOTE: kong's PG is its CONFIG
+    # store — its request audit is the on-disk file-log (metadata only), so kong's reconciliation
+    # counts file-log lines and its fault leg is file rotation, not a PG stop.
+    - { role: kong, tags: [kong] }
 
 - name: Portkey gateway (Node)
   hosts: portkey
@@ -140,13 +156,14 @@
   roles:
     - { role: portkey, tags: [portkey] }
 
-- name: TensorZero gateway (Rust)
+- name: TensorZero gateway (Rust) — observability ClickHouse on tensorzero-db
   hosts: tensorzero
   become: true
-  # No datastore role: TensorZero's native store is ClickHouse and we run with
-  # observability OFF, so it touches neither PG nor Redis. Same documented exception as
-  # Portkey — installing idle PG/Redis bought nothing and can't affect its numbers.
+  vars:
+    clickhouse_host: "{{ hostvars[groups['tensorzero-db'][0]].private_ip if ('tensorzero-db' in groups and groups['tensorzero-db'] | length > 0) else 'localhost' }}"
   roles:
+    # ClickHouse (observability store) is on the dedicated tensorzero-db box; this role points the
+    # gateway at it via TENSORZERO_CLICKHOUSE_URL. No PG/Redis.
     - { role: tensorzero, tags: [tensorzero] }
 
 - name: agentgateway (Rust) — request-log PG on agentgateway-db

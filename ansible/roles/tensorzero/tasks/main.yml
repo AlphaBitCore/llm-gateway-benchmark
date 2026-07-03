@@ -3,10 +3,9 @@
 # NOTE on storage: TensorZero's native store is ClickHouse (not PG/Redis). We run with
 # observability ON so it logs every inference to ClickHouse — the fair "gateway doing its
 # real work" comparison (analogous to nexus audit / bifrost logs), not the bare-proxy upper
-# bound. ClickHouse is installed host-native here (NO Docker — the gateway is just a binary +
-# a ClickHouse URL; the docker-compose quickstart is only a convenience). The gateway
-# auto-runs its ClickHouse migrations on start. No PG/Redis, so the datastore role is
-# skipped (site.yml); ClickHouse is this gateway's own store, installed by this role.
+# bound. ClickHouse runs on a DEDICATED tensorzero-db box (roles/clickhouse, spec §2 — same
+# dedicated-datastore topology as the PG gateways, disclosed asymmetry), NOT co-located; this
+# role only points the gateway at it (TENSORZERO_CLICKHOUSE_URL). No PG/Redis here.
 
 - name: Install Rust toolchain (rustup)
   ansible.builtin.shell: |
@@ -42,28 +41,10 @@
   # `gateway`, so the binary lands at crates/target/release/gateway. The repo pins a
   # rust-toolchain, which rustup fetches on first build (adds a few min).
 
-# ---- ClickHouse (TensorZero's observability store, host-native — no Docker) ----
-- name: Add ClickHouse yum repo
-  ansible.builtin.get_url:
-    url: https://packages.clickhouse.com/rpm/clickhouse.repo
-    dest: /etc/yum.repos.d/clickhouse.repo
-    mode: "0644"
-
-- name: Install ClickHouse (server + client)
-  ansible.builtin.dnf:
-    name: [clickhouse-server, clickhouse-client]
-    state: present
-    disable_gpg_check: true
-
-- name: Enable + start ClickHouse
-  ansible.builtin.systemd: { name: clickhouse-server, enabled: true, state: started, daemon_reload: true }
-
-- name: Wait for ClickHouse HTTP
-  ansible.builtin.wait_for: { port: 8123, host: 127.0.0.1, timeout: 90 }
-
-- name: Create the TensorZero database (gateway then auto-migrates the schema into it)
-  ansible.builtin.command: clickhouse-client -q "CREATE DATABASE IF NOT EXISTS tensorzero"
-  changed_when: false
+# ClickHouse lives on the DEDICATED tensorzero-db box now (roles/clickhouse, spec §2) — not here.
+# The gateway connects to it over the private network via TENSORZERO_CLICKHOUSE_URL (below) and
+# auto-runs its schema migrations on start. clickhouse_host is set per play from the tensorzero-db
+# inventory group (falls back to localhost if no db box — legacy co-located).
 
 - name: TensorZero config → mock, observability ON (ClickHouse)
   ansible.builtin.copy:
@@ -105,12 +86,14 @@
     content: |
       [Unit]
       Description=TensorZero gateway
-      After=network.target clickhouse-server.service
+      After=network-online.target
+      Wants=network-online.target
       [Service]
       Type=simple
       Environment=OPENAI_API_KEY={{ mock_api_key }}
-      # observability store — the gateway connects here and auto-runs its ClickHouse migrations.
-      Environment=TENSORZERO_CLICKHOUSE_URL=http://localhost:8123/tensorzero
+      # observability store on the dedicated tensorzero-db box — the gateway connects here over the
+      # private network and auto-runs its ClickHouse migrations.
+      Environment=TENSORZERO_CLICKHOUSE_URL=http://{{ clickhouse_host }}:8123/tensorzero
       ExecStart=/opt/tensorzero/crates/target/release/gateway --config-file /opt/tensorzero/tensorzero.toml
       Restart=on-failure
       LimitNOFILE=1048576

@@ -54,9 +54,12 @@ Parameters:
     Type: AWS::EC2::Image::Id
     Description: "AL2023 AMI id, pinned (resolved by deploy.sh from /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64)"
   # --- which boxes to deploy (subset selectable) ---
+  # Gateways ALL default OFF — bring up the shared infra (mock+loadtest+control) with deploy.sh,
+  # then add gateways one at a time via `scripts/gateway.sh up <gw>` (cost discipline; each gateway's
+  # dedicated DB box comes up/down with it — the *-db resources share the gateway's Deploy condition).
   DeployMock:       { Type: String, Default: "true",  AllowedValues: ["true","false"] }
-  DeployNexus:      { Type: String, Default: "true",  AllowedValues: ["true","false"] }
-  DeployBifrost:    { Type: String, Default: "true",  AllowedValues: ["true","false"] }
+  DeployNexus:      { Type: String, Default: "false", AllowedValues: ["true","false"] }
+  DeployBifrost:    { Type: String, Default: "false", AllowedValues: ["true","false"] }
   DeployLoadtest:   { Type: String, Default: "true",  AllowedValues: ["true","false"] }
   DeployLitellm:    { Type: String, Default: "false", AllowedValues: ["true","false"] }
   DeployKong:       { Type: String, Default: "false", AllowedValues: ["true","false"] }
@@ -298,15 +301,15 @@ Resources:
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-agentgateway" }, { Key: Role, Value: agentgateway }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho agentgateway > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
 
-  # --- Dedicated PostgreSQL boxes (Audit-Endurance spec §2, option B) --------------------------
-  # One per PG-backed gateway (nexus, bifrost, litellm, agentgateway), gated on the SAME Deploy
-  # flag as its gateway so toggling a gateway brings its DB with it. Same subnet + SG as the
-  # gateways: the created SG's self-ingress ("-1") already lets the gateway reach PG on 5432
-  # intra-SG, and PG is intentionally NOT added to the public AccessCidr ingress. Ansible installs
-  # PostgreSQL on the *-db box (role tag <gw>-db) and points the gateway's connection string at the
-  # db box's PRIVATE IP. NATS + hub stay co-located on the Nexus gateway box (audit pipeline, not
-  # the durable store) — disclosed in the report. TensorZero (ClickHouse) / Kong (file) / Portkey
-  # (none) are out of this round, so they get no PG box here.
+  # --- Dedicated datastore boxes (Audit-Endurance spec §2, option B) ---------------------------
+  # One per stateful gateway, gated on the SAME Deploy flag as its gateway so toggling a gateway
+  # brings its DB with it. Same subnet + SG: the created SG's self-ingress ("-1") lets the gateway
+  # reach the datastore intra-SG, and the datastore ports are NOT added to the public AccessCidr
+  # ingress. Ansible installs the datastore on the *-db box (role tag <gw>-db) and points the gateway
+  # at its PRIVATE IP. Datastore per box: PostgreSQL for nexus/bifrost/litellm/agentgateway/kong;
+  # ClickHouse for tensorzero (its native store — same dedicated-box topology, disclosed asymmetry).
+  # NATS + hub stay co-located on the Nexus gateway box (audit pipeline, not the durable store).
+  # Portkey has no durable store (OSS is stateless) → no db box.
   NexusDbInstance:
     Type: AWS::EC2::Instance
     Condition: cNexus
@@ -359,6 +362,33 @@ Resources:
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-agentgateway-db" }, { Key: Role, Value: agentgateway-db }]
       UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho agentgateway-db > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
 
+  KongDbInstance:
+    Type: AWS::EC2::Instance
+    Condition: cKong
+    Properties:
+      InstanceType: !Ref DbInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-kong-db" }, { Key: Role, Value: kong-db }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho kong-db > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
+  # TensorZero's datastore is ClickHouse (its native store), on a dedicated box like the PG ones.
+  TensorzeroDbInstance:
+    Type: AWS::EC2::Instance
+    Condition: cTensorzero
+    Properties:
+      InstanceType: !Ref DbInstanceType
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref SubnetId, GroupSet: [!If [cCreateSg, !Ref Sg, !Ref SecurityGroupId]] }]
+      BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { VolumeType: gp3, VolumeSize: !Ref VolumeSizeGiB, Iops: !Ref VolumeIops, DeleteOnTermination: true } }]
+      Tags: [{ Key: Name, Value: !Sub "${ProjectName}-tensorzero-db" }, { Key: Role, Value: tensorzero-db }]
+      UserData: { Fn::Base64: "#!/bin/bash\nset -eux\necho tensorzero-db > /etc/gw-bench-role\ndnf -y install git ansible-core\n" }
+
   LoadtestInstance:
     Type: AWS::EC2::Instance
     Condition: cLoadtest
@@ -410,6 +440,10 @@ Outputs:
   LitellmDbPrivateIp:     { Condition: cLitellm,      Value: !GetAtt LitellmDbInstance.PrivateIp }
   AgentgatewayDbPublicIp:  { Condition: cAgentgateway, Value: !GetAtt AgentgatewayDbInstance.PublicIp }
   AgentgatewayDbPrivateIp: { Condition: cAgentgateway, Value: !GetAtt AgentgatewayDbInstance.PrivateIp }
+  KongDbPublicIp:          { Condition: cKong,          Value: !GetAtt KongDbInstance.PublicIp }
+  KongDbPrivateIp:         { Condition: cKong,          Value: !GetAtt KongDbInstance.PrivateIp }
+  TensorzeroDbPublicIp:    { Condition: cTensorzero,    Value: !GetAtt TensorzeroDbInstance.PublicIp }
+  TensorzeroDbPrivateIp:   { Condition: cTensorzero,    Value: !GetAtt TensorzeroDbInstance.PrivateIp }
   LoadtestPublicIp:   { Condition: cLoadtest,   Value: !GetAtt LoadtestInstance.PublicIp }
   ControlPublicIp:    { Condition: cControl,    Value: !GetAtt ControlInstance.PublicIp }
   ControlPrivateIp:   { Condition: cControl,    Value: !GetAtt ControlInstance.PrivateIp }

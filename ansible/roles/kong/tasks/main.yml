@@ -27,7 +27,7 @@
     mode: "0644"
     content: |
       database = postgres
-      pg_host = 127.0.0.1
+      pg_host = {{ pg_host }}
       pg_port = 5432
       pg_user = {{ pg_bench_user }}
       pg_password = {{ pg_bench_password }}

@@ -101,7 +101,7 @@ fi
   # groups so Ansible provisions PG on them (--tags <gw>-db) and the gateway roles resolve their
   # DB private IP via hostvars[groups['<gw>-db'][0]].private_ip; bench fault-injection SSHes them.
   for role in mock nexus bifrost litellm kong portkey tensorzero agentgateway loadtest \
-              nexus-db bifrost-db litellm-db agentgateway-db; do
+              nexus-db bifrost-db litellm-db agentgateway-db kong-db tensorzero-db; do
     host_ip=$(field "$role" "$IP_COL"); priv=$(field "$role" 3); pub=$(field "$role" 2)
     [ -n "$host_ip" ] || continue
     echo "[$role]"
@@ -137,6 +137,8 @@ fi
   echo "BIFROST_DB=$(field bifrost-db 3):5432"
   echo "LITELLM_DB=$(field litellm-db 3):5432"
   echo "AGENTGATEWAY_DB=$(field agentgateway-db 3):5432"
+  echo "KONG_DB=$(field kong-db 3):5432"
+  echo "TENSORZERO_DB=$(field tensorzero-db 3):8123"   # ClickHouse HTTP
 } > "$TARGETS"
 
 echo "✓ wrote $INV  (Ansible SSH target: $ip_kind IP)"

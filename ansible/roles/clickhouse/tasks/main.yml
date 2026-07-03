@@ -1,0 +1,41 @@
+---
+# ClickHouse host-native on a DEDICATED box (Audit-Endurance spec §2) — TensorZero's observability
+# store, moved off the gateway box so the measured ceiling isn't a gateway-vs-DB resource split and
+# the minute-15 fault (stopping ClickHouse) doesn't free CPU/RAM on the gateway's own host. No Docker.
+# Idempotent. The gateway connects over the private network and auto-runs its schema migrations.
+- name: Add ClickHouse yum repo
+  ansible.builtin.get_url:
+    url: https://packages.clickhouse.com/rpm/clickhouse.repo
+    dest: /etc/yum.repos.d/clickhouse.repo
+    mode: "0644"
+
+- name: Install ClickHouse (server + client)
+  ansible.builtin.dnf:
+    name: [clickhouse-server, clickhouse-client]
+    state: present
+    disable_gpg_check: true
+
+# Listen on all interfaces so the tensorzero box reaches it over the private network. The SG
+# (intra-SG traffic only on 8123/9000) is the real boundary — the ports are NOT public.
+- name: ClickHouse listen on the private network
+  ansible.builtin.copy:
+    dest: /etc/clickhouse-server/config.d/99-listen.xml
+    mode: "0644"
+    content: |
+      <clickhouse>
+        <listen_host>0.0.0.0</listen_host>
+      </clickhouse>
+  notify: restart clickhouse
+
+- name: Enable + start ClickHouse
+  ansible.builtin.systemd: { name: clickhouse-server, enabled: true, state: started, daemon_reload: true }
+
+- name: Apply the listen config before probing/creating
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for ClickHouse HTTP
+  ansible.builtin.wait_for: { port: 8123, host: 127.0.0.1, timeout: 90 }
+
+- name: Create the TensorZero database (gateway then auto-migrates the schema into it)
+  ansible.builtin.command: clickhouse-client -q "CREATE DATABASE IF NOT EXISTS tensorzero"
+  changed_when: false
