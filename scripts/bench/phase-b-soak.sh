@@ -190,18 +190,30 @@ else VK="${AUTH#Bearer }"; fi
 { [ -f "$BENCH_DIR/profiles/${PROFILE}.json" ] && scp "${SSH_OPTS[@]}" "$BENCH_DIR/profiles/${PROFILE}.json" "$SSH_USER@$(inv_pub loadtest):/tmp/bench-profile-${PROFILE}.json" >/dev/null 2>&1; } || die "could not push profile"
 : > "$ARCHIVE/rounds.tsv"
 
-# n=2; keep the WORSE row (max Lost) for the headline — the honest durability number (spec §1).
-# For a 'none' store (Lost=N/A) there's nothing to compare — just take the round's row.
+# n=2 baseline; keep the WORSE row (max Lost) for the headline — the honest durability number.
+# USER RULE: if the last two rounds disagree >10% on Lost, run EXTRA rounds (up to 3) until the
+# last two agree; if they never agree, record the instability honestly (all rounds in rounds.tsv).
 WORST_LOST=-1
-for r in $(seq 1 "$ROUNDS"); do
-  soak_round "$r"
-  if [ "$R_LOST" = "N/A" ] || [ "$R_LOST" -gt "$WORST_LOST" ]; then
+run_and_track(){
+  soak_round "$1"
+  if [ "$R_LOST" = "N/A" ] || [ "$WORST_LOST" = "-1" ] || { [ "$WORST_LOST" != "N/A" ] && [ "$R_LOST" -gt "$WORST_LOST" ]; }; then
     WORST_LOST="$R_LOST"; W_SURV="$R_SURV"; W_MEM="$R_MEM"; W_P99="$R_P99"; W_EXP="$R_EXP"; W_PERS="$R_PERS"
   fi
+}
+last_two_diff_pct(){ tail -2 "$ARCHIVE/rounds.tsv" | awk -F'\t' '{v[NR]=$8} END{
+  if(NR<2||v[1]=="N/A"||v[2]=="N/A"){print 0; exit}
+  a=v[1]+0; b=v[2]+0; m=(a>b?a:b); if(m==0){print 0} else printf "%d", ((a>b?a-b:b-a)*100)/m }'; }
+for r in $(seq 1 "$ROUNDS"); do run_and_track "$r"; done
+extra=0
+while [ "$STORE" != none ] && [ "$(last_two_diff_pct)" -gt 10 ] && [ "$extra" -lt 3 ]; do
+  extra=$((extra+1))
+  note "⚠ last two rounds disagree >10% on Lost — extra round $((ROUNDS+extra)) (retry $extra/3)"
+  run_and_track "$((ROUNDS+extra))"
 done
-# >10% disagreement between rounds → flag for a third round (report rule).
-DISAGREE="$(awk -F'\t' 'NR>1{l[NR]=$8} END{if(NR>=3){a=l[2];b=l[3]; m=(a>b?a:b); if(m>0 && (a>b?a-b:b-a)/m>0.10) print "yes"; else print "no"} else print "n/a"}' "$ARCHIVE/rounds.tsv")"
-[ "$DISAGREE" = yes ] && note "⚠ rounds disagree >10% on Lost — run a third round (spec §1)"
+if [ "$(last_two_diff_pct)" -gt 10 ]; then STAB="UNSTABLE after $((ROUNDS+extra)) rounds — recorded honestly"
+elif [ "$extra" -gt 0 ]; then STAB="stable after $extra extra round(s)"
+else STAB="stable (n=$ROUNDS)"; fi
+note "round stability: $STAB"
 
 case "$GW" in
   nexus)        MODE="full-body audit${NEXUS_HOOKS:+, scan=$NEXUS_HOOKS}";;
@@ -224,10 +236,11 @@ REPORT="$ARCHIVE/PHASE-B-REPORT.md"
   echo "Load ${LOAD} req/s, ${DURATION}s, profile \`$PROFILE\`, fault (stop ${GW}-db PG ${FAULT_DUR}s) at ${FAULT_AT}s, $ROUNDS rounds."
   echo "Reconciliation: requests completed (2xx) vs durable rows in \`$TABLE\` after a ${SETTLE}s settle. Headline keeps the worse round."
   echo
+  echo "Round stability: **$STAB** (>10% Lost disagreement → up to 3 extra rounds, then recorded as-is)."
+  echo
   echo "| round | load | survived | mem bounded | p99 ms | expected | persisted | LOST | slope MB/min |"
   echo "|---|--:|:--:|:--:|--:|--:|--:|--:|--:|"
   awk -F'\t' '{printf "| %s | %s | %s | %s | %s | %s | %s | **%s** | %s |\n",$1,$2,$3,$4,$5,$6,$7,$8,$9}' "$ARCHIVE/rounds.tsv"
-  echo; echo "Round agreement (>10% Lost disagreement → third round): **$DISAGREE**"
   echo; echo "---"; echo
   render_table
 } > "$REPORT"
