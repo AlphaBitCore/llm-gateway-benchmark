@@ -34,9 +34,13 @@ pick_control_key() {
   return 1
 }
 
-STACK="${1:?usage: gen-inventory.sh <stack-name> [ssh-key] [region]}"
-REGION="${3:-${AWS_REGION:-us-east-1}}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Fall back to deploy.env for STACK/REGION so `gen-inventory.sh` with no args works and, crucially,
+# uses the RIGHT region (a wrong-region default silently yields an empty inventory — every play then
+# "no hosts matched"). Explicit args still win.
+[ -f "$ROOT/deploy.env" ] && . "$ROOT/deploy.env"
+STACK="${1:-${STACK:?usage: gen-inventory.sh <stack-name> [ssh-key] [region]  (or set STACK in deploy.env)}}"
+REGION="${3:-${REGION:-${AWS_REGION:-us-east-1}}}"
 INV="$ROOT/ansible/inventory.ini"
 TARGETS="$ROOT/ansible/host_targets.env"
 
