@@ -50,6 +50,18 @@ set_phase(){ mkdir -p "$ARCHIVE"; printf '%s\n' "$*" > "$PHASEFILE"; }
 note(){ mkdir -p "$ARCHIVE"; echo "[$(date +'%Y-%m-%dT%H:%M:%S')] $*" >> "$STATUS"; set_phase "$*"; log "$*"; }
 
 [ -x "$GW_SH" ] || { echo "✗ missing $GW_SH" >&2; exit 1; }
+
+# Self-guard: enable user lingering. Without it, systemd tears down this user's slice the moment the
+# LAST SSH session for the user closes (Linger=no) — killing even nohup/setsid children. A fresh
+# control box that skipped control-bootstrap.sh has Linger=no, which silently killed a 300s step
+# mid-run each time an SSH session cycled (short steps finished before the next session closed, so it
+# looked like a step-duration bug). Idempotent; needs sudo (control's ec2-user has it).
+if command -v loginctl >/dev/null && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
+  sudo loginctl enable-linger "$(id -un)" 2>/dev/null \
+    && echo "→ enabled user lingering (detached runs now survive SSH logout)" \
+    || echo "⚠ could NOT enable-linger — long runs may die on SSH logout; run: sudo loginctl enable-linger $(id -un)" >&2
+fi
+
 [ -n "$ROWS" ] || { echo "✗ set ROWS explicitly, e.g.:" >&2;
   echo "    ROWS=\"bifrost agentgateway nexus-scanoff nexus-scanon litellm\" nohup scripts/bench/audit-endurance-campaign.sh > ~/ae-campaign.log 2>&1 &" >&2; exit 1; }
 
