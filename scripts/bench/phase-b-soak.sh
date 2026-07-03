@@ -99,21 +99,26 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
   echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
 
   local out="/var/log/perf-bench/phaseB-v$r-$ROW_LABEL/$GW"
-  on_lt "sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out" >/dev/null 2>&1
-  on_lt "nohup /usr/local/bin/loadtest --config /tmp/bench-profile-${PROFILE}.json \
-           --target 'http://$GWPRIV:$PORT$PATHQ' --model '$MODEL' --vk '$VK' \
-           --header 'X-Bench-Req-Id: {{uuid}}' --stages '@${LOAD}:${DURATION}s' --out $out \
-           > $out/console.txt 2>&1 < /dev/null &" >/dev/null 2>&1
-
-  local start now h m; start=$(date +%s)
-  while :; do
-    now=$(date +%s); local el=$((now-start)); [ "$el" -ge "$DURATION" ] && break
-    if [ "$faulted" = 0 ] && [ "$el" -ge "$FAULT_AT" ]; then fault_inject; faulted=1; fi
-    m="$(rss_mb)"; : "${m:=0}"; h="$(host_mem_pct)"; : "${h:=0}"
-    echo "$now,$m,$h" >> "$memcsv"; end="$m"; [ "$h" -gt "$peak_host" ] && peak_host="$h"
-    sleep "$SAMPLE_EVERY"
-  done
-  on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1
+  # Background LOCAL sampler (foreground ssh per tick; NOT backgrounded over ssh). It also fires the
+  # minute-15 fault. `local` isn't valid in a subshell — plain vars. FAULT_AT/FAULT_DUR/etc are visible.
+  ( ss=$(date +%s); faulted=0
+    while :; do
+      now=$(date +%s); el=$((now-ss)); [ "$el" -ge "$DURATION" ] && break
+      if [ "$faulted" = 0 ] && [ "$el" -ge "$FAULT_AT" ]; then fault_inject; faulted=1; fi
+      m="$(rss_mb)"; : "${m:=0}"; h="$(host_mem_pct)"; : "${h:=0}"
+      echo "$now,$m,$h" >> "$memcsv"
+      sleep "$SAMPLE_EVERY"
+    done ) &
+  local sampler=$!
+  # FOREGROUND soak load (run.sh pattern; ssh blocks for the full DURATION). timeout = DURATION + slack.
+  timeout $((DURATION+120)) ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" \
+    "sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out && /usr/local/bin/loadtest \
+       --config /tmp/bench-profile-${PROFILE}.json --target 'http://$GWPRIV:$PORT$PATHQ' \
+       --model '$MODEL' --vk '$VK' --header 'X-Bench-Req-Id: {{uuid}}' \
+       --stages '@${LOAD}:${DURATION}s' --out $out > $out/console.txt 2>&1" >/dev/null 2>&1
+  kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
+  end="$(awk -F, 'END{print $2}' "$memcsv")"; : "${end:=$base}"
+  peak_host="$(awk -F, 'NR>1{if($3+0>m)m=$3+0}END{print m+0}' "$memcsv")"
 
   local completed=0 total=0 p99=0
   read -r completed total p99 <<<"$(on_lt "python3 -c \"import json,glob

@@ -102,26 +102,30 @@ run_step(){ # <round> <rate> → one row in steps.tsv
   base="$(rss_mb)"; : "${base:=0}"; end="$base"
   echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
 
-  local out="/var/log/perf-bench/phaseA-v$r-$rate/$GW"
-  on_lt "sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out" >/dev/null 2>&1
-  # OPEN-LOOP: fixed arrival rate for the step. X-Bench-Req-Id per request for reconciliation (§2).
-  on_lt "nohup /usr/local/bin/loadtest --config /tmp/bench-profile-${PROFILE}.json \
-           --target 'http://$GWPRIV:$PORT$PATHQ' --model '$MODEL' --vk '$VK' \
-           --header 'X-Bench-Req-Id: {{uuid}}' --stages '@${rate}:${STEP_DUR}s' --out $out \
-           > $out/console.txt 2>&1 < /dev/null &" >/dev/null 2>&1
-
-  # sample RSS + host mem until the step elapses OR the 80% host-RSS watchdog fires (spec §1).
-  local start now h m; start=$(date +%s)
-  while :; do
-    now=$(date +%s); [ $((now-start)) -ge "$STEP_DUR" ] && break
-    m="$(rss_mb)"; : "${m:=0}"; h="$(host_mem_pct)"; : "${h:=0}"
-    echo "$now,$m,$h" >> "$memcsv"; end="$m"; [ "$h" -gt "$peak_host" ] && peak_host="$h"
-    if [ "$h" -ge "$HOST_RSS_ABORT_PCT" ]; then
-      aborted=1; note "v$r @${rate}: host mem ${h}% ≥ ${HOST_RSS_ABORT_PCT}% — WATCHDOG ABORT (unbounded queue)"; break
-    fi
-    sleep "$SAMPLE_EVERY"
-  done
-  on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1
+  local out="/var/log/perf-bench/phaseA-v$r-$rate/$GW" abortflag="$dir/.abort"; rm -f "$abortflag"
+  # Background LOCAL sampler (rss_mb/host_mem_pct are quick FOREGROUND ssh calls — the fix vs the old
+  # version that backgrounded loadtest OVER ssh and hung). Writes rss.csv; on the 80% host-mem
+  # watchdog it kills the load + flags an abort. `local` isn't valid in a subshell — plain vars here.
+  ( ss=$(date +%s)
+    while :; do
+      now=$(date +%s); [ $((now-ss)) -ge "$STEP_DUR" ] && break
+      m="$(rss_mb)"; : "${m:=0}"; h="$(host_mem_pct)"; : "${h:=0}"
+      echo "$now,$m,$h" >> "$memcsv"
+      if [ "$h" -ge "$HOST_RSS_ABORT_PCT" ]; then touch "$abortflag"; on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1; break; fi
+      sleep "$SAMPLE_EVERY"
+    done ) &
+  local sampler=$!
+  # FOREGROUND open-loop load — exactly run.sh's pattern (ssh blocks until the load finishes; NOTHING
+  # is backgrounded over ssh). timeout = STEP_DUR + slack so a wedge still can't hang forever.
+  timeout $((STEP_DUR+90)) ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" \
+    "sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out && /usr/local/bin/loadtest \
+       --config /tmp/bench-profile-${PROFILE}.json --target 'http://$GWPRIV:$PORT$PATHQ' \
+       --model '$MODEL' --vk '$VK' --header 'X-Bench-Req-Id: {{uuid}}' \
+       --stages '@${rate}:${STEP_DUR}s' --out $out > $out/console.txt 2>&1" >/dev/null 2>&1
+  kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
+  end="$(awk -F, 'END{print $2}' "$memcsv")"; : "${end:=$base}"
+  peak_host="$(awk -F, 'NR>1{if($3+0>m)m=$3+0}END{print m+0}' "$memcsv")"
+  [ -f "$abortflag" ] && { aborted=1; note "v$r @${rate}: host mem ≥ ${HOST_RSS_ABORT_PCT}% — WATCHDOG ABORT (unbounded queue)"; }
 
   # metrics: achieved rps, ok%, p99 from the loadtest summary (single open-loop stage).
   local completed=0 total=0 rps=0 p99=0 okp=0
