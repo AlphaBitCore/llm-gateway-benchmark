@@ -36,10 +36,20 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 STACK="${STACK:?set STACK (in deploy.env) — used to discover subnet/SG/AMI}"
 REGION="${REGION:-us-east-1}"
-KEY_NAME="${KEY_NAME:?set KEY_NAME — the EC2 key pair the rig uses}"
-KEY_FILE="${KEY_FILE:-$HOME/.ssh/${KEY_NAME}.pem}"
 TYPE="${BUILD_TYPE:-c6i.4xlarge}"          # match the gateway boxes: Ice Lake → AVX512VBMI build runs there
 NAME="${BUILD_NAME:-${STACK}-builder}"
+
+# Reach the builder the SAME keyless way the rig reaches every other box (scripts/control-ssh-setup.sh):
+# authorize YOUR ssh pubkey on it via user-data, then SSH with your own key — no rig .pem needed. Same
+# key precedence as control-ssh-setup/gen-inventory (id_ed25519 > id_ecdsa > id_rsa). Only if you have
+# no ssh key at all do we fall back to an EC2 key pair (KEY_NAME + its .pem).
+OP_PUBKEY=""; OP_PRIVKEY=""
+for c in id_ed25519 id_ecdsa id_rsa; do
+  [ -f "$HOME/.ssh/$c.pub" ] && [ -f "$HOME/.ssh/$c" ] && { OP_PUBKEY="$(cat "$HOME/.ssh/$c.pub")"; OP_PRIVKEY="$HOME/.ssh/$c"; break; }
+done
+KEY_NAME="${KEY_NAME:-}"
+KEY_FILE="${KEY_FILE:-${KEY_NAME:+$HOME/.ssh/${KEY_NAME}.pem}}"
+[ -n "$OP_PUBKEY" ] || [ -n "$KEY_FILE" ] || { echo "no SSH key: need ~/.ssh/id_ed25519 (preferred) or KEY_NAME + its .pem" >&2; exit 1; }
 
 NEXUS_REF="${NEXUS_REF:-main}"; MOCK_REF="${MOCK_REF:-main}"; LOADTEST_REF="${LOADTEST_REF:-main}"
 VS_REF="${VS_REF:-vectorscan/5.4.11}"      # VectorCamp/vectorscan release (validated)
@@ -68,13 +78,21 @@ EOF
 HAVE_LIBHS=0; [ -f "$VSART/libhs.a" ] && HAVE_LIBHS=1
 say "builder → subnet=$SUBNET sg=$SG ami=$AMI type=$TYPE  (cached libhs: $([ $HAVE_LIBHS = 1 ] && echo yes || echo no — will compile once))"
 
-UD="$(mktemp)"; cat > "$UD" <<'UDEOF'
-#!/bin/bash
-set -eux
-echo builder > /etc/gw-bench-role
-UDEOF
+# user-data authorizes YOUR pubkey on the builder (keyless SSH, like control-ssh-setup does for the
+# rig boxes). ssh pubkeys carry no single quotes, so single-quoting is safe.
+UD="$(mktemp)"
+{
+  echo '#!/bin/bash'; echo 'set -eux'; echo 'echo builder > /etc/gw-bench-role'
+  if [ -n "$OP_PUBKEY" ]; then
+    echo 'install -d -m 700 -o ec2-user -g ec2-user /home/ec2-user/.ssh'
+    printf "echo '%s' >> /home/ec2-user/.ssh/authorized_keys\n" "$OP_PUBKEY"
+    echo 'chown ec2-user:ec2-user /home/ec2-user/.ssh/authorized_keys; chmod 600 /home/ec2-user/.ssh/authorized_keys'
+  fi
+} > "$UD"
+KEYNAMEOPT=(); [ -n "$KEY_NAME" ] && KEYNAMEOPT=(--key-name "$KEY_NAME")   # only if you gave an EC2 key pair
+IDOPT=(-i "${OP_PRIVKEY:-$KEY_FILE}")   # SSH/scp identity: your own key (preferred) or the .pem fallback
 IID="$(aws_ ec2 run-instances \
-  --image-id "$AMI" --instance-type "$TYPE" --key-name "$KEY_NAME" \
+  --image-id "$AMI" --instance-type "$TYPE" "${KEYNAMEOPT[@]}" \
   --subnet-id "$SUBNET" --security-group-ids "$SG" --associate-public-ip-address \
   --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"VolumeType":"gp3","VolumeSize":60,"DeleteOnTermination":true}}]' \
   --user-data "file://$UD" \
@@ -91,14 +109,14 @@ aws_ ec2 wait instance-running --instance-ids "$IID"
 PUB="$(aws_ ec2 describe-instances --instance-ids "$IID" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
 # -A forwards your ssh-agent so a PRIVATE git@ clone on the builder authenticates with your key
 # (add it first: `ssh-add <key>`). Harmless for public https repos.
-SSH=(ssh -A -i "$KEY_FILE" -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o BatchMode=yes ec2-user@"$PUB")
+SSH=(ssh -A "${IDOPT[@]}" -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o BatchMode=yes ec2-user@"$PUB")
 for _ in $(seq 1 40); do "${SSH[@]}" true 2>/dev/null && break; sleep 6; done
 
 # If we have a cached libhs.a, ship it up so the box links it instead of compiling vectorscan.
 if [ "$HAVE_LIBHS" = 1 ]; then
   "${SSH[@]}" "mkdir -p ~/vs/lib64 ~/vs/include/hs"
-  scp -i "$KEY_FILE" -o StrictHostKeyChecking=no "$VSART/libhs.a" ec2-user@"$PUB":'~/vs/lib64/libhs.a' >/dev/null
-  scp -i "$KEY_FILE" -o StrictHostKeyChecking=no -r "$VSART/include/." ec2-user@"$PUB":'~/vs/include/' >/dev/null
+  scp "${IDOPT[@]}" -o StrictHostKeyChecking=no "$VSART/libhs.a" ec2-user@"$PUB":'~/vs/lib64/libhs.a' >/dev/null
+  scp "${IDOPT[@]}" -o StrictHostKeyChecking=no -r "$VSART/include/." ec2-user@"$PUB":'~/vs/include/' >/dev/null
 fi
 
 say "building on $IID (nexus=$NEXUS_REF mock=$MOCK_REF loadtest=$LOADTEST_REF; libhs=$([ $HAVE_LIBHS = 1 ] && echo cached || echo compile $VS_REF)) …"
@@ -185,16 +203,16 @@ REMOTE
 say "collecting artifacts → $ART, $VSART, $LOCK"
 mkdir -p "$ART" "$VSART"
 for b in nexus-ai-gateway nexus-control-plane nexus-hub nexus-mock-provider loadtest; do
-  scp -i "$KEY_FILE" -o StrictHostKeyChecking=no ec2-user@"$PUB":"~/out/$b" "$ART/"
+  scp "${IDOPT[@]}" -o StrictHostKeyChecking=no ec2-user@"$PUB":"~/out/$b" "$ART/"
 done
-scp -i "$KEY_FILE" -o StrictHostKeyChecking=no ec2-user@"$PUB":'~/out/SOURCE.lock' "$LOCK"
+scp "${IDOPT[@]}" -o StrictHostKeyChecking=no ec2-user@"$PUB":'~/out/SOURCE.lock' "$LOCK"
 # cp-ui-dist.zip + db-migrate (nexus web/DB assets, from source) → artifacts/ (gitignored, like the bins).
 rm -rf "$ROOT/artifacts/db-migrate"
-scp -i "$KEY_FILE" -o StrictHostKeyChecking=no    ec2-user@"$PUB":'~/out/cp-ui-dist.zip' "$ROOT/artifacts/cp-ui-dist.zip"
-scp -i "$KEY_FILE" -o StrictHostKeyChecking=no -r ec2-user@"$PUB":'~/out/db-migrate'     "$ROOT/artifacts/db-migrate"
+scp "${IDOPT[@]}" -o StrictHostKeyChecking=no    ec2-user@"$PUB":'~/out/cp-ui-dist.zip' "$ROOT/artifacts/cp-ui-dist.zip"
+scp "${IDOPT[@]}" -o StrictHostKeyChecking=no -r ec2-user@"$PUB":'~/out/db-migrate'     "$ROOT/artifacts/db-migrate"
 # Cache libhs.a + headers for next time (so future builds skip the vectorscan compile).
 if [ "$HAVE_LIBHS" != 1 ]; then
-  scp -i "$KEY_FILE" -o StrictHostKeyChecking=no -r ec2-user@"$PUB":'~/out/vectorscan/.' "$VSART/"
+  scp "${IDOPT[@]}" -o StrictHostKeyChecking=no -r ec2-user@"$PUB":'~/out/vectorscan/.' "$VSART/"
   say "cached libhs.a → $VSART (commit it so the next build links instead of compiling)"
 fi
 chmod +x "$ART"/nexus-ai-gateway "$ART"/nexus-control-plane "$ART"/nexus-hub "$ART"/nexus-mock-provider "$ART"/loadtest

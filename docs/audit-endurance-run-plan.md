@@ -49,9 +49,18 @@ rationale still holds for the headline:
 
 ## Running it
 
+**build-box auth (keyless, like the rest of the rig):** the builder authorizes YOUR ssh pubkey
+(`~/.ssh/id_ed25519` etc., same key control-ssh-setup uses) via user-data, so it needs **no rig
+`.pem`** — it connects with your own key. For a **private** `NEXUS_REPO` (git@…), `ssh-add` that key
+first so `-A` forwards it to the builder for the clone; on the control box run from a session where
+your GitHub-authorized key is loaded. `KEY_NAME`/`.pem` are only a fallback if you have no ssh key.
+
 ```bash
-# per campaign: build from source first (fills artifacts/)
+# per campaign: build from source first (fills artifacts/) — keyless; add a private-repo override if needed
 scripts/build-box.sh
+# private nexus source (internal testing):
+#   ssh-add ~/.ssh/id_ed25519
+#   NEXUS_REPO=git@github.com:itechchoice/abc-nexus-gateway.git scripts/build-box.sh
 
 # bring up shared infra, then each headline gateway (its DB box comes with it)
 ./deploy.sh
