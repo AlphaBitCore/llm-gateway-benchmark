@@ -99,6 +99,9 @@ run_step(){ # <round> <rate> → one row in steps.tsv
   local memcsv="$dir/rss.csv" base end slope peak_host=0 verdict fail="" aborted=0
   note "v$r @${rate} req/s — clean store + restart $GW, then ${STEP_DUR}s open-loop"
   store_clear "$GW"; gw_restart
+  # Between-step cooldown — the EXISTING suite's gate (CPU idle + sockets drained), reused as-is
+  # so the previous step's heat/backlog never bleeds into this step's RSS baseline / p99.
+  GATEWAY="$GW" bash "$BENCH_DIR/cooldown.sh" >>"$STATUS" 2>&1 || true
   base="$(rss_mb)"; : "${base:=0}"; end="$base"
   echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
 
@@ -187,6 +190,8 @@ if [ "$GW" = nexus ] && [ "$AUTH" = auto ]; then
   VK="$(on nexus 'sudo cat /etc/nexus/bench-vk 2>/dev/null')"; [ -n "$VK" ] || die "nexus VK not found (/etc/nexus/bench-vk) — configure nexus first"
 else VK="${AUTH#Bearer }"; fi
 note "store: $GW → $STORE$( store_needs_db "$GW" && echo " on ${GW}-db" )"
+# Pre-flight gate — the EXISTING suite's health.sh (gateway up + actually routing to the mock).
+GATEWAY="$GW" bash "$BENCH_DIR/health.sh" || die "health gate failed — $GW is not routing to the mock"
 push_profile
 
 for r in $(seq 1 "$ROUNDS"); do for rate in $RATES; do run_step "$r" "$rate"; done; done

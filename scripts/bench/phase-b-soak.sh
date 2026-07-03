@@ -95,6 +95,8 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
   local memcsv="$dir/rss.csv" base end slope peak_host=0 faulted=0
   note "v$r — $ROW_LABEL @${LOAD} req/s for ${DURATION}s, fault at ${FAULT_AT}s; clean store + restart"
   store_clear "$GW"; gw_restart
+  # Between-round cooldown — the EXISTING suite's gate (CPU idle + sockets drained), reused as-is.
+  GATEWAY="$GW" bash "$BENCH_DIR/cooldown.sh" >>"$STATUS" 2>&1 || true
   base="$(rss_mb)"; : "${base:=0}"; end="$base"
   echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
 
@@ -152,6 +154,8 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms
 # ---- main ------------------------------------------------------------------------------------
 note "=== PHASE B — $ROW_LABEL (gw:$GW) @${LOAD} req/s · ${DURATION}s · fault@${FAULT_AT}s for ${FAULT_DUR}s · rounds:$ROUNDS ==="
 on "$GW" true >/dev/null 2>&1 || die "$GW box not reachable"
+# Pre-flight gate — the EXISTING suite's health.sh (gateway up + actually routing to the mock).
+GATEWAY="$GW" bash "$BENCH_DIR/health.sh" || die "health gate failed — $GW is not routing to the mock"
 if [ "$GW" = nexus ] && [ "$AUTH" = auto ]; then
   VK="$(on nexus 'sudo cat /etc/nexus/bench-vk 2>/dev/null')"; [ -n "$VK" ] || die "nexus VK not found (/etc/nexus/bench-vk)"
 else VK="${AUTH#Bearer }"; fi
