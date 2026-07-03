@@ -52,7 +52,7 @@ log(){ echo "[$(date +%H:%M:%S)] $*"; }
 note(){ echo "[$(date +'%Y-%m-%dT%H:%M:%S')] $*" >> "$STATUS"; log "$*"; }
 # Fresh run each invocation (this is a measurement, not a resumable campaign): start steps.tsv clean
 # so the report never mixes rows from an earlier run into the same day's archive dir.
-printf 'round\trate\tverdict\trps\tok_pct\tmem_base\tmem_peak\tmem_end\ttime_to_oom_s\trows_persisted\treqs_sent\n' > "$RESULTS"
+printf 'round\ttier\tconc\tverdict\trps\tok_pct\tmem_base\tmem_peak\tmem_end\ttime_to_oom_s\trows_persisted\treqs_sent\n' > "$RESULTS"
 
 on_gw(){ timeout 15 ssh "${SSH_OPTS[@]}" "$GW" "$@" 2>/dev/null; }           # run on agentgateway box
 on_lt(){ timeout 20 ssh "${SSH_OPTS[@]}" loadtest "$@" 2>/dev/null; }         # run on loadtest box
@@ -111,27 +111,27 @@ recover_box(){
   note "recover: $GW back up, PG wiped"
 }
 
-run_step(){ # <round> <rate>  → appends one row to steps.tsv
-  local r="$1" rate="$2" dir="$ARCHIVE/v$r/rate-$rate"; mkdir -p "$dir"
+run_step(){ # <round> <tier> <profile> <conc> <dur>  → appends one row to steps.tsv
+  local r="$1" tier="$2" prof="$3" rate="$4" dur="$5" dir="$ARCHIVE/v$r/$tier/conc-$rate"; mkdir -p "$dir"
   local memcsv="$dir/mem.csv" priv sent=0 rows=0 rps=0 okp=0 t_oom="" verdict base peak end
   priv="$(gw_priv)"; : "${priv:=$(on_gw hostname -I | awk '{print $1}')}"
-  note "v$r @${rate} req/s — clean + run ${STEP_DUR}s"
+  note "v$r [$tier] c${rate} — clean + run ${dur}s"
   clean_gw
   base="$(mem_pct)"; : "${base:=0}"; peak="$base"; end="$base"
   echo "epoch,mem_used_pct,rows" > "$memcsv"
 
-  # loadtest: open-loop @rate for STEP_DUR, on the loadtest box (background; results kept for RPS).
-  local out="/var/log/perf-bench/ceiling-v$r-$rate/$GW"
+  # loadtest: closed-loop concurrency for dur, on the loadtest box (background; results kept for RPS).
+  local out="/var/log/perf-bench/ceiling-v$r-$tier-$rate/$GW"
   on_lt "sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out" >/dev/null 2>&1
-  on_lt "nohup /usr/local/bin/loadtest --config /tmp/bench-profile-${PROFILE}.json \
+  on_lt "nohup /usr/local/bin/loadtest --config /tmp/bench-profile-${prof}.json \
            --target 'http://$priv:$PORT$PATHQ' --model '$MODEL' --vk '$VK' \
-           --stages '${rate}:${STEP_DUR}s' --out $out > $out/console.txt 2>&1 &" >/dev/null 2>&1
+           --stages '${rate}:${dur}s' --out $out > $out/console.txt 2>&1 &" >/dev/null 2>&1
 
   # sample memory + rows until the step duration elapses OR the box OOMs (unreachable / mem≥OOM_PCT).
   local start now m fails=0
   start=$(date +%s)
   while :; do
-    now=$(date +%s); [ $((now-start)) -ge "$STEP_DUR" ] && break
+    now=$(date +%s); [ $((now-start)) -ge "$dur" ] && break
     if ! gw_reachable; then fails=$((fails+1)); [ "$fails" -ge 3 ] && { t_oom=$((now-start)); verdict=OOM; break; }; sleep "$SAMPLE_EVERY"; continue; fi
     fails=0; m="$(mem_pct)"; : "${m:=0}"; rows="$(psql_gw "SELECT count(*) FROM $LOG_TABLE")"; : "${rows:=0}"
     echo "$now,$m,$rows" >> "$memcsv"; end="$m"; [ "$m" -gt "$peak" ] && peak="$m"
@@ -167,26 +167,43 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int(r))\" 2>/dev/null"
       verdict=CLIMBING
     else verdict=SUSTAINED; fi
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "v$r" "$rate" "$verdict" "${rps:-?}" "${okp:-?}" "$base" "$peak" "$end" "${t_oom:-}" "${rows:-?}" "${sent:-?}" >> "$RESULTS"
-  note "v$r @${rate}: $verdict  (mem $base→$peak→$end%, rows=$rows${t_oom:+, OOM@${t_oom}s})"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "v$r" "$tier" "$rate" "$verdict" "${rps:-?}" "${okp:-?}" "$base" "$peak" "$end" "${t_oom:-}" "${rows:-?}" "${sent:-?}" >> "$RESULTS"
+  note "v$r [$tier] c${rate}: $verdict  (rps=${rps:-?} ok=${okp:-?}% mem $base→$peak→$end%, rows=$rows${t_oom:+, OOM@${t_oom}s})"
 
   # recover if it OOM'd, so the next step starts on a live box.
   if [ "$verdict" = "OOM" ]; then on_lt "pkill -f '[l]oadtest' 2>/dev/null" >/dev/null 2>&1; recover_box || return 1; fi
 }
 
+# ---- tiers: the SAME 6 tiers + concurrency ladders the other gateways ran (run-tiers.sh) ----------
+# "<tier-name> <profile> <concurrency-ladder> <per-stage-secs>". RAMP_SMALL=50..1600, RAMP_BIG=50..800
+# (12k). Set TIERS="…" to override, or PROFILE-style single-tier via a one-line TIERS.
+RAMP_SMALL_CONC="50 100 200 400 800 1200 1600"; RAMP_BIG_CONC="50 100 200 400 800"
+TIERS_DEFAULT="\
+128-nonstream:nonstream-128:$RAMP_SMALL_CONC:60
+128-stream:stream-128:$RAMP_SMALL_CONC:60
+550-nonstream:nonstream-550:$RAMP_SMALL_CONC:60
+550-stream:stream-550:$RAMP_SMALL_CONC:60
+12k-nonstream:nonstream:$RAMP_BIG_CONC:60
+12k-stream:stream:$RAMP_BIG_CONC:60"
+TIERS="${TIERS:-$TIERS_DEFAULT}"
+
 # ---- main --------------------------------------------------------------------------------------
-note "=== AUDIT-ON CEILING MEASUREMENT — gw:$GW  rates:[$RATES]  step:${STEP_DUR}s  rounds:$ROUNDS  archive:$ARCHIVE ==="
+note "=== AUDIT-ON CEILING MEASUREMENT — gw:$GW  tiers:6 (128/550/12k × stream/nonstream)  rounds:$ROUNDS  archive:$ARCHIVE ==="
 gw_reachable || { note "✗ $GW box not reachable — up it first (store ON): scripts/gateway.sh up $GW"; exit 1; }
 # confirm the store is actually on (request_logs table must exist)
 on_gw "PGPASSWORD='$PG_PW' psql -h localhost -U '$PG_USER' -d '$PG_DB' -tAc \"SELECT to_regclass('public.$LOG_TABLE')\"" | grep -q "$LOG_TABLE" \
   || { note "✗ $LOG_TABLE table missing — agentgateway is NOT running with the request-log store on. Re-provision with the store enabled."; exit 1; }
 
-push_profile || exit 1
+# push every tier's profile to the loadtest box once
+while IFS=: read -r _tn prof _rest; do [ -n "$prof" ] && PROFILE="$prof" push_profile || true; done <<<"$TIERS"
 [ "${OPTIMIZE_PG:-1}" = "1" ] && optimize_pg   # fair best-case PG (agentgateway box only); OPTIMIZE_PG=0 to skip
 
 for r in $(seq 1 "$ROUNDS"); do
-  for rate in $RATES; do run_step "$r" "$rate"; done
+  while IFS=: read -r tname prof ladder dur; do
+    [ -n "$tname" ] || continue
+    for conc in $ladder; do run_step "$r" "$tname" "$prof" "$conc" "${dur:-60}"; done
+  done <<<"$TIERS"
 done
 
 # ---- report ------------------------------------------------------------------------------------
@@ -198,7 +215,9 @@ REPORT="$ARCHIVE/CEILING-REPORT.md"
   echo "> above its DB drain rate. We tuned PostgreSQL as hard as we could **specifically to help it survive / delay"
   echo "> the crash**, kept the audit durable, and measured the highest request rate it can sustain — and where it still crashes."
   echo
-  echo "Request-log DB store ON (durable, LOGGED). Closed-loop concurrency stages (same driving mode as the other gateways), ${STEP_DUR}s/step, profile \`$PROFILE\`, $ROUNDS rounds."
+  echo "Request-log DB store ON (durable, LOGGED). Closed-loop concurrency stages — the SAME 6 tiers the other"
+  echo "gateways ran (128 / 550 / 12k prompt sizes × non-stream / stream), each swept across the same concurrency"
+  echo "ladder (RAMP_SMALL 50→1600, RAMP_BIG 50→800 for 12k), ${STEP_DUR}s/step, $ROUNDS rounds."
   echo
   echo "## Fairness disclosure — PostgreSQL was tuned FOR agentgateway (this box only)"
   echo
@@ -230,22 +249,23 @@ REPORT="$ARCHIVE/CEILING-REPORT.md"
   echo "Note: agentgateway forwards sub-millisecond, so even the lowest concurrency stage (c50) drives"
   echo "tens of thousands of req/s — far above its audit DB drain rate — which is why the audit queue floods."
   echo
-  echo "| round | concurrency | verdict | achieved rps | ok% | mem base→peak→end % | rows persisted | reqs sent | time-to-OOM |"
-  echo "|---|--:|---|--:|--:|---|--:|--:|--:|"
-  awk -F'\t' 'NR>1{printf "| %s | %s | %s | %s | %s | %s→%s→%s | %s | %s | %s |\n",$1,$2,$3,$4,$5,$6,$7,$8,$10,$11,($9==""?"—":$9"s")}' "$RESULTS"
+  # Columns: round(1) tier(2) conc(3) verdict(4) rps(5) ok%(6) mem_base(7) peak(8) end(9) t_oom(10) rows(11) sent(12)
+  echo "| round | tier | concurrency | verdict | achieved rps | ok% | mem base→peak→end % | rows persisted | reqs sent | time-to-OOM |"
+  echo "|---|---|--:|---|--:|--:|---|--:|--:|--:|"
+  awk -F'\t' 'NR>1{printf "| %s | %s | %s | %s | %s | %s | %s→%s→%s | %s | %s | %s |\n",$1,$2,$3,$4,$5,$6,$7,$8,$9,$11,$12,($10==""?"—":$10"s")}' "$RESULTS"
   echo
-  ceil="$(awk -F'\t' 'NR>1 && $3=="SUSTAINED"{if($2>m)m=$2}END{print m+0}' "$RESULTS")"
-  if [ "${ceil:-0}" -gt 0 ]; then
-    echo "**Sustainable audit-on ceiling: up to concurrency ${ceil}** (highest stage where ok≈100% and memory stayed flat)."
-  else
-    echo "**No benchmark concurrency stage was sustainable with audit on** — even the lowest stage floods the"
-    echo "audit queue (memory climbing and/or requests failing), because agentgateway forwards sub-ms so even"
-    echo "c50 drives tens of thousands of req/s, far above its audit DB drain rate. Every stage either grows the"
-    echo "queue unboundedly (CLIMBING → would OOM given time) or crashes (OOM). See the per-stage table above."
+  # Per-tier sustainable ceiling (highest concurrency stage that stayed SUSTAINED within that tier).
+  echo "**Sustainable audit-on ceiling per tier** (highest stage where ok≈100% and memory stayed flat):"
+  awk -F'\t' 'NR>1 && $4=="SUSTAINED"{if($3>m[$2])m[$2]=$3}
+              END{for(t in m) printf "- %s → up to concurrency %s\n", t, m[t]}' "$RESULTS" | sort
+  if ! awk -F'\t' 'NR>1 && $4=="SUSTAINED"{f=1} END{exit !f}' "$RESULTS"; then
+    echo "- **No tier had a sustainable stage** — even the lowest concurrency (c50) floods the audit queue,"
+    echo "  because agentgateway forwards sub-ms so c50 already drives tens of thousands of req/s, far above"
+    echo "  its DB drain rate. Every stage either climbs (would OOM given time) or crashes (OOM)."
   fi
   echo
   echo "**Crash points (OOM):**"
-  awk -F'\t' 'NR>1 && $3=="OOM"{printf "- concurrency %s → OOM after %ss (persisted %s of %s rows before dying)\n",$2,$9,$10,$11}' "$RESULTS"
+  awk -F'\t' 'NR>1 && $4=="OOM"{printf "- [%s] concurrency %s → OOM after %ss (persisted %s of %s rows before dying)\n",$2,$3,$10,$11,$12}' "$RESULTS"
 } > "$REPORT"
 note "=== DONE — report: $REPORT ==="
 cat "$REPORT"
