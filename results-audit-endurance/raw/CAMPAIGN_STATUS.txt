@@ -1,0 +1,9 @@
+[2026-07-03T17:52:53] === AUDIT-ENDURANCE CAMPAIGN START — rows:[bifrost nexus-scanoff nexus-scanon litellm agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
+[2026-07-03T17:52:53] >>> ROW bifrost (gw=bifrost)
+[2026-07-03T17:54:05] bifrost — PHASE A (full ladder × 2 rounds)…
+[2026-07-03T19:13:16] bifrost — governed ceiling: 0 req/s
+[2026-07-03T19:13:16] bifrost — PHASE B (soak × 2 rounds, minute-15 fault)…
+[2026-07-03T20:19:09] warn: bifrost Phase B returned non-zero
+[2026-07-03T20:19:10] bifrost — row complete
+[2026-07-03T20:19:10] >>> ROW nexus-scanoff (gw=nexus, hooks=off)
+[2026-07-03T20:19:10] bringing bifrost down (one box at a time)

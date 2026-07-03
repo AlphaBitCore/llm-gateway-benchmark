@@ -1,0 +1,18 @@
+[2026-07-03T19:13:16] === PHASE B — bifrost (gw:bifrost) @5000 req/s · 1800s · fault@900s for 30s · rounds:2 ===
+[2026-07-03T19:13:17] v1 — bifrost @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-03T19:29:10] FAULT: pg outage for 30s (minute 15)
+[2026-07-03T19:29:42] FAULT: recovered
+[2026-07-03T19:44:12] v1 reconciling — settle 120s for the writer to drain + spill to re-ingest
+[2026-07-03T19:46:13] v1: survived=yes membound=yes p99=1ms expected=9000000 persisted=1759246 LOST=7240754 (slope=-3.94MB/min hostpeak=5%)
+[2026-07-03T19:46:13] v2 — bifrost @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-03T20:02:06] FAULT: pg outage for 30s (minute 15)
+[2026-07-03T20:02:38] FAULT: recovered
+[2026-07-03T20:17:08] v2 reconciling — settle 120s for the writer to drain + spill to re-ingest
+[2026-07-03T20:19:09] v2: survived=yes membound=yes p99=1ms expected=9000000 persisted=1749566 LOST=7250434 (slope=5.42MB/min hostpeak=6%)
+[2026-07-03T20:19:09] round stability: stable (n=2)
