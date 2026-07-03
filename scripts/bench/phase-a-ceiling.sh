@@ -74,6 +74,11 @@ esac
 
 mkdir -p "$ARCHIVE"
 STATUS="$ARCHIVE/PHASE-A-STATUS.txt"; RESULTS="$ARCHIVE/steps.tsv"
+# Death trap — record the EXACT line + command + rc on any unexpected exit or signal, so a silent
+# non-zero exit (e.g. set -u tripping on an unbound var, or a signal) is never a mystery again.
+mkdir -p "$ARCHIVE"
+trap 'rc=$?; { echo "[$(date +%H:%M:%S)] TRAP exit rc=$rc line=$LINENO cmd=[$BASH_COMMAND]"; } >> "$ARCHIVE/DEATH.txt" 2>/dev/null' EXIT
+trap 'rc=$?; { echo "[$(date +%H:%M:%S)] SIGNAL rc=$rc line=$LINENO cmd=[$BASH_COMMAND]"; } >> "$ARCHIVE/DEATH.txt" 2>/dev/null' INT TERM HUP
 log(){ echo "[$(date +%H:%M:%S)] $*"; }
 note(){ echo "[$(date +'%Y-%m-%dT%H:%M:%S')] $*" >> "$STATUS"; log "$*"; }
 printf 'round\trate\tverdict\tfail_mode\tachieved_rps\tok_pct\tp99_ms\trss_base_mb\trss_end_mb\tslope_mb_min\tcompleted\tpersisted\tcomplete_ratio\thost_mem_peak_pct\n' > "$RESULTS"
@@ -154,7 +159,13 @@ run_step(){ # <round> <rate> → one row in steps.tsv
        --config /tmp/bench-profile-${PROFILE}.json --target 'http://$GWPRIV:$PORT$PATHQ' \
        --model '$MODEL' --vk '$VK' --header 'X-Bench-Req-Id: {{uuid}}' \
        --stages '@${rate}:${STEP_DUR}s' --out $out > $out/console.txt 2>&1" >/dev/null 2>&1
-  { pkill -P "$sampler"; kill "$sampler"; wait "$sampler"; } 2>/dev/null   # children first, then reap quietly (suppresses the "Terminated" notice; wait is instant once children are dead)
+  # Tear the sampler down. It self-exits at STEP_DUR, so at a clean step-end it is usually ALREADY
+  # gone; kill its ssh child first, then the subshell. Every command here is made non-fatal (|| true)
+  # under `set -uo pipefail`: killing an already-dead pid returns non-zero, and `wait` on a disowned
+  # pid returns 127 — neither is an error, but either could surface as the step's exit status.
+  pkill -P "$sampler" 2>/dev/null || true
+  kill "$sampler" 2>/dev/null || true
+  wait "$sampler" 2>/dev/null || true
   end="$(awk -F, 'END{print $2}' "$memcsv")"; : "${end:=$base}"
   peak_host="$(awk -F, 'NR>1{if($3+0>m)m=$3+0}END{print m+0}' "$memcsv")"
   local t_oom=""
