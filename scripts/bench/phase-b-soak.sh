@@ -114,7 +114,7 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
   local sampler=$!; disown "$sampler" 2>/dev/null || true
   # FOREGROUND soak load (run.sh pattern; ssh blocks for the full DURATION). timeout = DURATION + slack.
   timeout $((DURATION+120)) ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" \
-    "sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out && /usr/local/bin/loadtest \
+    "sudo rm -rf $out && sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out && /usr/local/bin/loadtest \
        --config /tmp/bench-profile-${PROFILE}.json --target 'http://$GWPRIV:$PORT$PATHQ' \
        --model '$MODEL' --vk '$VK' --header 'X-Bench-Req-Id: {{uuid}}' \
        --stages '@${LOAD}:${DURATION}s' --out $out > $out/console.txt 2>&1" >/dev/null 2>&1

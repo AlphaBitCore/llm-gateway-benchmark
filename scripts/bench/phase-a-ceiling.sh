@@ -121,7 +121,7 @@ run_step(){ # <round> <rate> → one row in steps.tsv
   # FOREGROUND open-loop load — exactly run.sh's pattern (ssh blocks until the load finishes; NOTHING
   # is backgrounded over ssh). timeout = STEP_DUR + slack so a wedge still can't hang forever.
   timeout $((STEP_DUR+90)) ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" \
-    "sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out && /usr/local/bin/loadtest \
+    "sudo rm -rf $out && sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out && /usr/local/bin/loadtest \
        --config /tmp/bench-profile-${PROFILE}.json --target 'http://$GWPRIV:$PORT$PATHQ' \
        --model '$MODEL' --vk '$VK' --header 'X-Bench-Req-Id: {{uuid}}' \
        --stages '@${rate}:${STEP_DUR}s' --out $out > $out/console.txt 2>&1" >/dev/null 2>&1
