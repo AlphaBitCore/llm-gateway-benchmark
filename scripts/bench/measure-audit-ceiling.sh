@@ -39,7 +39,8 @@ ROUNDS="${ROUNDS:-2}"                 # v1..vN
 PROFILE="${PROFILE:-nonstream-550}"   # tier/body shape — same profiles the other gateways ran
 SAMPLE_EVERY="${SAMPLE_EVERY:-2}"     # memory sampling interval (s)
 OOM_PCT="${OOM_PCT:-97}"              # mem_used% at/above which we call it OOM-imminent (also: box unreachable = OOM)
-CLIMB_PP="${CLIMB_PP:-12}"            # end-minus-baseline mem percentage-points above which a step is CLIMBING
+OK_CRASH_PCT="${OK_CRASH_PCT:-90}"   # a stage with ok% below this crashed (audit-queue OOM) → verdict OOM + recover
+CLIMB_PP="${CLIMB_PP:-12}"            # peak/end-minus-baseline mem percentage-points above which a stage is CLIMBING
 ARCHIVE="${ARCHIVE:-$HOME/results-archive-${GW}-ceiling-$(date +%m%d)}"
 PORT=8090; PATHQ=/v1/chat/completions; MODEL=mock-gpt-4o; VK="sk-bench"
 PG_USER=bench; PG_PW=benchpass; PG_DB=gatewaybench; LOG_TABLE=request_logs
@@ -155,7 +156,16 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int(r))\" 2>/dev/null"
     okp="$(awk "BEGIN{printf \"%.1f\", ($tot>0?100*$succ/$tot:0)}")"
     rps="$rr"
     rows="$(psql_gw "SELECT count(*) FROM $LOG_TABLE")"; : "${rows:=0}"
-    if [ $(( ${end%.*} - ${base%.*} )) -ge "$CLIMB_PP" ]; then verdict=CLIMBING; else verdict=SUSTAINED; fi
+    # Verdict — ok% is the PRIMARY signal (the memory baseline is inflated + drifts because PG's 8GB
+    # shared_buffers count as used, so memory alone mislabels). A stage where the gateway kept failing
+    # requests (ok% < OK_CRASH_PCT) crashed under the audit-queue OOM even if it partly self-recovered
+    # → treat as OOM (so recovery runs + the next stage starts clean). Full ok% + memory climbing well
+    # above baseline = CLIMBING (queue growing, would OOM given time). Otherwise SUSTAINED.
+    if awk "BEGIN{exit !($okp < ${OK_CRASH_PCT:-90})}"; then
+      verdict=OOM; t_oom="${t_oom:-during-stage}"
+    elif [ $(( ${end%.*} - ${base%.*} )) -ge "$CLIMB_PP" ] || [ $(( ${peak%.*} - ${base%.*} )) -ge "$CLIMB_PP" ]; then
+      verdict=CLIMBING
+    else verdict=SUSTAINED; fi
   fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "v$r" "$rate" "$verdict" "${rps:-?}" "${okp:-?}" "$base" "$peak" "$end" "${t_oom:-}" "${rows:-?}" "${sent:-?}" >> "$RESULTS"
@@ -212,7 +222,13 @@ REPORT="$ARCHIVE/CEILING-REPORT.md"
   echo
   echo "## Results"
   echo
-  echo "Per step: SUSTAINED = memory flat (queue drains, safe) · CLIMBING = memory rising (would OOM given time) · OOM = box crashed (time-to-OOM noted)."
+  echo "Driven exactly like the other gateways (closed-loop concurrency), the ONLY addition is that a stage"
+  echo "that OOMs is auto-recovered (stop/start + wipe PG) so the run continues instead of crash-looping."
+  echo "Per stage: SUSTAINED = ok≈100% & memory flat · CLIMBING = ok≈100% but memory rising (queue growing,"
+  echo "would OOM given time) · **OOM = the audit queue flooded and the gateway started failing requests**"
+  echo "(ok% < ${OK_CRASH_PCT:-90}% and/or the box became unreachable) — the crash, recorded honestly."
+  echo "Note: agentgateway forwards sub-millisecond, so even the lowest concurrency stage (c50) drives"
+  echo "tens of thousands of req/s — far above its audit DB drain rate — which is why the audit queue floods."
   echo
   echo "| round | concurrency | verdict | achieved rps | ok% | mem base→peak→end % | rows persisted | reqs sent | time-to-OOM |"
   echo "|---|--:|---|--:|--:|---|--:|--:|--:|"
