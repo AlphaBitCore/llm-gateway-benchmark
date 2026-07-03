@@ -128,7 +128,9 @@ export HOME=/home/ec2-user; cd "$HOME"
 
 # ── toolchain. Go + Node (cp-ui Vite build) always; the libhs build-chain ONLY when compiling libhs. ──
 sudo dnf -y groupinstall "Development Tools"
-sudo dnf -y install git curl tar which zip
+# NOT curl: AL2023 ships curl-minimal (provides the `curl` command we use); installing full curl
+# conflicts with it. git/tar/which/zip are what we actually need.
+sudo dnf -y install git tar which zip
 sudo dnf -y install --allowerasing nodejs22 nodejs22-npm    # Node 20+ for the control-plane-ui build
 GOV=$(curl -fsSL https://go.dev/VERSION?m=text | head -1)          # latest stable (go.work needs 1.25+)
 curl -fsSL "https://go.dev/dl/${GOV}.linux-amd64.tar.gz" | sudo tar -C /usr/local -xz
