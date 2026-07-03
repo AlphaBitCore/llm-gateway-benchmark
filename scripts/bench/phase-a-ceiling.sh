@@ -49,9 +49,7 @@ PORT="$(cfg PORT "$GW")"; PATHQ="$(cfg PATH "$GW")"; MODEL="$(cfg MODEL "$GW")"
 AUTH="$(cfg AUTH "$GW")"; [ -n "$AUTH" ] || AUTH="$AUTH_default"
 # Resolve the virtual key. nexus mints a real VK on the box (AUTH_nexus=auto) → read it; others use
 # the static bearer from lib.sh. VK is resolved after lib/inventory is loaded (needs `on`), below.
-TABLE="$(cfg AUDIT_TABLE "$GW")"; [ "$GW" = litellm ] && TABLE="${TABLE:-LiteLLM_SpendLogs}"
-# ⚠ VERIFY the durable table name on the pinned version: bifrost=logs, litellm=LiteLLM_SpendLogs.
-[ "$GW" = litellm ] && TABLE="LiteLLM_SpendLogs"
+STORE="$(store_kind "$GW")"    # pg | clickhouse | file | none — dispatches count/clear/reconcile (lib.sh)
 
 # Which PROCESSES' RSS to sum for the "memory bounded" test — the gateway + its writer/sidecars
 # (spec §2). pgrep -f patterns, on the GATEWAY box.
@@ -78,8 +76,6 @@ rss_mb(){ on "$GW" "pids=\$(pgrep -f '$RSS_PAT'); tot=0; for p in \$pids; do r=\
 # Host unavailable-memory % (the 80% watchdog) — (MemTotal-MemAvailable)/MemTotal.
 host_mem_pct(){ on "$GW" "awk '/MemTotal/{t=\$2}/MemAvailable/{a=\$2}END{printf \"%d\",(t-a)/t*100}' /proc/meminfo" 2>/dev/null; }
 # Count durable records on the dedicated DB box (persisted). psql runs ON the db box (localhost rule).
-db_count(){ on "${GW}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -tAc 'SELECT count(*) FROM \"$TABLE\"'" 2>/dev/null | tr -dc '0-9'; }
-db_truncate(){ on "${GW}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -c 'TRUNCATE \"$TABLE\"'" >/dev/null 2>&1; }
 gw_restart(){ on "$GW" "sudo systemctl restart $GW" >/dev/null 2>&1; sleep 4; }
 
 push_profile(){
@@ -94,7 +90,7 @@ run_step(){ # <round> <rate> → one row in steps.tsv
   local r="$1" rate="$2" dir="$ARCHIVE/v$r/rate-$rate"; mkdir -p "$dir"
   local memcsv="$dir/rss.csv" base end slope peak_host=0 verdict fail="" aborted=0
   note "v$r @${rate} req/s — clean store + restart $GW, then ${STEP_DUR}s open-loop"
-  db_truncate; gw_restart
+  store_clear "$GW"; gw_restart
   base="$(rss_mb)"; : "${base:=0}"; end="$base"
   echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
 
@@ -130,7 +126,7 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int(t.get('throughput_
 
   # reconcile: let the async writer drain, then count durable rows vs completed (spec §1 criterion 3).
   local persisted ratio; sleep "$SETTLE"
-  persisted="$(db_count)"; : "${persisted:=0}"
+  persisted="$(store_count "$GW")"; : "${persisted:=0}"
   ratio="$(awk "BEGIN{printf \"%.4f\", ($completed>0?$persisted/$completed:0)}")"
 
   # RSS slope over the final SLOPE_WINDOW seconds (MB/min) via least-squares on rss.csv.
@@ -147,7 +143,8 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int(t.get('throughput_
   local mem_ok lat_ok comp_ok
   mem_ok=$(awk "BEGIN{print ($aborted==0 && ($slope<0? -$slope:$slope) < $SLOPE_TOL_MB_MIN)?1:0}")
   lat_ok=$(awk "BEGIN{print ($aborted==0 && $p99>0 && $p99 < $SLO_P99_MS)?1:0}")
-  comp_ok=$(awk "BEGIN{print ($aborted==0 && $ratio >= $COMPLETE_TOL)?1:0}")
+  # 'none' store (portkey) has no records to reconcile → completeness is N/A, don't fail on it.
+  if [ "$STORE" = none ]; then comp_ok=1; else comp_ok=$(awk "BEGIN{print ($aborted==0 && $ratio >= $COMPLETE_TOL)?1:0}"); fi
   if [ "$mem_ok" = 1 ] && [ "$lat_ok" = 1 ] && [ "$comp_ok" = 1 ]; then verdict=PASS; fail="-"
   else
     verdict=FAIL
@@ -167,13 +164,13 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int(t.get('throughput_
 # ---- main ------------------------------------------------------------------------------------
 note "=== PHASE A — governed ceiling · gw:$GW · rates:{$RATES} · ${STEP_DUR}s/step · rounds:$ROUNDS · SLO p99<${SLO_P99_MS}ms ==="
 on "$GW" true >/dev/null 2>&1 || die "$GW box not reachable — up + provision it (persistence ON) first"
-[ -n "$DBPRIV" ] || die "no dedicated DB box '${GW}-db' in inventory — provision with the spec §2 topology"
+if store_needs_db "$GW" && [ -z "$DBPRIV" ]; then die "no dedicated DB box '${GW}-db' in inventory — provision the spec §2 topology"; fi
+[ "$STORE" = none ] && note "⚠ $GW has NO durable store (OSS stateless) — 'complete' criterion is N/A; ceiling is memory+latency only"
 # VK: nexus mints a real one on the box (bench-vk); others use the static bearer.
 if [ "$GW" = nexus ] && [ "$AUTH" = auto ]; then
   VK="$(on nexus 'sudo cat /etc/nexus/bench-vk 2>/dev/null')"; [ -n "$VK" ] || die "nexus VK not found (/etc/nexus/bench-vk) — configure nexus first"
 else VK="${AUTH#Bearer }"; fi
-on "${GW}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -tAc \"SELECT to_regclass('public.\\\"$TABLE\\\"')\"" 2>/dev/null | grep -qi "$TABLE" \
-  || note "⚠ table '$TABLE' not found yet on ${GW}-db — it may be created on first request (agentgateway/litellm); continuing"
+note "store: $GW → $STORE$( store_needs_db "$GW" && echo " on ${GW}-db" )"
 push_profile
 
 for r in $(seq 1 "$ROUNDS"); do for rate in $RATES; do run_step "$r" "$rate"; done; done

@@ -85,6 +85,52 @@ CLEAN_TABLES_bifrost="logs"
 # agentgateway request-log store (config.database.url → local PG): async write-behind writer,
 # one metadata row per request in request_logs; request_log_payloads stays empty (bodies off).
 CLEAN_TABLES_agentgateway="request_logs,request_log_payloads"
+
+# ============================================================================
+# Per-gateway durable STORE dispatch (Audit-Endurance Phase A/B). Each gateway's audit lands in a
+# different backend — count/clear/fault it the right way. kind:
+#   pg         → PostgreSQL on the dedicated <gw>-db box (nexus/bifrost/litellm/agentgateway/kong-cfg…)
+#   clickhouse → ClickHouse on tensorzero-db
+#   file       → kong's on-disk file-log (metadata only; its PG is CONFIG, not audit)
+#   none       → portkey OSS persists nothing (a result, not an omission)
+# ============================================================================
+store_kind() { case "$1" in
+  kong) echo file;; tensorzero) echo clickhouse;; portkey) echo none;;
+  nexus|bifrost|litellm|agentgateway) echo pg;; *) echo pg;; esac; }
+# durable table (pg/clickhouse). ⚠ VERIFY on pinned versions: bifrost=logs, litellm=LiteLLM_SpendLogs,
+# tensorzero ClickHouse inference table = ChatInference.
+store_table() { case "$1" in
+  litellm) echo "LiteLLM_SpendLogs";; tensorzero) echo "ChatInference";; *) cfg AUDIT_TABLE "$1";; esac; }
+# a pg/clickhouse gateway needs a dedicated <gw>-db box; file/none don't.
+store_needs_db() { case "$(store_kind "$1")" in pg|clickhouse) return 0;; *) return 1;; esac; }
+
+# store_count <gw> → durably-persisted record count (0 for none).
+store_count() { local gw="$1" t; t="$(store_table "$gw")"
+  case "$(store_kind "$gw")" in
+    pg)         on "${gw}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -tAc 'SELECT count(*) FROM \"$t\"'" 2>/dev/null | tr -dc '0-9';;
+    clickhouse) on "${gw}-db" "clickhouse-client -q 'SELECT count() FROM tensorzero.$t'" 2>/dev/null | tr -dc '0-9';;
+    file)       on "$gw" "sudo cat ${KONG_AUDIT_LOG}* 2>/dev/null | wc -l" 2>/dev/null | tr -dc '0-9';;
+    none)       echo 0;;
+  esac; }
+# store_clear <gw> → empty the store for a clean step.
+store_clear() { local gw="$1" t; t="$(store_table "$gw")"
+  case "$(store_kind "$gw")" in
+    pg)         on "${gw}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -c 'TRUNCATE \"$t\"'" >/dev/null 2>&1;;
+    clickhouse) on "${gw}-db" "clickhouse-client -q 'TRUNCATE TABLE IF EXISTS tensorzero.$t'" >/dev/null 2>&1;;
+    file)       on "$gw" "sudo truncate -s 0 ${KONG_AUDIT_LOG} 2>/dev/null; sudo rm -f ${KONG_AUDIT_LOG}.faulted" >/dev/null 2>&1;;
+    none)       : ;;
+  esac; }
+# store_fault <gw> <dur> → the minute-15 backend outage, per kind (spec §1/§2).
+store_fault() { local gw="$1" dur="$2"
+  case "$(store_kind "$gw")" in
+    pg)         on "${gw}-db" "sudo systemctl stop postgresql"      >/dev/null 2>&1; sleep "$dur"; on "${gw}-db" "sudo systemctl start postgresql"      >/dev/null 2>&1;;
+    clickhouse) on "${gw}-db" "sudo systemctl stop clickhouse-server">/dev/null 2>&1; sleep "$dur"; on "${gw}-db" "sudo systemctl start clickhouse-server">/dev/null 2>&1;;
+    # file logger: "backend unavailable" = rotate the log away + block the dir for the window (⚠ VERIFY
+    # kong reopen:true behavior — it recreates on restore; store_count sums audit.log* incl .faulted).
+    file)       on "$gw" "sudo mv ${KONG_AUDIT_LOG} ${KONG_AUDIT_LOG}.faulted 2>/dev/null" >/dev/null 2>&1; sleep "$dur"; on "$gw" "sudo systemctl reload kong 2>/dev/null || true" >/dev/null 2>&1;;
+    none)       sleep "$dur";;   # nothing to fault — portkey persists nothing
+  esac; }
+
 # output: on the loadtest box / pulled here under the repo (gitignored)
 REMOTE_OUT="/var/log/perf-bench"; LOCAL_OUT="results"
 # cooldown gate (between rounds): wait until the box is back to baseline

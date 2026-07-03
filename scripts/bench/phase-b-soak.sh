@@ -61,7 +61,7 @@ ARCHIVE="${ARCHIVE:-$HOME/results-archive-${ROW_LABEL}-phaseB-$(date +%m%d)}"
 
 PORT="$(cfg PORT "$GW")"; PATHQ="$(cfg PATH "$GW")"; MODEL="$(cfg MODEL "$GW")"
 AUTH="$(cfg AUTH "$GW")"; [ -n "$AUTH" ] || AUTH="$AUTH_default"
-TABLE="$(cfg AUDIT_TABLE "$GW")"; [ "$GW" = litellm ] && TABLE="LiteLLM_SpendLogs"
+STORE="$(store_kind "$GW")"    # pg | clickhouse | file | none (lib.sh dispatch)
 case "$GW" in
   nexus)        RSS_PAT="nexus-ai-gateway|nexus-hub";;
   agentgateway) RSS_PAT="agentgateway";;
@@ -75,29 +75,21 @@ log(){ echo "[$(date +%H:%M:%S)] $*"; }
 note(){ echo "[$(date +'%Y-%m-%dT%H:%M:%S')] $*" >> "$STATUS"; log "$*"; }
 GWPRIV="$(inv_priv "$GW")"; DBPRIV="$(inv_priv "${GW}-db")"
 [ -n "$GWPRIV" ] || die "gateway '$GW' not in inventory"
-[ -n "$DBPRIV" ] || die "no dedicated DB box '${GW}-db' — provision the spec §2 topology"
+if store_needs_db "$GW" && [ -z "$DBPRIV" ]; then die "no dedicated DB box '${GW}-db' — provision the spec §2 topology"; fi
 
 rss_mb(){ on "$GW" "pids=\$(pgrep -f '$RSS_PAT'); tot=0; for p in \$pids; do r=\$(awk '/^VmRSS:/{print \$2}' /proc/\$p/status 2>/dev/null); tot=\$((tot+\${r:-0})); done; echo \$((tot/1024))" 2>/dev/null; }
 host_mem_pct(){ on "$GW" "awk '/MemTotal/{t=\$2}/MemAvailable/{a=\$2}END{printf \"%d\",(t-a)/t*100}' /proc/meminfo" 2>/dev/null; }
-db_count(){ on "${GW}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -tAc 'SELECT count(*) FROM \"$TABLE\"'" 2>/dev/null | tr -dc '0-9'; }
-db_truncate(){ on "${GW}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -c 'TRUNCATE \"$TABLE\"'" >/dev/null 2>&1; }
 gw_restart(){ on "$GW" "sudo systemctl restart $GW" >/dev/null 2>&1; sleep 4; }
-# FAULT (spec §1, §2): stop the dedicated PG box for FAULT_DUR, then restart. Identical for every
-# PG-backed gateway — a realistic failover/patch event no one can call contrived.
-fault_inject(){
-  note "FAULT: stopping postgresql on ${GW}-db for ${FAULT_DUR}s (minute $((FAULT_AT/60)))"
-  on "${GW}-db" "sudo systemctl stop postgresql" >/dev/null 2>&1
-  sleep "$FAULT_DUR"
-  on "${GW}-db" "sudo systemctl start postgresql" >/dev/null 2>&1
-  note "FAULT: postgresql restarted on ${GW}-db"
-}
+# FAULT (spec §1/§2): the minute-15 backend outage, per store kind (lib.sh store_fault): stop PG on
+# <gw>-db · stop ClickHouse on tensorzero-db · rotate kong's file-log · no-op for portkey (none).
+fault_inject(){ note "FAULT: $STORE outage for ${FAULT_DUR}s (minute $((FAULT_AT/60)))"; store_fault "$GW" "$FAULT_DUR"; note "FAULT: recovered"; }
 on_lt(){ ssh "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
 
 soak_round(){ # <round> → appends a row to steps + returns the worse-case fields via globals
   local r="$1" dir="$ARCHIVE/v$r"; mkdir -p "$dir"
   local memcsv="$dir/rss.csv" base end slope peak_host=0 faulted=0
   note "v$r — $ROW_LABEL @${LOAD} req/s for ${DURATION}s, fault at ${FAULT_AT}s; clean store + restart"
-  db_truncate; gw_restart
+  store_clear "$GW"; gw_restart
   base="$(rss_mb)"; : "${base:=0}"; end="$base"
   echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
 
@@ -126,8 +118,10 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms
 
   note "v$r reconciling — settle ${SETTLE}s for the writer to drain + spill to re-ingest"
   sleep "$SETTLE"
-  local persisted lost; persisted="$(db_count)"; : "${persisted:=0}"
-  lost=$(( completed - persisted )); [ "$lost" -lt 0 ] && lost=0
+  # 'none' (portkey) has no store → expected/persisted/lost are N/A, not a huge false loss.
+  local persisted lost
+  if [ "$STORE" = none ]; then persisted="0"; lost="N/A"
+  else persisted="$(store_count "$GW")"; : "${persisted:=0}"; lost=$(( completed - persisted )); [ "$lost" -lt 0 ] && lost=0; fi
   slope="$(awk -F, -v w="$SLOPE_WINDOW" 'NR>1{e[NR]=$1;y[NR]=$2;n=NR} END{
     if(n<3){print 0; exit} tmax=e[n]; c=0; for(i=2;i<=n;i++) if(e[i]>=tmax-w){x[c]=e[i];yy[c]=y[i];c++}
     if(c<3){print 0; exit} sx=sy=sxx=sxy=0; for(i=0;i<c;i++){sx+=x[i];sy+=yy[i];sxx+=x[i]*x[i];sxy+=x[i]*yy[i]}
@@ -152,10 +146,11 @@ else VK="${AUTH#Bearer }"; fi
 : > "$ARCHIVE/rounds.tsv"
 
 # n=2; keep the WORSE row (max Lost) for the headline — the honest durability number (spec §1).
+# For a 'none' store (Lost=N/A) there's nothing to compare — just take the round's row.
 WORST_LOST=-1
 for r in $(seq 1 "$ROUNDS"); do
   soak_round "$r"
-  if [ "$R_LOST" -gt "$WORST_LOST" ]; then
+  if [ "$R_LOST" = "N/A" ] || [ "$R_LOST" -gt "$WORST_LOST" ]; then
     WORST_LOST="$R_LOST"; W_SURV="$R_SURV"; W_MEM="$R_MEM"; W_P99="$R_P99"; W_EXP="$R_EXP"; W_PERS="$R_PERS"
   fi
 done
@@ -168,6 +163,9 @@ case "$GW" in
   agentgateway) MODE="request-log DB (admin-UI store)";;
   bifrost)      MODE="PG logging";;
   litellm)      MODE="PG spend logs (0.8x ceiling)";;
+  kong)         MODE="file-log (metadata; PG=config)";;
+  tensorzero)   MODE="ClickHouse observability";;
+  portkey)      MODE="none (OSS stateless)";;
   *)            MODE="-";;
 esac
 # append/replace this row in the shared headline table
