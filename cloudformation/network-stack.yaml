@@ -9,6 +9,13 @@ Parameters:
   ProjectName: { Type: String, Default: gw-bench }
   VpcCidr:    { Type: String, Default: 10.20.0.0/16 }
   SubnetCidr: { Type: String, Default: 10.20.1.0/24 }
+  # Pin the subnet's AZ. Empty (default) = AWS picks one — which once landed the ABC rig in
+  # us-east-1e, an AZ with NO c6i instances, failing every box at launch. Set e.g. us-east-1a.
+  # NOTE: changing AZ on an existing stack REPLACES the subnet (fine while no instances exist).
+  SubnetAz: { Type: String, Default: "" }
+
+Conditions:
+  cAzGiven: !Not [!Equals [!Ref SubnetAz, ""]]
 
 Resources:
   Vpc:
@@ -30,6 +37,7 @@ Resources:
     Properties:
       VpcId: !Ref Vpc
       CidrBlock: !Ref SubnetCidr
+      AvailabilityZone: !If [cAzGiven, !Ref SubnetAz, !Ref "AWS::NoValue"]
       MapPublicIpOnLaunch: true
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-subnet" }]
   RouteTable:
