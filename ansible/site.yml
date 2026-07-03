@@ -66,35 +66,35 @@
 - name: Nexus dedicated PostgreSQL box
   hosts: nexus-db
   become: true
-  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ vpc_cidr }}" }
+  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ ansible_default_ipv4.address.split('.')[0:2] | join('.') }}.0.0/16" }
   roles:
     - { role: datastore, tags: [nexus, nexus-db] }
 
 - name: Bifrost dedicated PostgreSQL box
   hosts: bifrost-db
   become: true
-  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ vpc_cidr }}" }
+  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ ansible_default_ipv4.address.split('.')[0:2] | join('.') }}.0.0/16" }
   roles:
     - { role: datastore, tags: [bifrost, bifrost-db] }
 
 - name: LiteLLM dedicated PostgreSQL box
   hosts: litellm-db
   become: true
-  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ vpc_cidr }}" }
+  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ ansible_default_ipv4.address.split('.')[0:2] | join('.') }}.0.0/16" }
   roles:
     - { role: datastore, tags: [litellm, litellm-db] }
 
 - name: agentgateway dedicated PostgreSQL box
   hosts: agentgateway-db
   become: true
-  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ vpc_cidr }}" }
+  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ ansible_default_ipv4.address.split('.')[0:2] | join('.') }}.0.0/16" }
   roles:
     - { role: datastore, tags: [agentgateway, agentgateway-db] }
 
 - name: Kong dedicated PostgreSQL box
   hosts: kong-db
   become: true
-  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ vpc_cidr }}" }
+  vars: { datastore_redis: false, pg_listen_addresses: "*", pg_hba_allow_cidr: "{{ ansible_default_ipv4.address.split('.')[0:2] | join('.') }}.0.0/16" }
   roles:
     - { role: datastore, tags: [kong, kong-db] }
 
