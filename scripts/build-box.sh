@@ -22,7 +22,9 @@
 # boost/pcre/sqlite-devel) and copy it back to artifacts/vectorscan/ for next time. ALL VALIDATED on a
 # throwaway c6i.4xlarge 2026-07-03: hs_alloc_scratch symbols present, statically linked, runs (no SIGILL).
 #
-# AUTH: the three source repos are PUBLIC — plain https clone, no key needed.
+# AUTH: public https repos clone with no key. A PRIVATE git@ repo (e.g. NEXUS_REPO=git@github.com:
+# itechchoice/abc-nexus-gateway.git for internal testing) clones via your forwarded ssh-agent — run
+# `ssh-add <key-with-access>` before invoking. SOURCE.lock records which repo+commit was built.
 #
 # RUN (from a machine with the rig repo + AWS creds for the target account):
 #   scripts/build-box.sh                       # build all three at main HEAD, pin the resolved SHAs
@@ -42,9 +44,13 @@ NAME="${BUILD_NAME:-${STACK}-builder}"
 NEXUS_REF="${NEXUS_REF:-main}"; MOCK_REF="${MOCK_REF:-main}"; LOADTEST_REF="${LOADTEST_REF:-main}"
 VS_REF="${VS_REF:-vectorscan/5.4.11}"      # VectorCamp/vectorscan release (validated)
 
-NEXUS_REPO="https://github.com/AlphaBitCore/nexus-gateway.git"
-MOCK_REPO="https://github.com/AlphaBitCore/nexus-mock-provider.git"
-LOADTEST_REPO="https://github.com/AlphaBitCore/nexus-loadtest.git"
+# Repo URLs are overridable — e.g. build nexus from a PRIVATE fork during internal testing, then
+# point back at the public AlphaBitCore repos for the ABC deliverable. A git@ (SSH) URL clones via
+# your ssh-agent over agent forwarding (add the key first: ssh-add <key>); public https needs nothing.
+#   NEXUS_REPO=git@github.com:itechchoice/abc-nexus-gateway.git scripts/build-box.sh
+NEXUS_REPO="${NEXUS_REPO:-https://github.com/AlphaBitCore/nexus-gateway.git}"
+MOCK_REPO="${MOCK_REPO:-https://github.com/AlphaBitCore/nexus-mock-provider.git}"
+LOADTEST_REPO="${LOADTEST_REPO:-https://github.com/AlphaBitCore/nexus-loadtest.git}"
 VS_REPO="https://github.com/VectorCamp/vectorscan.git"
 
 ART="$ROOT/artifacts/linux-amd64"
@@ -83,7 +89,9 @@ trap teardown EXIT
 say "launched $IID — waiting for running + sshd …"
 aws_ ec2 wait instance-running --instance-ids "$IID"
 PUB="$(aws_ ec2 describe-instances --instance-ids "$IID" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
-SSH=(ssh -i "$KEY_FILE" -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o BatchMode=yes ec2-user@"$PUB")
+# -A forwards your ssh-agent so a PRIVATE git@ clone on the builder authenticates with your key
+# (add it first: `ssh-add <key>`). Harmless for public https repos.
+SSH=(ssh -A -i "$KEY_FILE" -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o BatchMode=yes ec2-user@"$PUB")
 for _ in $(seq 1 40); do "${SSH[@]}" true 2>/dev/null && break; sleep 6; done
 
 # If we have a cached libhs.a, ship it up so the box links it instead of compiling vectorscan.
@@ -109,6 +117,8 @@ curl -fsSL "https://go.dev/dl/${GOV}.linux-amd64.tar.gz" | sudo tar -C /usr/loca
 export PATH=/usr/local/go/bin:$HOME/go/bin:$PATH; go version
 
 mkdir -p ~/src ~/out; cd ~/src
+# Trust git hosts non-interactively; a git@ URL uses the forwarded ssh-agent (see -A above).
+export GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 git clone --depth 1 --branch "$NEXUS_REF"    "$NEXUS_REPO"    nexus    2>/dev/null || git clone --depth 1 "$NEXUS_REPO" nexus
 git clone --depth 1 --branch "$MOCK_REF"     "$MOCK_REPO"     mock     2>/dev/null || git clone --depth 1 "$MOCK_REPO" mock
 git clone --depth 1 --branch "$LOADTEST_REF" "$LOADTEST_REPO" loadtest 2>/dev/null || git clone --depth 1 "$LOADTEST_REPO" loadtest

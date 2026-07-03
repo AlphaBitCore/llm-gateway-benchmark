@@ -47,9 +47,12 @@ CONTROL_VOLUME_GIB="${CONTROL_VOLUME_GIB:-200}"   # control box root gp3 (plain 
 VOLUME_GIB="${VOLUME_GIB:-120}"
 VOLUME_IOPS="${VOLUME_IOPS:-12000}"             # gp3 IOPS (>= 4x throughput MB/s)
 VOLUME_THROUGHPUT="${VOLUME_THROUGHPUT:-1000}"  # gp3 MB/s; real cap is instance EBS bw (~593 sustained on c6i.4xlarge)
+# Gateways default OFF (Audit-Endurance v2): deploy.sh brings up the shared infra (mock+loadtest+
+# control) only; add gateways one at a time with `scripts/gateway.sh up <gw>` (each pulls its own
+# dedicated DB box). Set DEPLOY_NEXUS=true etc. in deploy.env to bring some up at deploy time.
 DEPLOY_MOCK="${DEPLOY_MOCK:-true}"
-DEPLOY_NEXUS="${DEPLOY_NEXUS:-true}"
-DEPLOY_BIFROST="${DEPLOY_BIFROST:-true}"
+DEPLOY_NEXUS="${DEPLOY_NEXUS:-false}"
+DEPLOY_BIFROST="${DEPLOY_BIFROST:-false}"
 DEPLOY_LOADTEST="${DEPLOY_LOADTEST:-true}"
 DEPLOY_LITELLM="${DEPLOY_LITELLM:-false}"
 DEPLOY_KONG="${DEPLOY_KONG:-false}"
@@ -401,6 +404,11 @@ for kv in MOCK:$DEPLOY_MOCK NEXUS:$DEPLOY_NEXUS BIFROST:$DEPLOY_BIFROST LOADTEST
           LITELLM:$DEPLOY_LITELLM KONG:$DEPLOY_KONG PORTKEY:$DEPLOY_PORTKEY TENSORZERO:$DEPLOY_TENSORZERO \
           AGENTGATEWAY:$DEPLOY_AGENTGATEWAY CONTROL:$DEPLOY_CONTROL; do
   [ "${kv#*:}" = "true" ] && boxes="$boxes ${kv%%:*}"
+done
+# Each stateful gateway pulls a dedicated datastore box (spec §2) — show it so the plan is honest.
+for kv in NEXUS:$DEPLOY_NEXUS BIFROST:$DEPLOY_BIFROST LITELLM:$DEPLOY_LITELLM \
+          AGENTGATEWAY:$DEPLOY_AGENTGATEWAY KONG:$DEPLOY_KONG TENSORZERO:$DEPLOY_TENSORZERO; do
+  [ "${kv#*:}" = "true" ] && boxes="$boxes ${kv%%:*}-DB"
 done
 echo
 echo "$(c 1 "── deploy plan ──")"
