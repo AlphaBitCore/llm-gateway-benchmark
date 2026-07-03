@@ -78,6 +78,20 @@ if [ "$ip_kind" = "auto" ]; then
 fi
 [ "$ip_kind" = "private" ] && IP_COL=3 || IP_COL=2
 
+# VPC CIDR — written into the inventory and consumed by the datastore role's pg_hba (dedicated DB
+# boxes accept the gateway over the private network) and the mock's IPAddressAllow. RESOLVE it from
+# the ACTUAL VPC of the deployed boxes, not a hardcoded group_vars default: a stack may sit in any
+# VPC (these boxes are 172.33.x, not 10.0.0.0/16), and a wrong CIDR makes pg_hba reject the gateway.
+# The SG is the real 5432 boundary (intra-SG only), so allowing the whole VPC CIDR here is safe.
+# VPC_CIDR env overrides the lookup.
+if [ -z "${VPC_CIDR:-}" ]; then
+  _vpc=$(aws ec2 describe-instances --region "$REGION" \
+    --filters "Name=tag:aws:cloudformation:stack-name,Values=$STACK" "Name=instance-state-name,Values=running" \
+    --query 'Reservations[0].Instances[0].VpcId' --output text 2>/dev/null)
+  [ -n "$_vpc" ] && [ "$_vpc" != "None" ] && VPC_CIDR=$(aws ec2 describe-vpcs --region "$REGION" \
+    --vpc-ids "$_vpc" --query 'Vpcs[0].CidrBlock' --output text 2>/dev/null)
+fi
+
 # --- inventory.ini ---
 {
   # NOTE: 'control' is deliberately NOT here — the control box is the orchestrator, not a
@@ -100,8 +114,12 @@ fi
   echo "ansible_user=ec2-user"
   echo "ansible_ssh_private_key_file=$KEY"
   echo "ansible_ssh_common_args=-o StrictHostKeyChecking=no"
-  # VPC CIDR (the deploy script resolves it) so the mock allows same-subnet gateways.
-  [ -n "${VPC_CIDR:-}" ] && echo "vpc_cidr=$VPC_CIDR"
+  # VPC CIDR (resolved above from the live VPC) — pg_hba on the DB boxes + the mock's IPAddressAllow.
+  if [ -n "${VPC_CIDR:-}" ] && [ "$VPC_CIDR" != "None" ]; then
+    echo "vpc_cidr=$VPC_CIDR"
+  else
+    echo "⚠ could not resolve the VPC CIDR — dedicated-DB pg_hba + mock may reject the gateways. Set VPC_CIDR and re-run." >&2
+  fi
 } > "$INV"
 
 # --- host_targets.env (private IPs — same-subnet, low latency) ---
