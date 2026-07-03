@@ -65,6 +65,18 @@ for gw in $GATEWAY; do
     got="$(int_or "$(pg_count "$gw" "$table")" 0)"
     pct=$(( sent > 0 ? 100 * got / sent : 0 ))
     ok "  $gw: $table = $got rows of $sent sent (${pct}% persisted) — best-effort logging, no durable queue"
+    # agentgateway has NO drop counter/metric: its writer drops a failed batch with only a
+    # journald warn. Count the warns since the service's current invocation (restart.sh
+    # restarted it at run start, so this window ≈ this run) to ATTRIBUTE any shortfall:
+    # 0 warns ⇒ the gap is in-process queue loss (kill/OOM), not DB-write failure.
+    if [ "$gw" = "agentgateway" ]; then
+      warns="$(int_or "$(on agentgateway 'journalctl _SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value agentgateway) 2>/dev/null | grep -c "failed to persist request log batch" || true' 2>/dev/null | tr -dc '0-9')" 0)"
+      if [ "$warns" = 0 ]; then
+        inf "         journal: 0 'failed to persist' warns this run — any shortfall is not DB-write failure"
+      else
+        warn "         journal: $warns 'failed to persist request log batch' warns this run — shortfall includes dropped batches"
+      fi
+    fi
     continue
   fi
 
