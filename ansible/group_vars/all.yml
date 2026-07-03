@@ -14,7 +14,7 @@ extra_ssh_public_keys: >-
 extra_ssh_public_keys_file: "{{ playbook_dir }}/authorized_keys"
 
 # --- Toolchain versions ---
-# (no go_version: all Go binaries ship prebuilt in artifacts/ — nothing compiles on-box)
+# (no go_version: build-box.sh compiles the Go binaries into artifacts/; roles only copy — nothing compiles on-box)
 node_major: "22"            # Portkey gateway
 postgres_major: "16"
 redis_pkg: "redis6"          # AL2023 package name

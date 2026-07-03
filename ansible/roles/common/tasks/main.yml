@@ -65,5 +65,5 @@
     mode: "0644"
   notify: reload systemd
 
-# No Go toolchain: every gateway/mock/loadtest binary ships prebuilt in artifacts/
-# (copied by its role), so nothing compiles on-box.
+# No Go toolchain: build-box.sh compiles every gateway/mock/loadtest binary into artifacts/
+# from pinned source; each role only copies its binary, so nothing compiles on-box.

@@ -1,18 +1,18 @@
 ---
-# Nexus gateway (Go) host-native, from PREBUILT assets (artifacts/linux-amd64/ +
-# cp-ui-dist.zip). Services on this box: ai-gateway(:3050) + hub + control-plane
-# + cp-ui via nginx + PG/Redis/NATS. NO compliance-proxy, NO agent (not needed for bench).
+# Nexus gateway (Go) host-native, from artifacts/ assets that scripts/build-box.sh built from
+# pinned source (artifacts/linux-amd64/ + cp-ui-dist.zip + db-migrate). Services on this box:
+# ai-gateway(:3050) + hub + control-plane + cp-ui via nginx + PG/Redis/NATS. NO compliance-proxy,
+# NO agent (not needed for bench).
 #
-# ASSET-ONLY: nothing is checked out from the nexus source repo. Go binaries + cp-ui
-# come from artifacts/; the Prisma DB tooling ships as the self-contained
-# artifacts/db-migrate asset; the OAuth login helper is vendored as
-# scripts/nexus-auth.sh. The provider is pointed at the mock via the admin API.
-# Binaries are the vectorscan build — see the build recipe.
+# ASSET-ONLY on the control machine: nothing is checked out from the nexus source repo here — the
+# Go binaries + cp-ui + Prisma db-migrate come from artifacts/ (populated by build-box.sh); the
+# OAuth login helper is vendored as scripts/nexus-auth.sh. Provider pointed at the mock via admin API.
+# nexus-ai-gateway is the vectorscan build (build-box links libhs — see scripts/build-box.sh).
 
 - name: Deps — nginx, Node 22 (prisma/seed), libstdc++ (run vectorscan bins), unzip (cp-ui)
   ansible.builtin.dnf:
-    # The Go services + cp-ui are now shipped as prebuilt assets (artifacts/), so the
-    # Vectorscan/cgo build chain is gone. Runtime needs: nginx; Node 22 for prisma
+    # The Go services + cp-ui come prebuilt in artifacts/ (built by build-box.sh), so no
+    # Vectorscan/cgo build chain on this box. Runtime needs: nginx; Node 22 for prisma
     # db:push + seed (AL2023's default node 18 is too old, allowerasing swaps it in);
     # libstdc++ to run the vectorscan-linked Go binaries (libhs is statically linked,
     # so no libhs runtime dep); unzip to unpack the cp-ui dist; git/jq/openssl utils.
