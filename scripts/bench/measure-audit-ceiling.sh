@@ -235,7 +235,14 @@ REPORT="$ARCHIVE/CEILING-REPORT.md"
   awk -F'\t' 'NR>1{printf "| %s | %s | %s | %s | %s | %s→%s→%s | %s | %s | %s |\n",$1,$2,$3,$4,$5,$6,$7,$8,$10,$11,($9==""?"—":$9"s")}' "$RESULTS"
   echo
   ceil="$(awk -F'\t' 'NR>1 && $3=="SUSTAINED"{if($2>m)m=$2}END{print m+0}' "$RESULTS")"
-  echo "**Sustainable audit-on ceiling: ~${ceil} req/s** (highest concurrency where memory stayed flat across rounds)."
+  if [ "${ceil:-0}" -gt 0 ]; then
+    echo "**Sustainable audit-on ceiling: up to concurrency ${ceil}** (highest stage where ok≈100% and memory stayed flat)."
+  else
+    echo "**No benchmark concurrency stage was sustainable with audit on** — even the lowest stage floods the"
+    echo "audit queue (memory climbing and/or requests failing), because agentgateway forwards sub-ms so even"
+    echo "c50 drives tens of thousands of req/s, far above its audit DB drain rate. Every stage either grows the"
+    echo "queue unboundedly (CLIMBING → would OOM given time) or crashes (OOM). See the per-stage table above."
+  fi
   echo
   echo "**Crash points (OOM):**"
   awk -F'\t' 'NR>1 && $3=="OOM"{printf "- concurrency %s → OOM after %ss (persisted %s of %s rows before dying)\n",$2,$9,$10,$11}' "$RESULTS"
