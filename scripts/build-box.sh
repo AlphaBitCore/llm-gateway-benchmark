@@ -69,6 +69,14 @@ LOCK="$ROOT/artifacts/SOURCE.lock"
 aws_() { aws --region "$REGION" "$@"; }
 say() { printf '\033[1;34m»\033[0m %s\n' "$*"; }
 
+# Fast-fail BEFORE spinning a builder: a git@ (private/SSH) repo needs a loaded ssh-agent so -A can
+# forward a key to the builder for the clone. ssh-add -l is non-zero if there's no agent or no keys.
+case "$NEXUS_REPO $MOCK_REPO $LOADTEST_REPO" in
+  *git@*)
+    ssh-add -l >/dev/null 2>&1 || { echo "✗ a git@ repo is set but no ssh-agent key is loaded — the private clone on the builder would fail." >&2
+      echo "  eval \"\$(ssh-agent -s)\"; ssh-add ~/.ssh/id_rsa   # the key with repo access, then re-run" >&2; exit 1; } ;;
+esac
+
 read -r SUBNET SG AMI <<EOF
 $(aws_ ec2 describe-instances \
   --filters "Name=tag:aws:cloudformation:stack-name,Values=$STACK" "Name=instance-state-name,Values=running" \
