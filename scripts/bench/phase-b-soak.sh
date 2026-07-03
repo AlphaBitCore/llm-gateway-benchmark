@@ -40,6 +40,8 @@ render_table(){
 [ "${1:-}" = "--table" ] && { render_table; exit 0; }
 
 . "$BENCH_DIR/lib.sh"
+# bounded, stdin-detached on (see phase-a note)
+on(){ local role="$1"; shift; local h; h="$(inv_pub "$role")"; [ -n "$h" ] || return 1; timeout 45 ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$h" "$@"; }
 
 GW="${GW:-${GATEWAY:-agentgateway}}"
 ROW_LABEL="${ROW_LABEL:-$GW}"
@@ -86,7 +88,7 @@ gw_restart(){ on "$GW" "sudo systemctl restart $GW" >/dev/null 2>&1; sleep 4; }
 # FAULT (spec §1/§2): the minute-15 backend outage, per store kind (lib.sh store_fault): stop PG on
 # <gw>-db · stop ClickHouse on tensorzero-db · rotate kong's file-log · no-op for portkey (none).
 fault_inject(){ note "FAULT: $STORE outage for ${FAULT_DUR}s (minute $((FAULT_AT/60)))"; store_fault "$GW" "$FAULT_DUR"; note "FAULT: recovered"; }
-on_lt(){ timeout 30 ssh "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
+on_lt(){ timeout 30 ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
 
 soak_round(){ # <round> → appends a row to steps + returns the worse-case fields via globals
   local r="$1" dir="$ARCHIVE/v$r"; mkdir -p "$dir"

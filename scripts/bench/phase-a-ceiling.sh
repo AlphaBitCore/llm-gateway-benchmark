@@ -29,6 +29,10 @@ set -uo pipefail
 exec </dev/null
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$BENCH_DIR/lib.sh"                       # on/inv_priv, PORT_/PATH_/MODEL_/AUTH_, AUDIT_TABLE_, PG_*
+# Override lib.sh's `on` with a bounded, stdin-detached ssh: lib.sh's on has NO timeout (right for
+# run.sh's long foreground loads, wrong for our short control calls — a wedged connection would hang
+# the whole run). timeout 45 caps it; -n never reads stdin. store_*/rss/gw_restart all go through this.
+on(){ local role="$1"; shift; local h; h="$(inv_pub "$role")"; [ -n "$h" ] || return 1; timeout 45 ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$h" "$@"; }
 
 GW="${GW:-${GATEWAY:-agentgateway}}"
 # Open-loop arrival-rate ladder (req/s). LiteLLM starts far lower — its GIL ceiling is ~1.1k
@@ -88,7 +92,7 @@ push_profile(){
   scp "${SSH_OPTS[@]}" "$f" "$SSH_USER@$(inv_pub loadtest):/tmp/bench-profile-${PROFILE}.json" >/dev/null 2>&1 \
     || die "could not push profile to loadtest box"
 }
-on_lt(){ timeout 30 ssh "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
+on_lt(){ timeout 30 ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
 
 run_step(){ # <round> <rate> → one row in steps.tsv
   local r="$1" rate="$2" dir="$ARCHIVE/v$r/rate-$rate"; mkdir -p "$dir"
