@@ -99,23 +99,34 @@ UD="$(mktemp)"
 } > "$UD"
 KEYNAMEOPT=(); [ -n "$KEY_NAME" ] && KEYNAMEOPT=(--key-name "$KEY_NAME")   # only if you gave an EC2 key pair
 IDOPT=(-i "${OP_PRIVKEY:-$KEY_FILE}")   # SSH/scp identity: your own key (preferred) or the .pem fallback
-IID="$(aws_ ec2 run-instances \
-  --image-id "$AMI" --instance-type "$TYPE" "${KEYNAMEOPT[@]}" \
-  --subnet-id "$SUBNET" --security-group-ids "$SG" --associate-public-ip-address \
-  --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"VolumeType":"gp3","VolumeSize":60,"DeleteOnTermination":true}}]' \
-  --user-data "file://$UD" \
-  --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$NAME},{Key=Role,Value=builder}]" \
-  --query 'Instances[0].InstanceId' --output text)"
-rm -f "$UD"
-# Terminate ONLY on success (cost discipline). On FAILURE keep the builder so you can SSH in and
-# debug — print how to reach it + how to terminate when done. KEEP_BUILD_BOX=1 always keeps it.
+
+# REUSE an already-running builder (from a prior KEEP/failure) instead of spinning a new one — saves
+# the boot + toolchain reinstall while iterating. Left up on exit; terminate it yourself when done.
+REUSED=0
+IID="$(aws_ ec2 describe-instances --filters "Name=tag:Name,Values=$NAME" "Name=instance-state-name,Values=running" --query 'Reservations[0].Instances[0].InstanceId' --output text 2>/dev/null)"
+if [ -n "$IID" ] && [ "$IID" != "None" ]; then
+  REUSED=1; rm -f "$UD"; say "reusing running builder $IID (toolchain already there; terminate manually when done)"
+else
+  IID="$(aws_ ec2 run-instances \
+    --image-id "$AMI" --instance-type "$TYPE" "${KEYNAMEOPT[@]}" \
+    --subnet-id "$SUBNET" --security-group-ids "$SG" --associate-public-ip-address \
+    --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"VolumeType":"gp3","VolumeSize":60,"DeleteOnTermination":true}}]' \
+    --user-data "file://$UD" \
+    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$NAME},{Key=Role,Value=builder}]" \
+    --query 'Instances[0].InstanceId' --output text)"
+  rm -f "$UD"
+fi
+# Terminate ONLY a freshly-created builder ON SUCCESS (cost discipline). A REUSED one is always left
+# up (you own its lifecycle). On FAILURE keep it + print how to reach/terminate. KEEP_BUILD_BOX=1 keeps.
 teardown() {
   local rc=$?
   local term="aws ec2 terminate-instances --region $REGION --instance-ids $IID"
-  if [ "${KEEP_BUILD_BOX:-0}" = "1" ]; then
-    say "KEEP_BUILD_BOX=1 — leaving builder $IID up. Terminate when done:  $term"
+  if [ "$REUSED" = 1 ]; then
+    say "reused builder $IID left up. Terminate when done:  $term"
+  elif [ "${KEEP_BUILD_BOX:-0}" = "1" ]; then
+    say "KEEP_BUILD_BOX=1 — leaving builder $IID up (reused next run). Terminate when done:  $term"
   elif [ "$rc" -ne 0 ]; then
-    say "build FAILED (rc=$rc) — LEAVING builder $IID up to inspect:"
+    say "build FAILED (rc=$rc) — LEAVING builder $IID up to inspect (reused next run):"
     [ -n "${PUB:-}" ] && say "  ssh ${IDOPT[*]} ec2-user@$PUB       # SSH in (build ran under ~; deps/logs are there)"
     say "  $term      # ← terminate it yourself when done"
   else
@@ -123,8 +134,7 @@ teardown() {
   fi
 }
 trap teardown EXIT
-say "launched $IID — waiting for running + sshd …"
-aws_ ec2 wait instance-running --instance-ids "$IID"
+[ "$REUSED" = 1 ] || { say "launched $IID — waiting for running + sshd …"; aws_ ec2 wait instance-running --instance-ids "$IID"; }
 PUB="$(aws_ ec2 describe-instances --instance-ids "$IID" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
 # -A forwards your ssh-agent so a PRIVATE git@ clone on the builder authenticates with your key
 # (add it first: `ssh-add <key>`). Harmless for public https repos.
@@ -155,7 +165,7 @@ GOV=$(curl -fsSL https://go.dev/VERSION?m=text | head -1)          # latest stab
 curl -fsSL "https://go.dev/dl/${GOV}.linux-amd64.tar.gz" | sudo tar -C /usr/local -xz
 export PATH=/usr/local/go/bin:$HOME/go/bin:$PATH; go version
 
-mkdir -p ~/src ~/out; cd ~/src
+rm -rf ~/src ~/out; mkdir -p ~/src ~/out; cd ~/src   # clean for a re-run on a reused builder
 # Trust git hosts non-interactively; a git@ URL uses the forwarded ssh-agent (see -A above).
 export GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 git clone --depth 1 --branch "$NEXUS_REF"    "$NEXUS_REPO"    nexus    2>/dev/null || git clone --depth 1 "$NEXUS_REPO" nexus
