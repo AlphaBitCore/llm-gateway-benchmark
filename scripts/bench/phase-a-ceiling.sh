@@ -84,7 +84,7 @@ push_profile(){
   scp "${SSH_OPTS[@]}" "$f" "$SSH_USER@$(inv_pub loadtest):/tmp/bench-profile-${PROFILE}.json" >/dev/null 2>&1 \
     || die "could not push profile to loadtest box"
 }
-on_lt(){ ssh "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
+on_lt(){ timeout 30 ssh "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
 
 run_step(){ # <round> <rate> → one row in steps.tsv
   local r="$1" rate="$2" dir="$ARCHIVE/v$r/rate-$rate"; mkdir -p "$dir"
@@ -100,7 +100,7 @@ run_step(){ # <round> <rate> → one row in steps.tsv
   on_lt "nohup /usr/local/bin/loadtest --config /tmp/bench-profile-${PROFILE}.json \
            --target 'http://$GWPRIV:$PORT$PATHQ' --model '$MODEL' --vk '$VK' \
            --header 'X-Bench-Req-Id: {{uuid}}' --stages '@${rate}:${STEP_DUR}s' --out $out \
-           > $out/console.txt 2>&1 &" >/dev/null 2>&1
+           > $out/console.txt 2>&1 < /dev/null &" >/dev/null 2>&1
 
   # sample RSS + host mem until the step elapses OR the 80% host-RSS watchdog fires (spec §1).
   local start now h m; start=$(date +%s)

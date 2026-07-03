@@ -28,7 +28,9 @@ SSH_USER="$(_invvar ansible_user)";              SSH_USER="${SSH_USER:-ec2-user}
 SSH_KEY="$(_invvar ansible_ssh_private_key_file)"
 [ -n "$SSH_KEY" ] || die "ansible_ssh_private_key_file missing from $INVENTORY"
 SSH_KEY="${SSH_KEY/#\~/$HOME}"
-SSH_OPTS=(-i "$SSH_KEY" -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o BatchMode=yes)
+# ControlMaster=no/ControlPath=none: never reuse/wedge a shared master — a remote backgrounded
+# loadtest holding a multiplexed channel open would hang a later ssh on that master indefinitely.
+SSH_OPTS=(-i "$SSH_KEY" -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o BatchMode=yes -o ControlMaster=no -o ControlPath=none)
 
 # on <role> <cmd...>  — run a command on that role's box over SSH
 on() {

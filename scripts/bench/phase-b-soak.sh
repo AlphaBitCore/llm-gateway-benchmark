@@ -83,7 +83,7 @@ gw_restart(){ on "$GW" "sudo systemctl restart $GW" >/dev/null 2>&1; sleep 4; }
 # FAULT (spec §1/§2): the minute-15 backend outage, per store kind (lib.sh store_fault): stop PG on
 # <gw>-db · stop ClickHouse on tensorzero-db · rotate kong's file-log · no-op for portkey (none).
 fault_inject(){ note "FAULT: $STORE outage for ${FAULT_DUR}s (minute $((FAULT_AT/60)))"; store_fault "$GW" "$FAULT_DUR"; note "FAULT: recovered"; }
-on_lt(){ ssh "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
+on_lt(){ timeout 30 ssh "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
 
 soak_round(){ # <round> → appends a row to steps + returns the worse-case fields via globals
   local r="$1" dir="$ARCHIVE/v$r"; mkdir -p "$dir"
@@ -98,7 +98,7 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
   on_lt "nohup /usr/local/bin/loadtest --config /tmp/bench-profile-${PROFILE}.json \
            --target 'http://$GWPRIV:$PORT$PATHQ' --model '$MODEL' --vk '$VK' \
            --header 'X-Bench-Req-Id: {{uuid}}' --stages '@${LOAD}:${DURATION}s' --out $out \
-           > $out/console.txt 2>&1 &" >/dev/null 2>&1
+           > $out/console.txt 2>&1 < /dev/null &" >/dev/null 2>&1
 
   local start now h m; start=$(date +%s)
   while :; do
