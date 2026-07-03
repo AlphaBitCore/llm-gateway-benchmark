@@ -23,6 +23,10 @@
 # this is orchestration around the existing binary, same pattern as measure-audit-ceiling.sh (which
 # this generalizes: all gateways, open-loop, per-process RSS + the three pass criteria).
 set -uo pipefail
+# Detach stdin (→ /dev/null) for the whole run. Launched over ssh with nohup/&, the script's stdin is
+# a pipe sshd holds open; the many `ssh` calls (which forward stdin) would then block reading it and
+# hang the run. /dev/null gives every ssh child an immediate-EOF stdin. (No task here reads stdin.)
+exec </dev/null
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$BENCH_DIR/lib.sh"                       # on/inv_priv, PORT_/PATH_/MODEL_/AUTH_, AUDIT_TABLE_, PG_*
 

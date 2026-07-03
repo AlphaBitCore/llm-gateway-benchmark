@@ -21,6 +21,9 @@
 #   LITELLM_CEILING=1000 GW=litellm scripts/bench/phase-b-soak.sh      # runs at 800 req/s (0.8×)
 # then render the 5-row table any time:  scripts/bench/phase-b-soak.sh --table
 set -uo pipefail
+# Detach stdin (→ /dev/null): launched over ssh with nohup/&, the script's stdin is a pipe sshd
+# holds open, and the many ssh calls would block reading it. /dev/null gives ssh children EOF stdin.
+exec </dev/null
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # --table renders the shared 5-row headline from the accumulated rows — no inventory needed, so
