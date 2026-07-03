@@ -213,6 +213,22 @@ inference rows becoming the bottleneck at that body size (inferred). This is the
 full-inference-row observability at large bodies; no other gateway here ran an equivalent
 observability sink.
 
+**agentgateway (Rust).** Tokio/hyper data plane, no GC; a single static binary in its dedicated
+LLM-gateway (`llm`) mode. Mechanisms below were read from its source (v1.3.1), not inferred. **It ran
+as a BARE PROXY — its request-log database store is DISABLED** (routing + body-parse for token
+accounting + Prometheus metrics only, no persistence). This is not a like-for-like row with the
+audit/logging gateways (nexus/bifrost/kong/tensorzero): it does no durable logging, so its numbers
+are a pure-forwarding ceiling, not the cost of doing observability. **The store was disabled because
+it cannot run at benchmark RPS without crashing:** its request-log writer uses an unbounded
+in-memory queue with no backpressure, no disk spill, and no drop/cap (source: `log_store.rs`, async
+writer, 64-row batches). With the store ON, at c200 (~67–94k req/s) the PG insert rate (a few k
+rows/s) is far below the request rate, the queue grows without limit, and the box OOM-kills in ~30s —
+observed here on c6i.4xlarge (32 GiB): c50/c100 fine, then c200 collapsed 67k→0 RPS, latency to
+100s+, the box unreachable (ping ok, sshd starved), recoverable only by a stop/start. So agentgateway
+here is EITHER a bare proxy (these numbers, 0% persisted) OR, with logging on, unable to stay up
+under load — it cannot do durable audit at these rates. Upstream pooling defaults to unlimited idle
+connections per host (no reconnect churn).
+
 **portkey (Node).** V8/libuv on Hono. In this rig portkey ran under **PM2 cluster mode, one worker
 per vCPU** (all cores) — it was not single-core-bound here. It still caps around ≈1/3–1/2 of
 kong/bifrost, consistent with per-worker JS/JSON + GC overhead and shared-socket accept (hypothesis;
@@ -229,6 +245,7 @@ matching the vendor's published per-instance figures. At saturation requests que
 - Kong — [NGINX/OpenResty event handling for CPU efficiency](https://konghq.com/blog/engineering/nginx-openresty-event-handling-strategy-for-cpu-efficiency) · [AI Gateway](https://developer.konghq.com/ai-gateway/) · [AI Proxy plugin](https://developer.konghq.com/plugins/ai-proxy/) · [AI PII Sanitizer](https://developer.konghq.com/plugins/ai-sanitizer/) · [AI audit log reference](https://developer.konghq.com/ai-gateway/ai-audit-log-reference/) · [http-log plugin](https://developer.konghq.com/plugins/http-log/)
 - Bifrost — [GitHub maximhq/bifrost](https://github.com/maximhq/bifrost) · [benchmarks](https://www.getmaxim.ai/bifrost/resources/benchmarks) · [drop-in LLM proxy 40x faster than litellm](https://www.getmaxim.ai/blog/bifrost-a-drop-in-llm-proxy-40x-faster-than-litellm/) · Go GC tail latency [golang/go#56966](https://github.com/golang/go/issues/56966)
 - TensorZero — [benchmarks](https://www.tensorzero.com/docs/gateway/benchmarks/) · [optimize latency & throughput](https://www.tensorzero.com/docs/deployment/optimize-latency-and-throughput) · [GitHub tensorzero/tensorzero](https://github.com/tensorzero/tensorzero)
+- agentgateway — [GitHub agentgateway/agentgateway](https://github.com/agentgateway/agentgateway) · [docs](https://agentgateway.dev/docs/) · request-log store: `crates/agentgateway/src/telemetry/log_store.rs` (async writer, batch 64, warn-and-drop on failure)
 - Portkey — [GitHub Portkey-AI/gateway](https://github.com/Portkey-AI/gateway) · [README](https://github.com/Portkey-AI/gateway/blob/main/README.md)
 - LiteLLM — [benchmarks](https://docs.litellm.ai/docs/benchmarks) · [production deploy](https://docs.litellm.ai/docs/proxy/prod) · [latency overhead](https://docs.litellm.ai/docs/troubleshoot/latency_overhead) · [GitHub BerriAI/litellm](https://github.com/BerriAI/litellm)
 
@@ -260,6 +277,7 @@ capability lists.
 | **litellm** | litellm proxy | message logging OFF (pure proxy) | none | none | none |
 | **portkey** | portkey proxy | none (no DB, cache off) | none | none | none |
 | **tensorzero** | tensorzero proxy | **observability ON** (full inference rows → ClickHouse) | none | none | ClickHouse |
+| **agentgateway** | llm-mode routing | **OFF — bare proxy** (its request-log DB store is disabled; **enabling it OOM-kills the box at benchmark RPS** — unbounded writer queue, no backpressure/spill/cap, so it cannot do durable logging under load) | none (promptGuard off — default) | none | none |
 
 **nexus is the only gateway with a free content-scan axis to sweep**, so both its rows are shown:
 **hooks-off vs hooks-on**. Use the `hooks-off` row for cross-gateway comparison (it is nexus's
@@ -271,7 +289,10 @@ where it sits relative to the request path. nexus audit is lossless + full-body 
 and off the request path**, so it costs little hot-path latency; bifrost's PG logging and tensorzero's
 ClickHouse observability sit nearer the hot path and cost more there. kong runs best-effort file-log
 (not durable) + request-count rate-limiting and has no content scanning (its scanner is enterprise-
-only — not tested). litellm/portkey are closest to bare. So a `*-on`/observability figure is that
+only — not tested). **agentgateway ran as a bare proxy — its request-log store is disabled because it
+OOM-kills the box at benchmark RPS (unbounded writer, no backpressure/spill)** — so its numbers are a
+pure-forwarding ceiling, NOT the cost of doing audit; treat it like litellm/portkey (closest to bare),
+not like the audit gateways. So a `*-on`/observability figure is that
 gateway's own feature cost; the cross-gateway numbers reflect these architectural choices, not a
 "same work" comparison.
 """
@@ -295,7 +316,8 @@ nexus was benchmarked in a separate session on the same rig and instance type as
   all gateways. Any gateway that persists data drives high disk-write IO under load — nexus
   (audit spill + PG WAL), tensorzero (ClickHouse inference rows), bifrost (PG `logs`), kong (file-log)
   — which is the expected cost of durable logging/observability, not a hardware asymmetry; the volume
-  spec is identical for every box (litellm/portkey persist nothing, so their disk IO is minimal).
+  spec is identical for every box (litellm/portkey persist nothing, and agentgateway ran as a bare
+  proxy with its store disabled, so their disk IO is minimal).
 - **Upstream:** a mock provider returning an OpenAI-format **echo**. It responds instantly and, for
   streaming, emits all token chunks back-to-back with **no inter-token delay**.
 - **Scaling:** every gateway was run across all cores where the product supports it (litellm uvicorn
@@ -313,7 +335,8 @@ nexus was benchmarked in a separate session on the same rig and instance type as
   streaming TTFT values are an artifact of the unpaced mock.
 - **No row is a truly bare proxy across gateways.** Each runs its own real work: nexus = routing +
   virtual-key auth + quota + **asynchronous off-path** audit; bifrost = PG logging; tensorzero =
-  ClickHouse observability; kong = file-log + rate-limiting; litellm/portkey = closest to bare. A
+  ClickHouse observability; kong = file-log + rate-limiting; agentgateway = bare proxy (its request-log
+  store disabled — it OOMs at benchmark RPS with logging on); litellm/portkey = closest to bare. A
   large part of why nexus's hot-path number stays high is that its audit is async/off-path, whereas
   some competitors' logging sits nearer the request path. So cross-gateway throughput reflects these
   **architectural choices**, not a "same work" test; "hooks-off" is nexus's minimal-feature row, not a
