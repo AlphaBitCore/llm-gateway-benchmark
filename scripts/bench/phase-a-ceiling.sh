@@ -114,7 +114,7 @@ run_step(){ # <round> <rate> → one row in steps.tsv
       if [ "$h" -ge "$HOST_RSS_ABORT_PCT" ]; then touch "$abortflag"; on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1; break; fi
       sleep "$SAMPLE_EVERY"
     done ) &
-  local sampler=$!
+  local sampler=$!; disown "$sampler" 2>/dev/null || true
   # FOREGROUND open-loop load — exactly run.sh's pattern (ssh blocks until the load finishes; NOTHING
   # is backgrounded over ssh). timeout = STEP_DUR + slack so a wedge still can't hang forever.
   timeout $((STEP_DUR+90)) ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" \
@@ -127,14 +127,18 @@ run_step(){ # <round> <rate> → one row in steps.tsv
   peak_host="$(awk -F, 'NR>1{if($3+0>m)m=$3+0}END{print m+0}' "$memcsv")"
   [ -f "$abortflag" ] && { aborted=1; note "v$r @${rate}: host mem ≥ ${HOST_RSS_ABORT_PCT}% — WATCHDOG ABORT (unbounded queue)"; }
 
-  # metrics: achieved rps, ok%, p99 from the loadtest summary (single open-loop stage).
-  local completed=0 total=0 rps=0 p99=0 okp=0
-  read -r completed total rps p99 <<<"$(on_lt "python3 -c \"import json,glob
+  # metrics: ok%/rps/p99 from the summary (warmup EXCLUDED — right for latency/throughput).
+  local succ=0 total=0 rps=0 p99=0 okp=0
+  read -r succ total rps p99 <<<"$(on_lt "python3 -c \"import json,glob
 d=json.load(open(sorted(glob.glob('$out/summary-*.json'))[-1])); a=d.get('aggregate',{}); s=(d.get('stages') or [{}])[-1]; t=s.get('total',{}) or {}
 lat=t.get('latency_ms',{}) or {}
 print(a.get('successful',0), a.get('total_turns',0) or 0, int(t.get('throughput_rps',0) or 0), int(lat.get('P99',0) or 0))\" 2>/dev/null")"
-  : "${completed:=0}"; : "${total:=0}"; : "${rps:=0}"; : "${p99:=0}"
-  okp="$(awk "BEGIN{printf \"%.1f\", ($total>0?100*$completed/$total:0)}")"
+  : "${succ:=0}"; : "${total:=0}"; : "${rps:=0}"; : "${p99:=0}"
+  okp="$(awk "BEGIN{printf \"%.1f\", ($total>0?100*$succ/$total:0)}")"
+  # completed for RECONCILIATION = ALL requests the generator ran (jsonl line count, warmup INCLUDED)
+  # — the gateway serves + logs warmup requests too, so counting summary-aggregate (warmup-excluded)
+  # made persisted/completed read 2.7 on the smoke. Same source measure-audit-ceiling used ('sent').
+  local completed; completed="$(on_lt "cat $out/results-*.jsonl 2>/dev/null | wc -l" | tr -dc '0-9')"; : "${completed:=0}"
 
   # reconcile: let the async writer drain, then count durable rows vs completed (spec §1 criterion 3).
   local persisted ratio; sleep "$SETTLE"

@@ -109,7 +109,7 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
       echo "$now,$m,$h" >> "$memcsv"
       sleep "$SAMPLE_EVERY"
     done ) &
-  local sampler=$!
+  local sampler=$!; disown "$sampler" 2>/dev/null || true
   # FOREGROUND soak load (run.sh pattern; ssh blocks for the full DURATION). timeout = DURATION + slack.
   timeout $((DURATION+120)) ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" \
     "sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out && /usr/local/bin/loadtest \
@@ -120,11 +120,14 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
   end="$(awk -F, 'END{print $2}' "$memcsv")"; : "${end:=$base}"
   peak_host="$(awk -F, 'NR>1{if($3+0>m)m=$3+0}END{print m+0}' "$memcsv")"
 
-  local completed=0 total=0 p99=0
-  read -r completed total p99 <<<"$(on_lt "python3 -c \"import json,glob
+  local succ=0 total=0 p99=0
+  read -r succ total p99 <<<"$(on_lt "python3 -c \"import json,glob
 d=json.load(open(sorted(glob.glob('$out/summary-*.json'))[-1])); a=d.get('aggregate',{}); s=(d.get('stages') or [{}])[-1]; t=s.get('total',{}) or {}
 print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms',{}) or {}).get('P99',0) or 0))\" 2>/dev/null")"
-  : "${completed:=0}"; : "${p99:=0}"
+  : "${succ:=0}"; : "${p99:=0}"
+  # completed for reconciliation = ALL requests run (jsonl count, warmup included) — the gateway
+  # logs warmup requests too; summary-aggregate excludes warmup and skews Lost. (See phase-a note.)
+  local completed; completed="$(on_lt "cat $out/results-*.jsonl 2>/dev/null | wc -l" | tr -dc '0-9')"; : "${completed:=0}"
 
   note "v$r reconciling — settle ${SETTLE}s for the writer to drain + spill to re-ingest"
   sleep "$SETTLE"
