@@ -225,6 +225,24 @@ else VK="${AUTH#Bearer }"; fi
 note "store: $GW → $STORE$( store_needs_db "$GW" && echo " on ${GW}-db" )"
 # Pre-flight gate — the EXISTING suite's health.sh (gateway up + actually routing to the mock).
 GATEWAY="$GW" bash "$BENCH_DIR/health.sh" || die "health gate failed — $GW is not routing to the mock"
+
+# CONFIG GATE — after every `gateway.sh up`, prove the intended config actually took effect before
+# measuring. Fail-fast (die): a number measured on the wrong config is worse than no number.
+if [ "$STORE" = pg ]; then
+  sb="$(on "${GW}-db" "sudo -u postgres psql -tAc 'SHOW shared_buffers'" 2>/dev/null | tr -d '[:space:]')"
+  la="$(on "${GW}-db" "sudo -u postgres psql -tAc 'SHOW listen_addresses'" 2>/dev/null | tr -d '[:space:]')"
+  note "config gate: ${GW}-db shared_buffers=$sb listen_addresses=$la"
+  [ "$sb" = "8GB" ] || die "config gate FAILED: ${GW}-db shared_buffers='$sb' (want 8GB) — db box not (re)provisioned with the dedicated tuning"
+  case "$la" in '*'*) : ;; *) die "config gate FAILED: ${GW}-db listen_addresses='$la' (want *)";; esac
+  # the gateway must actually point at ITS dedicated db box (private IP in its config/env)
+  case "$GW" in
+    nexus)        on nexus        "sudo grep -q \"@$DBPRIV:5432\" /etc/nexus/nexus.env"            || die "config gate FAILED: nexus DATABASE_URL not pointing at nexus-db ($DBPRIV)";;
+    bifrost)      on bifrost      "grep -q \"$DBPRIV\" /opt/bifrost/data/config.json"              || die "config gate FAILED: bifrost config.json not pointing at bifrost-db ($DBPRIV)";;
+    agentgateway) on agentgateway "sudo grep -rq \"$DBPRIV\" /etc/agentgateway/ 2>/dev/null"       || die "config gate FAILED: agentgateway config not pointing at agentgateway-db ($DBPRIV)";;
+    litellm)      on litellm      "sudo grep -q \"$DBPRIV\" /etc/litellm/config.yaml"              || die "config gate FAILED: litellm config not pointing at litellm-db ($DBPRIV)";;
+  esac
+  note "config gate: $GW → $DBPRIV wiring verified ✓"
+fi
 push_profile
 
 for r in $(seq 1 "$ROUNDS"); do for rate in $RATES; do run_step "$r" "$rate"; done; done
