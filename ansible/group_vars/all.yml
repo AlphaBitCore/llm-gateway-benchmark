@@ -229,5 +229,13 @@ litellm_spend_logs: true
 # proxy API itself is unaffected (it stays header-routed, no key). Local rig only; not a secret.
 portkey_admin_token: "benchpass"
 
+# agentgateway — third-party static musl binary from the official GitHub release. Downloaded at
+# provision (pinned tag + sha256), NOT committed — same as every other third-party gateway
+# (bifrost npx / kong pkg / portkey npm / litellm pip / tensorzero cargo). The sha256 below is the
+# v1.3.1 linux-amd64 asset, verified byte-identical to the binary the rig ran previously.
+agentgateway_version: "v1.3.1"
+agentgateway_url: "https://github.com/agentgateway/agentgateway/releases/download/{{ agentgateway_version }}/agentgateway-linux-amd64"
+agentgateway_sha256: "71531a8ccda1f09d258b46e92643a730a01366fb436e15062e99672e84cd907f"
+
 # --- VPC CIDR (mock systemd IPAddressAllow must include this for multi-box reach) ---
 vpc_cidr: "10.0.0.0/16"

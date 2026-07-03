@@ -8,10 +8,10 @@
 # the gateway boxes (c6i.4xlarge, Ice Lake / AVX512VBMI), collect artifacts, write SOURCE.lock, and
 # terminate. "编完即删".
 #
-#   nexus-gateway       → nexus-ai-gateway (vectorscan), nexus-control-plane, nexus-hub
+#   nexus-gateway       → nexus-ai-gateway (vectorscan), nexus-control-plane, nexus-hub,
+#                         cp-ui-dist.zip (control-plane UI, Vite), db-migrate (Prisma schema+seed)
 #   nexus-mock-provider → nexus-mock-provider   ·   nexus-loadtest → loadtest
-# NOT built here: agentgateway (Rust upstream — pin its release per spec §4.2) and cp-ui-dist.zip /
-# db-migrate (nexus web/DB assets — still shipped committed).
+# NOT built here: agentgateway (Rust upstream — the agentgateway role get_url's the pinned release).
 #
 # ── libhs (Vectorscan): build ONCE, then reuse ────────────────────────────────────────────────
 # The nexus scanner links libhs STATICALLY, built FAT_RUNTIME=OFF (a distro package is FAT_RUNTIME=ON
@@ -100,9 +100,10 @@ say "building on $IID (nexus=$NEXUS_REF mock=$MOCK_REF loadtest=$LOADTEST_REF; l
 set -euxo pipefail
 export HOME=/home/ec2-user; cd "$HOME"
 
-# ── toolchain. Go always; the libhs build-chain (cmake/ragel/…) ONLY when compiling libhs. ──────
+# ── toolchain. Go + Node (cp-ui Vite build) always; the libhs build-chain ONLY when compiling libhs. ──
 sudo dnf -y groupinstall "Development Tools"
-sudo dnf -y install git curl tar which
+sudo dnf -y install git curl tar which zip
+sudo dnf -y install --allowerasing nodejs22 nodejs22-npm    # Node 20+ for the control-plane-ui build
 GOV=$(curl -fsSL https://go.dev/VERSION?m=text | head -1)          # latest stable (go.work needs 1.25+)
 curl -fsSL "https://go.dev/dl/${GOV}.linux-amd64.tar.gz" | sudo tar -C /usr/local -xz
 export PATH=/usr/local/go/bin:$HOME/go/bin:$PATH; go version
@@ -149,6 +150,13 @@ cp dist/bin/control-plane/control-plane  ~/out/nexus-control-plane
 n=$(strings ~/out/nexus-ai-gateway | grep -c hs_alloc_scratch); [ "$n" -gt 0 ] || { echo "FATAL: nexus-ai-gateway has NO vectorscan symbols (n=$n)"; exit 3; }
 echo "vectorscan OK: hs_alloc_scratch symbols=$n"
 
+# ── cp-ui (control-plane UI, Vite → dist/) + db-migrate tooling — nexus web/DB assets, same repo ──
+# npm ci at the workspace root, then the repo's Vite build; zip dist/ (top-level dist/, matching what
+# the nexus role unarchives). db-migrate is pure source (Prisma schema + seed) → copied verbatim.
+( cd ~/src/nexus && npm ci && make control-plane-ui-build \
+  && ( cd packages/control-plane-ui && zip -rq ~/out/cp-ui-dist.zip dist ) )
+cp -r ~/src/nexus/tools/db-migrate ~/out/db-migrate
+
 # stash libhs.a + headers so the caller can cache them; write the provenance manifest
 mkdir -p ~/out/vectorscan; cp "$LIBHS_A" ~/out/vectorscan/libhs.a; cp -r "${HS_ROOT}/include" ~/out/vectorscan/
 cat > ~/out/SOURCE.lock <<LOCK
@@ -170,6 +178,10 @@ for b in nexus-ai-gateway nexus-control-plane nexus-hub nexus-mock-provider load
   scp -i "$KEY_FILE" -o StrictHostKeyChecking=no ec2-user@"$PUB":"~/out/$b" "$ART/"
 done
 scp -i "$KEY_FILE" -o StrictHostKeyChecking=no ec2-user@"$PUB":'~/out/SOURCE.lock' "$LOCK"
+# cp-ui-dist.zip + db-migrate (nexus web/DB assets, from source) → artifacts/ (gitignored, like the bins).
+rm -rf "$ROOT/artifacts/db-migrate"
+scp -i "$KEY_FILE" -o StrictHostKeyChecking=no    ec2-user@"$PUB":'~/out/cp-ui-dist.zip' "$ROOT/artifacts/cp-ui-dist.zip"
+scp -i "$KEY_FILE" -o StrictHostKeyChecking=no -r ec2-user@"$PUB":'~/out/db-migrate'     "$ROOT/artifacts/db-migrate"
 # Cache libhs.a + headers for next time (so future builds skip the vectorscan compile).
 if [ "$HAVE_LIBHS" != 1 ]; then
   scp -i "$KEY_FILE" -o StrictHostKeyChecking=no -r ec2-user@"$PUB":'~/out/vectorscan/.' "$VSART/"

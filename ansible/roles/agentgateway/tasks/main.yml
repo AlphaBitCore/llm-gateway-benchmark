@@ -1,8 +1,8 @@
 ---
 # agentgateway (agentgateway.dev) — Rust "agentic AI" gateway, run in its dedicated
-# LLM-gateway mode (`llm:` config block). Single STATIC musl binary from the official
-# GitHub release (v1.3.1), shipped prebuilt in artifacts/ per the repo's prebuilt-
-# artifacts rule — nothing compiles on-box.
+# LLM-gateway mode (`llm:` config block). Single STATIC musl binary DOWNLOADED at provision
+# from the official GitHub release (pinned tag + sha256 in group_vars) — not committed, same as
+# every other third-party gateway. Nothing compiles on-box.
 #
 # POSTURE — default LLM-gateway config with the request-log DB store ENABLED (audit-on):
 #   ON: request/response body parsing + token accounting + per-request stdout access log +
@@ -44,12 +44,15 @@
     create_home: false
     shell: /sbin/nologin
 
-- name: Install prebuilt agentgateway binary (from artifacts/)
-  ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../artifacts/linux-amd64/agentgateway"
+- name: Install agentgateway binary (official release {{ agentgateway_version }}, pinned + checksummed)
+  ansible.builtin.get_url:
+    url: "{{ agentgateway_url }}"
     dest: /usr/local/bin/agentgateway
+    checksum: "sha256:{{ agentgateway_sha256 }}"
     mode: "0755"
     owner: root
+  # get_url is idempotent via the checksum (re-downloads only if the file's sha256 differs), so no
+  # committed binary needed — the pin + sha256 make it reproducible. Matches the other third-party gws.
     group: root
   # Restart on a binary change too, or a refreshed artifact leaves the old process running.
   notify: restart agentgateway
