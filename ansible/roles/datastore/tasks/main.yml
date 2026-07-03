@@ -62,7 +62,9 @@
           # so the gateway box reaches it over the private network (spec §2). SG bounds access.
           listen_addresses = '{{ pg_listen_addresses | default("localhost") }}'
           max_connections = 600
-          shared_buffers = 1GB
+          # 1GB co-located (leave RAM for the gateway); a DEDICATED *-db box gets 8GB from its
+          # site.yml play — uniformly for every DB-backed gateway (spec §2: identical PG config).
+          shared_buffers = {{ pg_shared_buffers | default('1GB') }}
           synchronous_commit = off
           fsync = off
           full_page_writes = off

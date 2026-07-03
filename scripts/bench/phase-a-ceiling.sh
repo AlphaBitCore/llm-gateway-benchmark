@@ -13,7 +13,9 @@
 #   3. complete         — records persisted == requests completed (post-step reconciliation)
 # The highest passing step is the GOVERNED CEILING. The first failing step's mode is recorded:
 # memory-growth / latency-runaway / record-loss — the column where architectures diverge.
-# A host-RSS watchdog aborts a step at 80% (never ride an unbounded queue to OOM).
+# We RIDE TO THE LIMIT: no early abort. An OOM (host mem ≥97% or the box going ssh-dead) is recorded
+# honestly (verdict OOM + time-to-OOM), the box is auto-recovered (EC2 stop/start — ported from
+# measure-audit-ceiling.sh), and the run continues to the next step.
 #
 # RUN ON THE CONTROL BOX (reaches every box + the loadtest box via the inventory):
 #   GW=agentgateway nohup scripts/bench/phase-a-ceiling.sh > ~/phaseA-agentgateway.log 2>&1 &
@@ -49,7 +51,8 @@ SAMPLE_EVERY="${SAMPLE_EVERY:-5}"           # RSS/host sampling interval (s) —
 SLO_P99_MS="${SLO_P99_MS:-2000}"            # latency SLO (spec §1)
 SLOPE_TOL_MB_MIN="${SLOPE_TOL_MB_MIN:-50}"  # |RSS slope| at/above this MB/min = NOT bounded ("≈0")
 COMPLETE_TOL="${COMPLETE_TOL:-0.999}"       # persisted/completed at/above this = complete
-HOST_RSS_ABORT_PCT="${HOST_RSS_ABORT_PCT:-80}"   # host-memory watchdog: abort the step (spec §1)
+OOM_PCT="${OOM_PCT:-97}"                    # host mem% at/above = OOM-imminent (measure-audit semantics);
+                                            # we RIDE TO THE LIMIT — no early abort; OOM is recorded honestly
 SETTLE="${SETTLE:-${AUDIT_SETTLE_SECONDS:-120}}"  # let the async writer drain before reconciling
 ARCHIVE="${ARCHIVE:-$HOME/results-archive-${GW}-phaseA-$(date +%m%d)}"
 
@@ -93,6 +96,26 @@ push_profile(){
     || die "could not push profile to loadtest box"
 }
 on_lt(){ timeout 30 ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
+gw_reachable(){ on "$GW" true >/dev/null 2>&1; }
+
+# OOM auto-recovery — PORTED FROM measure-audit-ceiling.sh: the box hangs (ssh dead) but the EC2
+# instance is alive; stop/start clears RAM. Control box role has ec2:Start/StopInstances; private IP
+# is stable across stop/start. The dedicated DB box is untouched — rows that landed before the crash
+# remain countable (better forensics than the old co-located topology).
+[ -f "$ROOT/deploy.env" ] && . "$ROOT/deploy.env"; AWSR=(--region "${REGION:-us-east-1}")
+recover_box(){
+  local id; id="$(aws "${AWSR[@]}" ec2 describe-instances --filters "Name=tag:Role,Values=$GW" "Name=instance-state-name,Values=running,stopping,stopped" --query 'Reservations[].Instances[].InstanceId' --output text 2>/dev/null | awk '{print $1}')"
+  [ -n "$id" ] || { note "recover: could not find $GW instance id — cannot auto-recover"; return 1; }
+  note "recover: stop/start $id to clear the OOM…"
+  aws "${AWSR[@]}" ec2 stop-instances  --instance-ids "$id" --force >/dev/null 2>&1
+  aws "${AWSR[@]}" ec2 wait instance-stopped --instance-ids "$id" 2>/dev/null
+  aws "${AWSR[@]}" ec2 start-instances --instance-ids "$id" >/dev/null 2>&1
+  aws "${AWSR[@]}" ec2 wait instance-running --instance-ids "$id" 2>/dev/null
+  for _ in $(seq 1 30); do gw_reachable && break; sleep 6; done
+  on "$GW" "sudo systemctl is-active $GW >/dev/null || sudo systemctl start $GW" >/dev/null 2>&1
+  sleep 5
+  note "recover: $GW back up"
+}
 
 run_step(){ # <round> <rate> → one row in steps.tsv
   local r="$1" rate="$2" dir="$ARCHIVE/v$r/rate-$rate"; mkdir -p "$dir"
@@ -105,16 +128,22 @@ run_step(){ # <round> <rate> → one row in steps.tsv
   base="$(rss_mb)"; : "${base:=0}"; end="$base"
   echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
 
-  local out="/var/log/perf-bench/phaseA-v$r-$rate/$GW" abortflag="$dir/.abort"; rm -f "$abortflag"
-  # Background LOCAL sampler (rss_mb/host_mem_pct are quick FOREGROUND ssh calls — the fix vs the old
-  # version that backgrounded loadtest OVER ssh and hung). Writes rss.csv; on the 80% host-mem
-  # watchdog it kills the load + flags an abort. `local` isn't valid in a subshell — plain vars here.
-  ( ss=$(date +%s)
+  local out="/var/log/perf-bench/phaseA-v$r-$rate/$GW" oomflag="$dir/.oom"; rm -f "$oomflag"
+  # Background LOCAL sampler (quick foreground ssh per tick — never backgrounded over ssh). RIDES TO
+  # THE LIMIT: no early abort. OOM = mem ≥ OOM_PCT, or the box going unreachable 3 ticks in a row
+  # (ssh dead — measure-audit's signal); either writes time-to-OOM to oomflag + stops the generator.
+  ( ss=$(date +%s); fails=0
     while :; do
       now=$(date +%s); [ $((now-ss)) -ge "$STEP_DUR" ] && break
-      m="$(rss_mb)"; : "${m:=0}"; h="$(host_mem_pct)"; : "${h:=0}"
+      m="$(rss_mb)"
+      if [ -z "$m" ]; then
+        fails=$((fails+1))
+        if [ "$fails" -ge 3 ]; then echo $((now-ss)) > "$oomflag"; on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1; break; fi
+        sleep "$SAMPLE_EVERY"; continue
+      fi
+      fails=0; h="$(host_mem_pct)"; : "${h:=0}"
       echo "$now,$m,$h" >> "$memcsv"
-      if [ "$h" -ge "$HOST_RSS_ABORT_PCT" ]; then touch "$abortflag"; on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1; break; fi
+      if [ "$h" -ge "$OOM_PCT" ]; then echo $((now-ss)) > "$oomflag"; on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1; break; fi
       sleep "$SAMPLE_EVERY"
     done ) 2>/dev/null &
   local sampler=$!; disown "$sampler" 2>/dev/null || true
@@ -128,7 +157,12 @@ run_step(){ # <round> <rate> → one row in steps.tsv
   { pkill -P "$sampler"; kill "$sampler"; wait "$sampler"; } 2>/dev/null   # children first, then reap quietly (suppresses the "Terminated" notice; wait is instant once children are dead)
   end="$(awk -F, 'END{print $2}' "$memcsv")"; : "${end:=$base}"
   peak_host="$(awk -F, 'NR>1{if($3+0>m)m=$3+0}END{print m+0}' "$memcsv")"
-  [ -f "$abortflag" ] && { aborted=1; note "v$r @${rate}: host mem ≥ ${HOST_RSS_ABORT_PCT}% — WATCHDOG ABORT (unbounded queue)"; }
+  local t_oom=""
+  if [ -f "$oomflag" ] || ! gw_reachable; then
+    aborted=1; t_oom="$(cat "$oomflag" 2>/dev/null || echo '?')"
+    note "v$r @${rate}: OOM after ${t_oom}s (host mem ≥ ${OOM_PCT}% / box unreachable) — recording honestly + auto-recovering"
+    recover_box || note "recover FAILED — later steps may run against a dead box"
+  fi
 
   # metrics: ok%/rps/p99 from the summary (warmup EXCLUDED — right for latency/throughput).
   local succ=0 total=0 rps=0 p99=0 okp=0
@@ -164,7 +198,8 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int(t.get('throughput_
   lat_ok=$(awk "BEGIN{print ($aborted==0 && $p99>0 && $p99 < $SLO_P99_MS)?1:0}")
   # 'none' store (portkey) has no records to reconcile → completeness is N/A, don't fail on it.
   if [ "$STORE" = none ]; then comp_ok=1; else comp_ok=$(awk "BEGIN{print ($aborted==0 && $ratio >= $COMPLETE_TOL)?1:0}"); fi
-  if [ "$mem_ok" = 1 ] && [ "$lat_ok" = 1 ] && [ "$comp_ok" = 1 ]; then verdict=PASS; fail="-"
+  if [ "$aborted" = 1 ]; then verdict=OOM; fail="OOM@${t_oom}s"
+  elif [ "$mem_ok" = 1 ] && [ "$lat_ok" = 1 ] && [ "$comp_ok" = 1 ]; then verdict=PASS; fail="-"
   else
     verdict=FAIL
     if   [ "$mem_ok" != 1 ]; then fail="memory-growth"
@@ -176,8 +211,6 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int(t.get('throughput_
     "v$r" "$rate" "$verdict" "$fail" "$rps" "$okp" "$p99" "$base" "$end" "$slope" "$completed" "$persisted" "$ratio" "$peak_host" >> "$RESULTS"
   note "v$r @${rate}: $verdict${fail:+ ($fail)}  rps=$rps ok=${okp}% p99=${p99}ms rss ${base}→${end}MB slope=${slope}MB/min persisted=$persisted/$completed (${ratio}) hostmem_peak=${peak_host}%"
 
-  # If it OOM-aborted, restart the gateway so the next step starts clean (dedicated DB box survives).
-  [ "$aborted" = 1 ] && gw_restart
 }
 
 # ---- main ------------------------------------------------------------------------------------
@@ -203,7 +236,8 @@ REPORT="$ARCHIVE/PHASE-A-REPORT.md"
   echo
   echo "Open-loop arrival-rate steps, ${STEP_DUR}s each, profile \`$PROFILE\`, $ROUNDS rounds. Persistence ON."
   echo "A step PASSES only if all three hold: RSS slope ≈ 0 over the final ${SLOPE_WINDOW}s (|slope| < ${SLOPE_TOL_MB_MIN} MB/min),"
-  echo "p99 < ${SLO_P99_MS}ms, and persisted/completed ≥ ${COMPLETE_TOL}. Host-memory watchdog aborts a step at ${HOST_RSS_ABORT_PCT}%."
+  echo "p99 < ${SLO_P99_MS}ms, and persisted/completed ≥ ${COMPLETE_TOL}. No early abort: an OOM (mem ≥ ${OOM_PCT}% /"
+  echo "box unreachable) is recorded as verdict OOM with its time-to-OOM, the box auto-recovered (EC2 stop/start), and the run continues."
   echo
   echo "| round | rate req/s | verdict | fail mode | achieved rps | ok% | p99 ms | RSS base→end MB | slope MB/min | persisted/completed | host mem peak |"
   echo "|---|--:|---|---|--:|--:|--:|--:|--:|--:|--:|"
@@ -217,7 +251,10 @@ REPORT="$ARCHIVE/PHASE-A-REPORT.md"
   fi
   echo
   echo "**First failing step (per round):**"
-  awk -F'\t' 'NR>1 && $3=="FAIL" && !seen[$1]++ {printf "- %s: @%s req/s → %s\n",$1,$2,$4}' "$RESULTS"
+  awk -F'\t' 'NR>1 && ($3=="FAIL"||$3=="OOM") && !seen[$1]++ {printf "- %s: @%s req/s → %s\n",$1,$2,$4}' "$RESULTS"
+  echo
+  echo "**Crash points (OOM — recorded honestly, box auto-recovered):**"
+  awk -F'\t' 'NR>1 && $3=="OOM"{printf "- %s @%s req/s → %s (persisted %s of %s before dying)\n",$1,$2,$4,$12,$11}' "$RESULTS"
 } > "$REPORT"
 note "=== DONE — report: $REPORT ==="
 cat "$REPORT"

@@ -53,6 +53,7 @@ SAMPLE_EVERY="${SAMPLE_EVERY:-5}"
 SLOPE_WINDOW="${SLOPE_WINDOW:-180}"
 SLOPE_TOL_MB_MIN="${SLOPE_TOL_MB_MIN:-50}"
 SLO_P99_MS="${SLO_P99_MS:-2000}"
+OOM_PCT="${OOM_PCT:-97}"                     # ride to the limit; OOM recorded honestly + auto-recovered
 SETTLE="${SETTLE:-${AUDIT_SETTLE_SECONDS:-120}}"   # drain the writer + re-ingest spill before counting
 ROUNDS="${ROUNDS:-2}"                         # n=2 (report keeps the worse row; >10% disagreement → 3rd)
 # Load: 5k common, or 80% of LiteLLM's Phase A ceiling.
@@ -89,6 +90,21 @@ gw_restart(){ on "$GW" "sudo systemctl restart $GW" >/dev/null 2>&1; sleep 4; }
 # <gw>-db · stop ClickHouse on tensorzero-db · rotate kong's file-log · no-op for portkey (none).
 fault_inject(){ note "FAULT: $STORE outage for ${FAULT_DUR}s (minute $((FAULT_AT/60)))"; store_fault "$GW" "$FAULT_DUR"; note "FAULT: recovered"; }
 on_lt(){ timeout 30 ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
+gw_reachable(){ on "$GW" true >/dev/null 2>&1; }
+# OOM auto-recovery — ported from measure-audit-ceiling.sh (see phase-a note).
+[ -f "$ROOT/deploy.env" ] && . "$ROOT/deploy.env"; AWSR=(--region "${REGION:-us-east-1}")
+recover_box(){
+  local id; id="$(aws "${AWSR[@]}" ec2 describe-instances --filters "Name=tag:Role,Values=$GW" "Name=instance-state-name,Values=running,stopping,stopped" --query 'Reservations[].Instances[].InstanceId' --output text 2>/dev/null | awk '{print $1}')"
+  [ -n "$id" ] || { note "recover: no instance id for $GW"; return 1; }
+  note "recover: stop/start $id to clear the OOM…"
+  aws "${AWSR[@]}" ec2 stop-instances --instance-ids "$id" --force >/dev/null 2>&1
+  aws "${AWSR[@]}" ec2 wait instance-stopped --instance-ids "$id" 2>/dev/null
+  aws "${AWSR[@]}" ec2 start-instances --instance-ids "$id" >/dev/null 2>&1
+  aws "${AWSR[@]}" ec2 wait instance-running --instance-ids "$id" 2>/dev/null
+  for _ in $(seq 1 30); do gw_reachable && break; sleep 6; done
+  on "$GW" "sudo systemctl is-active $GW >/dev/null || sudo systemctl start $GW" >/dev/null 2>&1
+  sleep 5; note "recover: $GW back up"
+}
 
 soak_round(){ # <round> → appends a row to steps + returns the worse-case fields via globals
   local r="$1" dir="$ARCHIVE/v$r"; mkdir -p "$dir"
@@ -100,15 +116,22 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
   base="$(rss_mb)"; : "${base:=0}"; end="$base"
   echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
 
-  local out="/var/log/perf-bench/phaseB-v$r-$ROW_LABEL/$GW"
-  # Background LOCAL sampler (foreground ssh per tick; NOT backgrounded over ssh). It also fires the
-  # minute-15 fault. `local` isn't valid in a subshell — plain vars. FAULT_AT/FAULT_DUR/etc are visible.
-  ( ss=$(date +%s); faulted=0
+  local out="/var/log/perf-bench/phaseB-v$r-$ROW_LABEL/$GW" oomflag="$dir/.oom"; rm -f "$oomflag"
+  # Background LOCAL sampler (foreground ssh per tick). Fires the minute-15 fault; detects OOM
+  # (mem ≥ OOM_PCT or box unreachable ×3) → records time-to-OOM + stops the generator. No early abort.
+  ( ss=$(date +%s); faulted=0; fails=0
     while :; do
       now=$(date +%s); el=$((now-ss)); [ "$el" -ge "$DURATION" ] && break
       if [ "$faulted" = 0 ] && [ "$el" -ge "$FAULT_AT" ]; then fault_inject; faulted=1; fi
-      m="$(rss_mb)"; : "${m:=0}"; h="$(host_mem_pct)"; : "${h:=0}"
+      m="$(rss_mb)"
+      if [ -z "$m" ]; then
+        fails=$((fails+1))
+        if [ "$fails" -ge 3 ]; then echo "$el" > "$oomflag"; on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1; break; fi
+        sleep "$SAMPLE_EVERY"; continue
+      fi
+      fails=0; h="$(host_mem_pct)"; : "${h:=0}"
       echo "$now,$m,$h" >> "$memcsv"
+      if [ "$h" -ge "$OOM_PCT" ]; then echo "$el" > "$oomflag"; on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1; break; fi
       sleep "$SAMPLE_EVERY"
     done ) 2>/dev/null &
   local sampler=$!; disown "$sampler" 2>/dev/null || true
@@ -142,8 +165,13 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms
     if(c<3){print 0; exit} sx=sy=sxx=sxy=0; for(i=0;i<c;i++){sx+=x[i];sy+=yy[i];sxx+=x[i]*x[i];sxy+=x[i]*yy[i]}
     d=c*sxx-sx*sx; if(d==0){print 0; exit} printf "%.2f", (c*sxy-sx*sy)/d*60 }' "$memcsv")"; : "${slope:=0}"
 
-  local survived membound
-  survived=$([ "$peak_host" -lt 97 ] && echo yes || echo no)      # box didn't OOM
+  local survived membound t_oom=""
+  if [ -f "$oomflag" ] || ! gw_reachable; then
+    t_oom="$(cat "$oomflag" 2>/dev/null || echo '?')"
+    note "v$r: OOM after ${t_oom}s — recorded honestly; auto-recovering"
+    recover_box || note "recover FAILED"
+    survived="no (OOM@${t_oom}s)"
+  else survived=$([ "$peak_host" -lt "$OOM_PCT" ] && echo yes || echo no); fi
   membound=$(awk -v s="$slope" -v t="$SLOPE_TOL_MB_MIN" 'BEGIN{g=(s>0?s:0); print (g<t)?"yes":"no"}')
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "v$r" "$LOAD" "$survived" "$membound" "$p99" "$completed" "$persisted" "$lost" "$slope" >> "$ARCHIVE/rounds.tsv"
