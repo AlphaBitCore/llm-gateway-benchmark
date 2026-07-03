@@ -19,6 +19,12 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_env
 
+# Nexus's config/audit PG moved to the dedicated nexus-db box (spec §2), so the on-box psql calls
+# below must target it over the private network, NOT localhost (nothing listens on the nexus box's
+# 5432 anymore → "Connection refused"). Resolve nexus-db's private IP from the inventory; fall back
+# to localhost for a legacy co-located rig. nexus reaches nexus-db over the /16 (pg_hba allows it).
+PGHOST="$(inv_priv nexus-db 2>/dev/null)"; : "${PGHOST:=localhost}"
+
 # Probe nexus with PII content and confirm it comes back masked. Healthy gateways
 # return [REDACTED_*]; a broken (FAT_RUNTIME=ON) binary passes the raw PII through.
 verify_nexus_scan() {
@@ -54,7 +60,7 @@ setup_nexus_hooks() {
   local want="$1"   # off|on
   local enabled; [ "$want" = "on" ] && enabled="true" || enabled="false"
   inf "nexus hooks → $want (HookConfig.enabled=$enabled for the 5 built-in hooks)"
-  on nexus "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -v ON_ERROR_STOP=1 \
+  on nexus "PGPASSWORD='$PG_PASSWORD' psql -h $PGHOST -U '$PG_USER' -d '$PG_DB' -v ON_ERROR_STOP=1 \
     -c \"UPDATE \\\"HookConfig\\\" SET enabled=$enabled WHERE name IN ($NEXUS_HOOKS_SQL_IN);\" \
     -tAc \"SELECT count(*) FILTER (WHERE enabled), count(*) FROM \\\"HookConfig\\\" WHERE name IN ($NEXUS_HOOKS_SQL_IN);\""
   inf "  restart hub → cp → gw to reload HookConfig"
@@ -78,7 +84,7 @@ setup_nexus_bodies() {
   # SQL via stdin to `psql -f -` (the jsonb value has double quotes; piping it avoids
   # the remote shell mangling them). maxInlineBodyBytes 262144 = the 256 KiB default.
   printf '%s\n' "INSERT INTO system_metadata (key, value, updated_at) VALUES ('payload_capture.config', '{\"storeRequestBody\":$b,\"storeResponseBody\":$b,\"maxInlineBodyBytes\":262144}'::jsonb, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();" \
-    | ssh "${SSH_OPTS[@]}" "$SSH_USER@$host" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -v ON_ERROR_STOP=1 -f -" \
+    | ssh "${SSH_OPTS[@]}" "$SSH_USER@$host" "PGPASSWORD='$PG_PASSWORD' psql -h $PGHOST -U '$PG_USER' -d '$PG_DB' -v ON_ERROR_STOP=1 -f -" \
     && ok "  payload_capture.config set (store bodies=$b)" \
     || die "failed to set ai-gateway payload_capture.config on nexus"
 }
