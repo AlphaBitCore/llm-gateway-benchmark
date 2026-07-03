@@ -83,8 +83,21 @@ if [ -n "$SKIP" ]; then
 fi
 [ -n "$ROWS" ] || { echo "✗ no rows left (ROWS/SKIP)" >&2; exit 1; }
 
+# Pre-cleanup (same as run-campaign.sh): find which of this campaign's gateways is ALREADY up —
+# adopt the first as cur_up (an idempotent `up` will just re-provision it), down any extras so the
+# one-box-at-a-time model holds from the start.
+cur_up=""
+_seen=""
+for row in $ROWS; do
+  g="$(row_gw "$row")"
+  case " $_seen " in *" $g "*) continue;; esac; _seen="$_seen $g"
+  group_has_host "$g" || continue
+  if [ -z "$cur_up" ]; then cur_up="$g"; log "pre-cleanup: $g already up — will reuse it"
+  else note "pre-cleanup: $g also up — bringing it down (one box at a time)"; "$GW_SH" down "$g" || note "warn: down $g failed"; fi
+done
+
 note "=== AUDIT-ENDURANCE CAMPAIGN START — rows:[$ROWS] rounds:$ROUNDS archive:$ARCHIVE ==="
-cur_up=""; overall_fail=0
+overall_fail=0
 
 for row in $ROWS; do
   gw="$(row_gw "$row")"; hooks="$(row_hooks "$row")"
@@ -94,11 +107,13 @@ for row in $ROWS; do
 
   # one box at a time: down the previous gateway if this row uses a different one
   if [ -n "$cur_up" ] && [ "$cur_up" != "$gw" ]; then
-    note "bringing $cur_up down (one box at a time)"; "$GW_SH" down "$cur_up" || note "warn: down $cur_up failed"; cur_up=""
+    note "bringing $cur_up down (one box at a time)"; "$GW_SH" down "$cur_up" || note "warn: down $cur_up failed"; cur_up=""; cur_provisioned=0
   fi
-  # ALWAYS up (idempotent CFN + re-provision) unless this exact gw is already our current box.
-  if [ "$cur_up" != "$gw" ]; then
-    if "$GW_SH" up "$gw"; then cur_up="$gw"
+  # ALWAYS up (idempotent CFN + re-provision) unless THIS campaign already provisioned this exact gw
+  # (nexus-scanoff → nexus-scanon reuse). A pre-adopted box may be up-but-stale (run-campaign's rule),
+  # so pre-adoption alone never skips the up.
+  if [ "$cur_up" != "$gw" ] || [ "${cur_provisioned:-0}" != 1 ]; then
+    if "$GW_SH" up "$gw"; then cur_up="$gw"; cur_provisioned=1
     else note "ERROR: $gw failed to come up — skipping row $row"; overall_fail=1; continue; fi
   fi
 

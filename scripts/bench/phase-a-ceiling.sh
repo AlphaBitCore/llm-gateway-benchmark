@@ -160,7 +160,7 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int(t.get('throughput_
 
   # verdict — all three criteria (spec §1). Watchdog abort = memory-growth (rode toward OOM).
   local mem_ok lat_ok comp_ok
-  mem_ok=$(awk "BEGIN{print ($aborted==0 && ($slope<0? -$slope:$slope) < $SLOPE_TOL_MB_MIN)?1:0}")
+  mem_ok=$(awk -v a="$aborted" -v s="$slope" -v t="$SLOPE_TOL_MB_MIN" 'BEGIN{g=(s>0?s:0); print (a==0 && g<t)?1:0}')   # only POSITIVE growth fails; -v avoids the --N interpolation bug
   lat_ok=$(awk "BEGIN{print ($aborted==0 && $p99>0 && $p99 < $SLO_P99_MS)?1:0}")
   # 'none' store (portkey) has no records to reconcile → completeness is N/A, don't fail on it.
   if [ "$STORE" = none ]; then comp_ok=1; else comp_ok=$(awk "BEGIN{print ($aborted==0 && $ratio >= $COMPLETE_TOL)?1:0}"); fi

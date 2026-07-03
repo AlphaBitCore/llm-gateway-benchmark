@@ -144,7 +144,7 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms
 
   local survived membound
   survived=$([ "$peak_host" -lt 97 ] && echo yes || echo no)      # box didn't OOM
-  membound=$(awk "BEGIN{print (($slope<0?-$slope:$slope) < $SLOPE_TOL_MB_MIN)?\"yes\":\"no\"}")
+  membound=$(awk -v s="$slope" -v t="$SLOPE_TOL_MB_MIN" 'BEGIN{g=(s>0?s:0); print (g<t)?"yes":"no"}')
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "v$r" "$LOAD" "$survived" "$membound" "$p99" "$completed" "$persisted" "$lost" "$slope" >> "$ARCHIVE/rounds.tsv"
   note "v$r: survived=$survived membound=$membound p99=${p99}ms expected=$completed persisted=$persisted LOST=$lost (slope=${slope}MB/min hostpeak=${peak_host}%)"
