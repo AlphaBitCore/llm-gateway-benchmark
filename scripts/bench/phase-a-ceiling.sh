@@ -30,7 +30,12 @@ set -uo pipefail
 # hang the run. /dev/null gives every ssh child an immediate-EOF stdin. (No task here reads stdin.)
 exec </dev/null
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$BENCH_DIR/lib.sh"                       # on/inv_priv, PORT_/PATH_/MODEL_/AUTH_, AUDIT_TABLE_, PG_*
+. "$BENCH_DIR/lib.sh"
+# lib.sh does `set -euo pipefail`, re-enabling errexit that this script deliberately did NOT want
+# (its fatal paths use explicit `|| die`; many `on`/psql calls are expected to return non-zero — e.g.
+# TRUNCATE on a table a gateway hasn't created yet). Restore the intended model: keep -u + pipefail,
+# drop -e. (Leaving -e on made agentgateway's first store_clear TRUNCATE exit the whole run.)
+set +e                       # on/inv_priv, PORT_/PATH_/MODEL_/AUTH_, AUDIT_TABLE_, PG_*
 # Override lib.sh's `on` with a bounded, stdin-detached ssh: lib.sh's on has NO timeout (right for
 # run.sh's long foreground loads, wrong for our short control calls — a wedged connection would hang
 # the whole run). timeout 45 caps it; -n never reads stdin. store_*/rss/gw_restart all go through this.

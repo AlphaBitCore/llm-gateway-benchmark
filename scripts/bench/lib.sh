@@ -117,9 +117,9 @@ store_count() { local gw="$1" t; t="$(store_table "$gw")"
 # store_clear <gw> → empty the store for a clean step.
 store_clear() { local gw="$1" t; t="$(store_table "$gw")"
   case "$(store_kind "$gw")" in
-    pg)         on "${gw}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -c 'TRUNCATE \"$t\"'" >/dev/null 2>&1;;
-    clickhouse) on "${gw}-db" "clickhouse-client -q 'TRUNCATE TABLE IF EXISTS tensorzero.$t'" >/dev/null 2>&1;;
-    file)       on "$gw" "sudo truncate -s 0 ${KONG_AUDIT_LOG} 2>/dev/null; sudo rm -f ${KONG_AUDIT_LOG}.faulted" >/dev/null 2>&1;;
+    pg)         on "${gw}-db" "PGPASSWORD='$PG_PASSWORD' psql -h localhost -U '$PG_USER' -d '$PG_DB' -c 'TRUNCATE \"$t\"'" >/dev/null 2>&1 || true;;   # table may not exist yet (gateway creates it lazily) — clearing a non-existent store is a no-op, never fatal
+    clickhouse) on "${gw}-db" "clickhouse-client -q 'TRUNCATE TABLE IF EXISTS tensorzero.$t'" >/dev/null 2>&1 || true;;
+    file)       on "$gw" "sudo truncate -s 0 ${KONG_AUDIT_LOG} 2>/dev/null; sudo rm -f ${KONG_AUDIT_LOG}.faulted" >/dev/null 2>&1 || true;;
     none)       : ;;
   esac; }
 # store_fault <gw> <dur> → the minute-15 backend outage, per kind (spec §1/§2).

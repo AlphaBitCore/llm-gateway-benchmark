@@ -40,6 +40,11 @@ render_table(){
 [ "${1:-}" = "--table" ] && { render_table; exit 0; }
 
 . "$BENCH_DIR/lib.sh"
+# lib.sh does `set -euo pipefail`, re-enabling errexit that this script deliberately did NOT want
+# (its fatal paths use explicit `|| die`; many `on`/psql calls are expected to return non-zero — e.g.
+# TRUNCATE on a table a gateway hasn't created yet). Restore the intended model: keep -u + pipefail,
+# drop -e. (Leaving -e on made agentgateway's first store_clear TRUNCATE exit the whole run.)
+set +e
 # bounded, stdin-detached on (see phase-a note)
 on(){ local role="$1"; shift; local h; h="$(inv_pub "$role")"; [ -n "$h" ] || return 1; timeout 45 ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$h" "$@"; }
 
