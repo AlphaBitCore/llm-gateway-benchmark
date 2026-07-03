@@ -116,7 +116,7 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
        --config /tmp/bench-profile-${PROFILE}.json --target 'http://$GWPRIV:$PORT$PATHQ' \
        --model '$MODEL' --vk '$VK' --header 'X-Bench-Req-Id: {{uuid}}' \
        --stages '@${LOAD}:${DURATION}s' --out $out > $out/console.txt 2>&1" >/dev/null 2>&1
-  kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
+  pkill -P "$sampler" 2>/dev/null; kill "$sampler" 2>/dev/null   # stop the sampler (no wait — it can hang on orphaned children; bench.sh kills-no-wait too)
   end="$(awk -F, 'END{print $2}' "$memcsv")"; : "${end:=$base}"
   peak_host="$(awk -F, 'NR>1{if($3+0>m)m=$3+0}END{print m+0}' "$memcsv")"
 
