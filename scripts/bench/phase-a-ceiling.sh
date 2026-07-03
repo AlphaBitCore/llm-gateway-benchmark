@@ -125,7 +125,7 @@ run_step(){ # <round> <rate> → one row in steps.tsv
        --config /tmp/bench-profile-${PROFILE}.json --target 'http://$GWPRIV:$PORT$PATHQ' \
        --model '$MODEL' --vk '$VK' --header 'X-Bench-Req-Id: {{uuid}}' \
        --stages '@${rate}:${STEP_DUR}s' --out $out > $out/console.txt 2>&1" >/dev/null 2>&1
-  pkill -P "$sampler" 2>/dev/null; kill "$sampler" 2>/dev/null   # stop the sampler (no wait — it can hang on orphaned children; bench.sh kills-no-wait too)
+  { pkill -P "$sampler"; kill "$sampler"; wait "$sampler"; } 2>/dev/null   # children first, then reap quietly (suppresses the "Terminated" notice; wait is instant once children are dead)
   end="$(awk -F, 'END{print $2}' "$memcsv")"; : "${end:=$base}"
   peak_host="$(awk -F, 'NR>1{if($3+0>m)m=$3+0}END{print m+0}' "$memcsv")"
   [ -f "$abortflag" ] && { aborted=1; note "v$r @${rate}: host mem ≥ ${HOST_RSS_ABORT_PCT}% — WATCHDOG ABORT (unbounded queue)"; }
