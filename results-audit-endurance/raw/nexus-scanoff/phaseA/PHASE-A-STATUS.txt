@@ -1,0 +1,65 @@
+[2026-07-03T22:39:20] === PHASE A — governed ceiling · gw:nexus · rates:{2000 4000 8000 16000 24000} · 300s/step · rounds:2 · SLO p99<2000ms ===
+[2026-07-03T22:39:20] store: nexus → pg on nexus-db
+[2026-07-03T22:39:22] config gate: nexus-db shared_buffers=8GB listen_addresses=*
+[2026-07-03T22:39:22] config gate: nexus → 10.20.2.29 wiring verified ✓
+[2026-07-03T22:39:22] v1 @2000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-03T22:47:31]   drain: nexus settled after 120+15s (persisted stabilized at 600002)
+[2026-07-03T22:47:31] v1 @2000: PASS (-)  rps=2000 ok=100.0% p99=1ms rss 606→559MB slope=-18.70MB/min persisted=600002/600000 (1.0000) hostmem_peak=6%
+[2026-07-03T22:47:31] v1 @4000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-03T22:55:41]   drain: nexus settled after 120+15s (persisted stabilized at 1200000)
+[2026-07-03T22:55:41] v1 @4000: PASS (-)  rps=4000 ok=100.0% p99=1ms rss 385→759MB slope=6.68MB/min persisted=1200000/1200000 (1.0000) hostmem_peak=6%
+[2026-07-03T22:55:41] v1 @8000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-03T23:03:52]   drain: nexus settled after 120+15s (persisted stabilized at 2399992)
+[2026-07-03T23:03:52] v1 @8000: PASS (-)  rps=8000 ok=100.0% p99=6ms rss 292→605MB slope=14.25MB/min persisted=2399992/2400000 (1.0000) hostmem_peak=8%
+[2026-07-03T23:03:52] v1 @16000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-03T23:12:03]   drain: nexus settled after 120+15s (persisted stabilized at 4800000)
+[2026-07-03T23:12:03] v1 @16000: PASS (-)  rps=16000 ok=100.0% p99=41ms rss 1019→1395MB slope=-13.05MB/min persisted=4800000/4800000 (1.0000) hostmem_peak=11%
+[2026-07-03T23:12:03] v1 @24000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-03T23:20:19]   drain: nexus settled after 120+15s (persisted stabilized at 7199999)
+[2026-07-03T23:20:19] v1 @24000: PASS (-)  rps=23999 ok=100.0% p99=92ms rss 969→1913MB slope=-21.29MB/min persisted=7199999/7199999 (1.0000) hostmem_peak=19%
+[2026-07-03T23:20:19] v2 @2000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-03T23:29:13]   drain: nexus settled after 120+15s (persisted stabilized at 600000)
+[2026-07-03T23:29:13] v2 @2000: PASS (-)  rps=2000 ok=100.0% p99=4ms rss 1238→1426MB slope=-54.90MB/min persisted=600000/600000 (1.0000) hostmem_peak=9%
+[2026-07-03T23:29:13] v2 @4000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-03T23:37:23]   drain: nexus settled after 120+15s (persisted stabilized at 1200000)
+[2026-07-03T23:37:23] v2 @4000: PASS (-)  rps=4000 ok=100.0% p99=5ms rss 1234→1514MB slope=-11.20MB/min persisted=1200000/1200000 (1.0000) hostmem_peak=9%
+[2026-07-03T23:37:23] v2 @8000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-03T23:45:34]   drain: nexus settled after 120+15s (persisted stabilized at 2400000)
+[2026-07-03T23:45:34] v2 @8000: PASS (-)  rps=8000 ok=100.0% p99=10ms rss 923→1485MB slope=1.34MB/min persisted=2400000/2400000 (1.0000) hostmem_peak=11%
+[2026-07-03T23:45:34] v2 @16000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-03T23:54:06]   drain: nexus settled after 120+15s (persisted stabilized at 4800000)
+[2026-07-03T23:54:06] v2 @16000: PASS (-)  rps=16000 ok=100.0% p99=35ms rss 1206→1662MB slope=-19.87MB/min persisted=4800000/4800000 (1.0000) hostmem_peak=13%
+[2026-07-03T23:54:06] v2 @24000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T00:02:19]   drain: nexus settled after 120+15s (persisted stabilized at 7200000)
+[2026-07-04T00:02:19] v2 @24000: FAIL (latency-runaway)  rps=24000 ok=100.0% p99=4767ms rss 1089→1930MB slope=-31.58MB/min persisted=7200000/7200000 (1.0000) hostmem_peak=27%
+[2026-07-04T00:02:19] === DONE — report: /home/ec2-user/ae-archive/nexus-scanoff/phaseA/PHASE-A-REPORT.md ===
