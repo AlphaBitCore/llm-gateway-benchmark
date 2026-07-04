@@ -1,55 +1,65 @@
-[2026-07-03T17:54:05] === PHASE A — governed ceiling · gw:bifrost · rates:{2000 4000 8000 16000 24000} · 300s/step · rounds:2 · SLO p99<2000ms ===
-[2026-07-03T17:54:05] store: bifrost → pg on bifrost-db
-[2026-07-03T17:54:06] config gate: bifrost-db shared_buffers=8GB listen_addresses=*
-[2026-07-03T17:54:06] config gate: bifrost → 10.20.2.177 wiring verified ✓
-[2026-07-03T17:54:06] v1 @2000 req/s — clean store + restart bifrost, then 300s open-loop
+[2026-07-04T10:32:47] === PHASE A — governed ceiling · gw:bifrost · rates:{2000 4000 8000 16000 24000} · 300s/step · rounds:2 · SLO p99<2000ms ===
+[2026-07-04T10:32:47] store: bifrost → pg on bifrost-db
+[2026-07-04T10:32:48] config gate: bifrost-db shared_buffers=8GB listen_addresses=*
+[2026-07-04T10:32:48] config gate: bifrost → 10.20.2.130 wiring verified ✓
+[2026-07-04T10:32:49] v1 @2000 req/s — clean store + restart bifrost, then 300s open-loop
 [1;34m»[0m cooldown: 45s settle
 [1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
-[2026-07-03T18:02:00] v1 @2000: FAIL (record-loss)  rps=2000 ok=100.0% p99=1ms rss 321→861MB slope=20.64MB/min persisted=312834/600000 (0.5214) hostmem_peak=4%
-[2026-07-03T18:02:00] v1 @4000 req/s — clean store + restart bifrost, then 300s open-loop
+[2026-07-04T10:40:58]   drain: bifrost settled after 120+15s (persisted stabilized at 281187)
+[2026-07-04T10:40:58] v1 @2000: FAIL (record-loss)  rps=2000 ok=100.0% p99=1ms rss 315→891MB slope=31.22MB/min persisted=281187/600000 (0.4686) hostmem_peak=4%
+[2026-07-04T10:40:58] v1 @4000 req/s — clean store + restart bifrost, then 300s open-loop
 [1;34m»[0m cooldown: 45s settle
 [1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
-[2026-07-03T18:09:55] v1 @4000: FAIL (memory-growth)  rps=4000 ok=100.0% p99=1ms rss 307→1068MB slope=110.85MB/min persisted=308000/1200000 (0.2567) hostmem_peak=5%
-[2026-07-03T18:09:55] v1 @8000 req/s — clean store + restart bifrost, then 300s open-loop
+[2026-07-04T10:49:08]   drain: bifrost settled after 120+15s (persisted stabilized at 277000)
+[2026-07-04T10:49:08] v1 @4000: FAIL (memory-growth)  rps=4000 ok=100.0% p99=1ms rss 317→1062MB slope=71.52MB/min persisted=277000/1200000 (0.2308) hostmem_peak=5%
+[2026-07-04T10:49:08] v1 @8000 req/s — clean store + restart bifrost, then 300s open-loop
 [1;34m»[0m cooldown: 45s settle
 [1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
-[2026-07-03T18:17:49] v1 @8000: FAIL (memory-growth)  rps=8000 ok=100.0% p99=2ms rss 317→1490MB slope=169.44MB/min persisted=297000/2400000 (0.1237) hostmem_peak=6%
-[2026-07-03T18:17:49] v1 @16000 req/s — clean store + restart bifrost, then 300s open-loop
+[2026-07-04T10:57:18]   drain: bifrost settled after 120+15s (persisted stabilized at 270000)
+[2026-07-04T10:57:18] v1 @8000: FAIL (memory-growth)  rps=8000 ok=100.0% p99=1ms rss 308→1454MB slope=120.11MB/min persisted=270000/2400000 (0.1125) hostmem_peak=6%
+[2026-07-04T10:57:18] v1 @16000 req/s — clean store + restart bifrost, then 300s open-loop
 [1;34m»[0m cooldown: 45s settle
 [1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
-[2026-07-03T18:25:44] v1 @16000: FAIL (memory-growth)  rps=16000 ok=100.0% p99=16ms rss 319→3014MB slope=442.23MB/min persisted=252000/4800000 (0.0525) hostmem_peak=12%
-[2026-07-03T18:25:44] v1 @24000 req/s — clean store + restart bifrost, then 300s open-loop
+[2026-07-04T11:05:29]   drain: bifrost settled after 120+15s (persisted stabilized at 238000)
+[2026-07-04T11:05:29] v1 @16000: FAIL (memory-growth)  rps=16000 ok=100.0% p99=12ms rss 316→2970MB slope=436.44MB/min persisted=238000/4800000 (0.0496) hostmem_peak=11%
+[2026-07-04T11:05:29] v1 @24000 req/s — clean store + restart bifrost, then 300s open-loop
 [1;34m»[0m cooldown: 45s settle
 [1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
-[2026-07-03T18:33:40] v1 @24000: FAIL (latency-runaway)  rps=24000 ok=100.0% p99=5914ms rss 318→7702MB slope=-1434.47MB/min persisted=75000/7200000 (0.0104) hostmem_peak=47%
-[2026-07-03T18:33:40] v2 @2000 req/s — clean store + restart bifrost, then 300s open-loop
+[2026-07-04T11:13:40]   drain: bifrost settled after 120+15s (persisted stabilized at 71000)
+[2026-07-04T11:13:40] v1 @24000: FAIL (latency-runaway)  rps=24000 ok=100.0% p99=5980ms rss 316→6782MB slope=-1803.30MB/min persisted=71000/7200000 (0.0099) hostmem_peak=47%
+[2026-07-04T11:13:40] v2 @2000 req/s — clean store + restart bifrost, then 300s open-loop
 [1;34m»[0m cooldown: 45s settle
 [1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
-[2026-07-03T18:41:35] v2 @2000: FAIL (record-loss)  rps=2000 ok=100.0% p99=1ms rss 318→870MB slope=21.79MB/min persisted=313296/600000 (0.5222) hostmem_peak=4%
-[2026-07-03T18:41:35] v2 @4000 req/s — clean store + restart bifrost, then 300s open-loop
+[2026-07-04T11:21:50]   drain: bifrost settled after 120+15s (persisted stabilized at 280000)
+[2026-07-04T11:21:50] v2 @2000: FAIL (record-loss)  rps=2000 ok=100.0% p99=1ms rss 317→893MB slope=37.48MB/min persisted=280000/600000 (0.4667) hostmem_peak=4%
+[2026-07-04T11:21:50] v2 @4000 req/s — clean store + restart bifrost, then 300s open-loop
 [1;34m»[0m cooldown: 45s settle
 [1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
-[2026-07-03T18:49:29] v2 @4000: FAIL (memory-growth)  rps=4000 ok=100.0% p99=1ms rss 316→1034MB slope=65.01MB/min persisted=307214/1200000 (0.2560) hostmem_peak=5%
-[2026-07-03T18:49:29] v2 @8000 req/s — clean store + restart bifrost, then 300s open-loop
+[2026-07-04T11:29:59]   drain: bifrost settled after 120+15s (persisted stabilized at 276000)
+[2026-07-04T11:29:59] v2 @4000: FAIL (memory-growth)  rps=4000 ok=100.0% p99=1ms rss 317→1071MB slope=53.66MB/min persisted=276000/1200000 (0.2300) hostmem_peak=5%
+[2026-07-04T11:29:59] v2 @8000 req/s — clean store + restart bifrost, then 300s open-loop
 [1;34m»[0m cooldown: 45s settle
 [1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
-[2026-07-03T18:57:23] v2 @8000: FAIL (memory-growth)  rps=8000 ok=100.0% p99=2ms rss 313→1462MB slope=105.05MB/min persisted=295000/2400000 (0.1229) hostmem_peak=6%
-[2026-07-03T18:57:23] v2 @16000 req/s — clean store + restart bifrost, then 300s open-loop
+[2026-07-04T11:38:10]   drain: bifrost settled after 120+15s (persisted stabilized at 270000)
+[2026-07-04T11:38:10] v2 @8000: FAIL (memory-growth)  rps=8000 ok=100.0% p99=1ms rss 317→1452MB slope=122.63MB/min persisted=270000/2400000 (0.1125) hostmem_peak=6%
+[2026-07-04T11:38:10] v2 @16000 req/s — clean store + restart bifrost, then 300s open-loop
 [1;34m»[0m cooldown: 45s settle
 [1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
-[2026-07-03T19:05:18] v2 @16000: FAIL (memory-growth)  rps=16000 ok=100.0% p99=17ms rss 313→3005MB slope=370.79MB/min persisted=253000/4800000 (0.0527) hostmem_peak=11%
-[2026-07-03T19:05:18] v2 @24000 req/s — clean store + restart bifrost, then 300s open-loop
+[2026-07-04T11:46:20]   drain: bifrost settled after 120+15s (persisted stabilized at 234000)
+[2026-07-04T11:46:20] v2 @16000: FAIL (memory-growth)  rps=16000 ok=100.0% p99=15ms rss 317→2988MB slope=522.57MB/min persisted=234000/4800000 (0.0488) hostmem_peak=11%
+[2026-07-04T11:46:20] v2 @24000 req/s — clean store + restart bifrost, then 300s open-loop
 [1;34m»[0m cooldown: 45s settle
 [1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
-[2026-07-03T19:13:15] v2 @24000: FAIL (latency-runaway)  rps=24000 ok=100.0% p99=4767ms rss 317→8948MB slope=-1053.80MB/min persisted=65000/7200000 (0.0090) hostmem_peak=47%
-[2026-07-03T19:13:15] === DONE — report: /home/ec2-user/ae-archive/bifrost/phaseA/PHASE-A-REPORT.md ===
+[2026-07-04T11:54:31]   drain: bifrost settled after 120+15s (persisted stabilized at 71000)
+[2026-07-04T11:54:31] v2 @24000: FAIL (latency-runaway)  rps=24000 ok=100.0% p99=4505ms rss 299→6432MB slope=-1101.28MB/min persisted=71000/7200000 (0.0099) hostmem_peak=46%
+[2026-07-04T11:54:31] === DONE — report: /home/ec2-user/ae-archive/bifrost/phaseA/PHASE-A-REPORT.md ===
