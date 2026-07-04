@@ -1,1 +1,2 @@
 nexus-scanoff	full-body audit, scan=off	5000	yes	yes	49	9000000	8999995	5
+nexus-scanon	full-body audit, scan=on	5000	yes	yes	673	9000000	8999998	2

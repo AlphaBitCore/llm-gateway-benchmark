@@ -9,3 +9,9 @@
 [2026-07-04T06:47:50] >>> ROW nexus-scanon (gw=nexus, hooks=on)
 [2026-07-04T06:47:50] nexus-scanon — setup.sh: NEXUS_HOOKS=on (+ PII gate)
 [2026-07-04T06:48:30] nexus-scanon — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T08:08:13] nexus-scanon — governed ceiling: 8000 req/s
+[2026-07-04T08:08:13] nexus-scanon — PHASE B (soak × 2 rounds, minute-15 fault)…
+[2026-07-04T10:21:01] warn: nexus-scanon Phase B returned non-zero
+[2026-07-04T10:21:02] nexus-scanon — row complete
+[2026-07-04T10:21:02] >>> ROW bifrost (gw=bifrost)
+[2026-07-04T10:21:02] bringing nexus down (one box at a time)

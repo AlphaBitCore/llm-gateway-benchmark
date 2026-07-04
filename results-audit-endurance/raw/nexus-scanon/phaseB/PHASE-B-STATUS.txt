@@ -1,0 +1,40 @@
+[2026-07-04T08:08:13] === PHASE B — nexus-scanon (gw:nexus) @5000 req/s · 1800s · fault@900s for 30s · rounds:2 ===
+[2026-07-04T08:08:14] v1 — nexus-scanon @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T08:24:05] FAULT: pg outage for 30s (minute 15)
+[2026-07-04T08:24:39] FAULT: recovered
+[2026-07-04T08:39:05] v1 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-04T08:41:23]   drain: settled after 120+15s (persisted=8999998)
+[2026-07-04T08:41:24] v1: survived=yes membound=yes p99=673ms expected=9000000 persisted=8999998 LOST=2 (slope=17.35MB/min hostpeak=24%)
+[2026-07-04T08:41:24] v2 — nexus-scanon @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T08:57:17] FAULT: pg outage for 30s (minute 15)
+[2026-07-04T08:57:52] FAULT: recovered
+[2026-07-04T09:12:18] v2 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-04T09:14:36]   drain: settled after 120+15s (persisted=8999999)
+[2026-07-04T09:14:36] v2: survived=yes membound=yes p99=878ms expected=9000000 persisted=8999999 LOST=1 (slope=-63.15MB/min hostpeak=25%)
+[2026-07-04T09:14:36] ⚠ last two rounds disagree >10% on Lost — extra round 3 (retry 1/3)
+[2026-07-04T09:14:36] v3 — nexus-scanon @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T09:30:30] FAULT: pg outage for 30s (minute 15)
+[2026-07-04T09:31:03] FAULT: recovered
+[2026-07-04T09:45:30] v3 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-04T09:47:47]   drain: settled after 120+15s (persisted=9000000)
+[2026-07-04T09:47:48] v3: survived=yes membound=yes p99=1030ms expected=9000000 persisted=9000000 LOST=0 (slope=47.71MB/min hostpeak=26%)
+[2026-07-04T09:47:48] ⚠ last two rounds disagree >10% on Lost — extra round 4 (retry 2/3)
+[2026-07-04T09:47:48] v4 — nexus-scanon @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T10:03:42] FAULT: pg outage for 30s (minute 15)
+[2026-07-04T10:04:17] FAULT: recovered
+[2026-07-04T10:18:42] v4 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-04T10:21:00]   drain: settled after 120+15s (persisted=9000000)
+[2026-07-04T10:21:01] v4: survived=yes membound=yes p99=1241ms expected=9000000 persisted=9000000 LOST=0 (slope=43.39MB/min hostpeak=25%)
+[2026-07-04T10:21:01] round stability: stable after 2 extra round(s)
