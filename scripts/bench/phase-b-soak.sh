@@ -74,7 +74,7 @@ PORT="$(cfg PORT "$GW")"; PATHQ="$(cfg PATH "$GW")"; MODEL="$(cfg MODEL "$GW")"
 AUTH="$(cfg AUTH "$GW")"; [ -n "$AUTH" ] || AUTH="$AUTH_default"
 STORE="$(store_kind "$GW")"    # pg | clickhouse | file | none (lib.sh dispatch)
 case "$GW" in
-  nexus)        RSS_PAT="nexus-ai-gateway|nexus-hub";;
+  nexus)        RSS_PAT="nexus-ai-gateway|nexus-hub|nats-server";;   # audit pipeline: gateway core + hub writer + NATS queue (nats-server ~49MB). control-plane is config-plane, off the audit hot path — excluded.
   agentgateway) RSS_PAT="agentgateway";;
   bifrost)      RSS_PAT="bifrost";;
   litellm)      RSS_PAT="litellm";;

@@ -70,7 +70,7 @@ STORE="$(store_kind "$GW")"    # pg | clickhouse | file | none — dispatches co
 # Which PROCESSES' RSS to sum for the "memory bounded" test — the gateway + its writer/sidecars
 # (spec §2). pgrep -f patterns, on the GATEWAY box.
 case "$GW" in
-  nexus)        RSS_PAT="nexus-ai-gateway|nexus-hub";;   # gateway core + the hub audit writer
+  nexus)        RSS_PAT="nexus-ai-gateway|nexus-hub|nats-server";;   # audit pipeline: gateway core + hub writer + NATS queue (nats-server ~49MB). control-plane is config-plane, off the audit hot path — excluded.
   agentgateway) RSS_PAT="agentgateway";;                 # writer is an in-process thread (shared RSS)
   bifrost)      RSS_PAT="bifrost";;
   litellm)      RSS_PAT="litellm";;                       # sum all uvicorn workers
