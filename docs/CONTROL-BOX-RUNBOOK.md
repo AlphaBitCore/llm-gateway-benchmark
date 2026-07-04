@@ -64,6 +64,32 @@ scripts/control-bootstrap.sh
 
 ---
 
+## 1b. Build OUR binaries from source (once, BEFORE the first provision)
+
+Our binaries (nexus ×3, mock, loadtest) are **built from pinned source, not committed** — `artifacts/`
+is gitignored, so a fresh clone has none. The Ansible roles only **copy** from `artifacts/`, so
+provisioning (§2) FAILS if you skip this. `build-box.sh` spins a throwaway EC2 builder, compiles from
+the pinned commits, populates `artifacts/`, and self-terminates.
+
+```bash
+cd ~/llm-gateway-benchmark
+scripts/build-box.sh
+```
+
+- **Private nexus repo (internal/itech build)?** `build-box.sh` forwards YOUR ssh-agent key to the
+  builder to clone private repos — so start an agent first (this is the `ssh-add` step):
+  ```bash
+  eval "$(ssh-agent -s)"
+  ssh-add ~/.ssh/id_rsa        # your GitHub key (id_ed25519 on some boxes) — the one authorized on GitHub
+  NEXUS_REPO=git@github.com:itechchoice/abc-nexus-gateway.git NEXUS_REF=main scripts/build-box.sh
+  ```
+  Public build (ABC deliverable): just `scripts/build-box.sh` (defaults to the AlphaBitCore public
+  repos); pin a branch with `NEXUS_REF=develop` if needed.
+- **Re-provisioning and `artifacts/` is already populated?** SKIP this — no need to rebuild.
+- It leaves the builder up on failure for debugging (terminate it by hand); on success it self-terminates.
+
+---
+
 ## 2. Install the gateway software on the boxes
 
 ```bash
