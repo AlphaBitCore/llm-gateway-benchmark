@@ -1,6 +1,6 @@
 # Audit-Endurance Report — working draft
 
-> Generated 2026-07-05 01:46 by `scripts/bench/ae-report.sh`. Raw data under `results-audit-endurance/raw/`
+> Generated 2026-07-05 02:54 by `scripts/bench/ae-report.sh`. Raw data under `results-audit-endurance/raw/`
 > (pulled from the control box after each completed row; per-request `.jsonl` never leaves the rig).
 > Methodology: `docs/audit-endurance-run-plan.md` (spec v2 — 550/150 tier, open-loop, dedicated DB
 > boxes, ride-to-OOM recorded honestly, n=2).
@@ -33,6 +33,7 @@ at minute 15. Worse of n=2 rounds per row.
 | nexus-scanon | full-body audit, scan=on | 5000 | yes | yes | 673 | 9000000 | 8999998 | **2** |
 | bifrost | PG logging | 5000 | yes | yes | 1 | 9000000 | 1588777 | **7411223** |
 | agentgateway | request-log DB (admin-UI store) | 5000 | yes | yes | 0 | 9000000 | 8999932 | **68** |
+| litellm | PG spend logs (0.8x ceiling) | 400 | yes | yes | 106 | 720000 | 707752 | **12248** |
 
 
 ## Phase A — governed ceilings (open-loop, 5 min/step, all three criteria)
@@ -167,6 +168,12 @@ box unreachable) is recorded as verdict OOM with its time-to-OOM, the box auto-r
 - v2 @1000 req/s → OOM@?s (persisted 140356 of 273979 before dying)
 - v2 @2000 req/s → OOM@299s (persisted 216723 of 312644 before dying)
 
+### litellm — phaseB
+
+#### Phase B — endurance soak: litellm
+
+Load 400 req/s, 1800s, profile `nonstream-550`, fault (stop litellm-db PG 30s) at 900s, 2 rounds.
+
 ### nexus-scanoff — phaseA
 
 #### Phase A — governed ceiling: nexus
@@ -243,20 +250,6 @@ Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop nexus-db PG 30s) at
 ## Campaign timeline (latest)
 
 ```
-[2026-07-04T13:00:57] bifrost — row complete
-[2026-07-04T13:00:57] >>> ROW litellm (gw=litellm)
-[2026-07-04T13:00:57] bringing bifrost down (one box at a time)
-[2026-07-04T13:05:33] litellm — PHASE A (full ladder × 2 rounds)…
-[2026-07-04T13:32:50] === AUDIT-ENDURANCE CAMPAIGN START — rows:[litellm agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
-[2026-07-04T13:32:50] >>> ROW litellm (gw=litellm)
-[2026-07-04T13:33:57] litellm — PHASE A (full ladder × 2 rounds)…
-[2026-07-04T13:48:22] === AUDIT-ENDURANCE CAMPAIGN START — rows:[agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
-[2026-07-04T13:48:22] >>> ROW agentgateway (gw=agentgateway)
-[2026-07-04T13:50:45] agentgateway — PHASE A (full ladder × 2 rounds)…
-[2026-07-04T15:12:36] agentgateway — governed ceiling: 16000 req/s
-[2026-07-04T15:12:36] agentgateway — PHASE B (soak × 2 rounds, minute-15 fault)…
-[2026-07-04T16:19:04] warn: agentgateway Phase B returned non-zero
-[2026-07-04T16:19:05] agentgateway — row complete
 [2026-07-04T16:19:05] bringing agentgateway down (campaign end)
 [2026-07-04T16:21:14] === CAMPAIGN COMPLETE — headline table: ===
 # Phase B — endurance soak (headline)
@@ -273,4 +266,18 @@ Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop nexus-db PG 30s) at
 [2026-07-04T16:31:40] litellm — PHASE A (full ladder × 2 rounds)…
 [2026-07-04T17:45:32] litellm — governed ceiling: 500 req/s
 [2026-07-04T17:45:32] litellm — PHASE B (soak × 2 rounds, minute-15 fault)…
+[2026-07-04T18:51:58] warn: litellm Phase B returned non-zero
+[2026-07-04T18:51:58] litellm — row complete
+[2026-07-04T18:51:58] bringing litellm down (campaign end)
+[2026-07-04T18:53:48] === CAMPAIGN COMPLETE — headline table: ===
+# Phase B — endurance soak (headline)
+
+| Gateway | Mode | Load req/s | Survived 30 min | Memory bounded | p99 ms | Records expected | Persisted | **Lost** |
+|---|---|--:|:--:|:--:|--:|--:|--:|--:|
+| nexus-scanoff | full-body audit, scan=off | 5000 | yes | yes | 49 | 9000000 | 8999995 | **5** |
+| nexus-scanon | full-body audit, scan=on | 5000 | yes | yes | 673 | 9000000 | 8999998 | **2** |
+| bifrost | PG logging | 5000 | yes | yes | 1 | 9000000 | 1588777 | **7411223** |
+| agentgateway | request-log DB (admin-UI store) | 5000 | yes | yes | 0 | 9000000 | 8999932 | **68** |
+| litellm | PG spend logs (0.8x ceiling) | 400 | yes | yes | 106 | 720000 | 707752 | **12248** |
+[2026-07-04T18:53:48] completed WITH failures/partials — check /home/ec2-user/ae-archive/CAMPAIGN_STATUS.txt.
 ```

@@ -2,3 +2,4 @@ nexus-scanoff	full-body audit, scan=off	5000	yes	yes	49	9000000	8999995	5
 nexus-scanon	full-body audit, scan=on	5000	yes	yes	673	9000000	8999998	2
 bifrost	PG logging	5000	yes	yes	1	9000000	1588777	7411223
 agentgateway	request-log DB (admin-UI store)	5000	yes	yes	0	9000000	8999932	68
+litellm	PG spend logs (0.8x ceiling)	400	yes	yes	106	720000	707752	12248
