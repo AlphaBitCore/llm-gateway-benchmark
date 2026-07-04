@@ -7,6 +7,14 @@ box (it does by default — `DeployControl=true`). Everything runs **on the cont
 Defaults used below — change only if your rig differs:
 `STACK=gw-bench` · `REGION=us-east-1` · key `llm-bench-key` · gateway under test `bifrost`.
 
+> **Region.** The setup scripts auto-detect the region from the control box's own IMDS (a control box
+> is always in its stack's region), so you normally don't set it. If you're NOT on the control box, or
+> auto-detect is unavailable, set it explicitly — **ABC = `us-east-1`, itech = `us-east-2`**. The
+> one-time-proof way is to write it into `deploy.env` so every script picks it up:
+> ```bash
+> cd ~/llm-gateway-benchmark && printf 'STACK=gw-bench\nREGION=us-east-2\n' > deploy.env   # itech example
+> ```
+
 ---
 
 ## 0. Get onto the control box  (run on YOUR LAPTOP, once)

@@ -18,6 +18,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$ROOT/deploy.env" ] && { set -a; . "$ROOT/deploy.env"; set +a; }
 STACK="${STACK:-gw-bench}"
+# Auto-detect region from the control box's own IMDS (same region as its stack) before falling back
+# to us-east-1 — so itech (us-east-2) works without an explicit REGION= (see control-ssh-setup.sh).
+if [ -z "${REGION:-}" ]; then
+  _tok="$(curl -s -m 2 -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' 2>/dev/null || true)"
+  REGION="$(curl -s -m 2 ${_tok:+-H "X-aws-ec2-metadata-token: $_tok"} 'http://169.254.169.254/latest/meta-data/placement/region' 2>/dev/null || true)"
+fi
 REGION="${REGION:-us-east-1}"
 
 # Does this box have the SSH key control-ssh-setup.sh authorized on the rig boxes? Mirror

@@ -26,6 +26,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$ROOT/deploy.env" ] && { set -a; . "$ROOT/deploy.env"; set +a; }
 STACK="${STACK:-gw-bench}"
+# REGION resolution order: explicit env / deploy.env → the control box's OWN region via IMDSv2 (this
+# script runs ON the control box, which is always in the same region as its stack, so auto-detect
+# beats a hardcoded default — itech is us-east-2, ABC is us-east-1) → us-east-1 last resort.
+if [ -z "${REGION:-}" ]; then
+  _tok="$(curl -s -m 2 -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' 2>/dev/null || true)"
+  REGION="$(curl -s -m 2 ${_tok:+-H "X-aws-ec2-metadata-token: $_tok"} 'http://169.254.169.254/latest/meta-data/placement/region' 2>/dev/null || true)"
+  [ -n "$REGION" ] && echo "→ region auto-detected from this box (IMDS): $REGION" >&2
+fi
 REGION="${REGION:-us-east-1}"
 aws_() { aws --region "$REGION" "$@"; }
 
@@ -54,7 +62,11 @@ ROWS="$(aws_ ec2 describe-instances \
   --filters "Name=tag:aws:cloudformation:stack-name,Values=$STACK" "Name=instance-state-name,Values=running" \
   --query "Reservations[].Instances[].[Tags[?Key=='Role']|[0].Value,InstanceId,PrivateIpAddress]" \
   --output text)"
-[ -n "$ROWS" ] || { echo "no running '$STACK' boxes" >&2; exit 1; }
+[ -n "$ROWS" ] || { echo "✗ no running '$STACK' boxes in region '$REGION' (account $(aws_ sts get-caller-identity --query Account --output text 2>/dev/null || echo '?'))." >&2
+  echo "  → Wrong region? itech is us-east-2, ABC is us-east-1. Set it explicitly (or in deploy.env):" >&2
+  echo "      STACK=$STACK REGION=<your-region> $0" >&2
+  echo "  → Or the stack isn't deployed / boxes are stopped — check the AWS console." >&2
+  exit 1; }
 
 CONTROL_ID="$(echo "$ROWS" | awk '$1=="control"{print $2}')"
 [ -n "$CONTROL_ID" ] || { echo "no box tagged Role=control in '$STACK' (deploy with DeployControl=true)" >&2; exit 1; }

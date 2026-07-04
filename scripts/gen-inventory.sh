@@ -40,6 +40,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # "no hosts matched"). Explicit args still win.
 [ -f "$ROOT/deploy.env" ] && . "$ROOT/deploy.env"
 STACK="${1:-${STACK:?usage: gen-inventory.sh <stack-name> [ssh-key] [region]  (or set STACK in deploy.env)}}"
+# Region: explicit arg/env → the box's own IMDS region (control box == its stack's region; itech is
+# us-east-2, ABC us-east-1) → us-east-1 last resort.
+if [ -z "${3:-}" ] && [ -z "${REGION:-}" ] && [ -z "${AWS_REGION:-}" ]; then
+  _tok=$(curl -fsS -m 2 -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 60" 2>/dev/null || true)
+  REGION=$(curl -fsS -m 2 ${_tok:+-H "X-aws-ec2-metadata-token: $_tok"} "http://169.254.169.254/latest/meta-data/placement/region" 2>/dev/null || true)
+fi
 REGION="${3:-${REGION:-${AWS_REGION:-us-east-1}}}"
 INV="$ROOT/ansible/inventory.ini"
 TARGETS="$ROOT/ansible/host_targets.env"
