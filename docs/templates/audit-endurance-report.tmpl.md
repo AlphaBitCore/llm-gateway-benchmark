@@ -20,12 +20,27 @@ at minute 15. Worse of n=2 rounds per row.
 
 ## Phase A — governed ceilings (open-loop, 5 min/step, all three criteria)
 
-| Row | Governed ceiling (req/s) | First failing step | Failure mode |
-|---|--:|--:|---|
+| Row | Latency-stable ceiling (req/s) | Durability ceiling (req/s) | Crash point (OOM) |
+|---|--:|--:|--:|
 {{PHASE_A_SUMMARY}}
 
-Pass = RSS slope ≈ 0 (final 3 min) **and** p99 < 2 s **and** persisted == completed. OOM rows were
-ridden to the limit, recorded with time-to-OOM, and the box auto-recovered (EC2 stop/start).
+- **Latency-stable ceiling** — highest arrival rate passing ALL three criteria in EVERY round (the conservative, headline number).
+- **Durability ceiling** — highest rate that still persisted 100% of completed requests, even if p99 exceeded the SLO. A gateway can be durable-but-slow above its latency-stable ceiling.
+- **Crash point** — the rate at which the process was actually killed (OOM), or "—" if it never crashed.
+
+### How to read a step verdict — "FAIL" is against a strict SLO, NOT "the system died"
+
+| Verdict | What actually happened |
+|---|---|
+| 🟢 **PASS** | Sustained — memory flat, p99 < 2 s, 100% of records persisted. |
+| 🟡 **FAIL · latency-runaway** | **Alive.** Served 100% of requests and persisted 100% of records — only the p99 tail exceeded 2 s (slow tails under saturation, not a crash). |
+| 🟠 **FAIL · memory-growth** | **Alive.** Served + persisted, but RSS was still climbing — it would eventually exhaust memory if held longer. |
+| 🔴 **FAIL · record-loss** | **The real durability failure.** Served the requests but DROPPED audit records (persisted < completed). |
+| 💀 **OOM** | **The only true death** — the process was killed (out of memory); box auto-recovered via EC2 stop/start. |
+
+Pass = RSS slope ≈ 0 (final 3 min) **and** p99 < 2 s **and** persisted == completed. Read the
+`fail_mode` + `complete_ratio` columns together: a `latency-runaway` row with `complete_ratio = 1.0`
+means the gateway stayed healthy and lost nothing — it was just slow at that extreme rate.
 
 ## Per-row detail
 

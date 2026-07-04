@@ -60,19 +60,44 @@ if rows_tsv:
 else:
     headline = "_(no Phase B rows completed yet)_"
 
+# A step's verdict is against a STRICT SLO — "FAIL" must NOT be read as "crashed". Translate each
+# verdict+mode into plain language so a reader can't confuse "alive but slow" with "dead".
+#   PASS            → sustained (all 3 criteria held)
+#   FAIL/latency-runaway → still served 100% + persisted 100%, but p99 > 2s (slow tails, NOT a crash)
+#   FAIL/memory-growth   → served + persisted, but RSS climbing (would eventually exhaust memory)
+#   FAIL/record-loss     → served requests, but DROPPED audit records (the real durability failure)
+#   OOM             → process killed (out of memory) — the only true "death"
+def outcome(verdict, mode):
+    if verdict == "PASS": return "🟢 sustained"
+    if verdict == "OOM":  return "💀 crashed (OOM — process killed)"
+    return {
+        "latency-runaway": "🟡 alive: 100% served + persisted, but p99 > SLO (slow tails, not a crash)",
+        "memory-growth":   "🟠 alive: served + persisted, but memory climbing (would eventually OOM)",
+        "record-loss":     "🔴 DROPPED audit records (durability failure) — still served requests",
+    }.get(mode, f"FAIL ({mode})")
+
 # phase A summary + per-row detail
 summary, detail = [], []
 for rowdir in sorted(glob.glob(os.path.join(raw, "*", ""))):
     row = os.path.basename(rowdir.rstrip("/"))
     steps = rd(os.path.join(rowdir, "phaseA", "steps.tsv")).strip().splitlines()
     if len(steps) > 1:
-        ceil, first_fail = 0, ("—", "—")
+        # durability ceiling = highest rate that persisted 100% (any round); latency-stable ceiling =
+        # highest rate PASSing all criteria in ALL rounds. They differ when the top rate is durable
+        # but latency-variable (e.g. nexus @24k) — report BOTH so a lone "ceiling" can't mislead.
+        pass_rate, dur_rate, crash = 0, 0, "—"
+        seen_rates = {}
         for l in steps[1:]:
             f = l.split("\t")
-            if len(f) > 3:
-                if f[2] == "PASS": ceil = max(ceil, int(float(f[1])))
-                elif first_fail == ("—", "—"): first_fail = (f[1], f[3])
-        summary.append(f"| {row} | {ceil or '—'} | {first_fail[0]} | {first_fail[1]} |")
+            if len(f) < 13: continue
+            r = int(float(f[1])); ok = (f[2] == "PASS"); ratio = float(f[12])
+            seen_rates.setdefault(r, []).append(ok)
+            if ok: pass_rate = max(pass_rate, r)
+            if ratio >= 0.999: dur_rate = max(dur_rate, r)
+            if f[2] == "OOM" and crash == "—": crash = f"{r} req/s"
+        # latency-stable = highest rate that PASSed in EVERY round it ran
+        stable = max((r for r, oks in seen_rates.items() if all(oks)), default=0)
+        summary.append(f"| {row} | **{stable or '—'}** | {dur_rate or '—'} | {crash} |")
     for phase in ("phaseA", "phaseB"):
         rep = rd(os.path.join(rowdir, phase, f"PHASE-{phase[-1].upper()}-REPORT.md")).strip()
         if rep:
