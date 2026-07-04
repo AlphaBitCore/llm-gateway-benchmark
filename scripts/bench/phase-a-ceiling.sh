@@ -97,7 +97,10 @@ rss_mb(){ on "$GW" "pids=\$(pgrep -f '$RSS_PAT'); tot=0; for p in \$pids; do r=\
 # Host unavailable-memory % (the 80% watchdog) — (MemTotal-MemAvailable)/MemTotal.
 host_mem_pct(){ on "$GW" "awk '/MemTotal/{t=\$2}/MemAvailable/{a=\$2}END{printf \"%d\",(t-a)/t*100}' /proc/meminfo" 2>/dev/null; }
 # Count durable records on the dedicated DB box (persisted). psql runs ON the db box (localhost rule).
-gw_restart(){ on "$GW" "sudo systemctl restart $GW" >/dev/null 2>&1; sleep 4; }
+gw_restart(){ # restart the gateway's unit(s) in order (nexus: hub→cp→gw); wait for nexus to serve again
+  for s in $(gw_services "$GW"); do on "$GW" "sudo systemctl restart $s" >/dev/null 2>&1; done
+  if [ "$GW" = nexus ]; then on nexus 'for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3050/healthz 2>/dev/null && break; sleep 1; done' >/dev/null 2>&1; else sleep 4; fi
+}
 
 push_profile(){
   local f="$BENCH_DIR/profiles/${PROFILE}.json"
@@ -122,8 +125,8 @@ recover_box(){
   aws "${AWSR[@]}" ec2 start-instances --instance-ids "$id" >/dev/null 2>&1
   aws "${AWSR[@]}" ec2 wait instance-running --instance-ids "$id" 2>/dev/null
   for _ in $(seq 1 30); do gw_reachable && break; sleep 6; done
-  on "$GW" "sudo systemctl is-active $GW >/dev/null || sudo systemctl start $GW" >/dev/null 2>&1
-  sleep 5
+  for s in $(gw_services "$GW"); do on "$GW" "sudo systemctl restart $s" >/dev/null 2>&1; done   # bring services up IN ORDER (a bare `start $GW` was a no-op for nexus → box came back not draining)
+  if [ "$GW" = nexus ]; then on nexus 'for i in $(seq 1 90); do curl -fsS -o /dev/null http://127.0.0.1:3050/healthz 2>/dev/null && break; sleep 1; done' >/dev/null 2>&1; else sleep 5; fi
   note "recover: $GW back up"
 }
 

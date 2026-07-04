@@ -80,6 +80,11 @@ PORT_agentgateway="8090"; PATH_agentgateway="/v1/chat/completions";      MODEL_a
 # auth (mock ignores the key; nexus mints/reads a real VK on the box). litellm now enforces
 # a master_key (Ansible group_vars litellm_master_key) — keep these two in sync.
 AUTH_nexus="auto"; AUTH_litellm="Bearer sk-benchpass"; AUTH_default="Bearer sk-bench"
+# systemd units per gateway (restart order matters for nexus: hub→control-plane→ai-gateway, so the
+# gateway re-reads config the hub/cp publish). A bare `$GW` is NOT a unit for nexus — using it made
+# gw_restart a silent no-op (nexus never got a clean restart between steps, so a step's memory/backlog
+# carried into the next, and OOM-recovery never actually restarted it). Other gateways: unit == role.
+gw_services(){ case "$1" in nexus) echo "nexus-hub nexus-control-plane nexus-ai-gateway";; *) echo "$1";; esac; }
 # per-request log table each gateway persists (verify-audit counts these); clean truncates CLEAN_TABLES
 AUDIT_TABLE_nexus="traffic_event"; AUDIT_TABLE_bifrost="logs"; AUDIT_TABLE_agentgateway="request_logs"
 CLEAN_TABLES_nexus="traffic_event,traffic_event_payload,traffic_event_normalized,traffic_event_normalize_skip"

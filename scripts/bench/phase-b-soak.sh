@@ -90,7 +90,10 @@ if store_needs_db "$GW" && [ -z "$DBPRIV" ]; then die "no dedicated DB box '${GW
 
 rss_mb(){ on "$GW" "pids=\$(pgrep -f '$RSS_PAT'); tot=0; for p in \$pids; do r=\$(awk '/^VmRSS:/{print \$2}' /proc/\$p/status 2>/dev/null); tot=\$((tot+\${r:-0})); done; echo \$((tot/1024))" 2>/dev/null; }
 host_mem_pct(){ on "$GW" "awk '/MemTotal/{t=\$2}/MemAvailable/{a=\$2}END{printf \"%d\",(t-a)/t*100}' /proc/meminfo" 2>/dev/null; }
-gw_restart(){ on "$GW" "sudo systemctl restart $GW" >/dev/null 2>&1; sleep 4; }
+gw_restart(){ # restart the gateway's unit(s) in order (nexus: hub→cp→gw); wait for nexus to serve again
+  for s in $(gw_services "$GW"); do on "$GW" "sudo systemctl restart $s" >/dev/null 2>&1; done
+  if [ "$GW" = nexus ]; then on nexus 'for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3050/healthz 2>/dev/null && break; sleep 1; done' >/dev/null 2>&1; else sleep 4; fi
+}
 # FAULT (spec §1/§2): the minute-15 backend outage, per store kind (lib.sh store_fault): stop PG on
 # <gw>-db · stop ClickHouse on tensorzero-db · rotate kong's file-log · no-op for portkey (none).
 fault_inject(){ note "FAULT: $STORE outage for ${FAULT_DUR}s (minute $((FAULT_AT/60)))"; store_fault "$GW" "$FAULT_DUR"; note "FAULT: recovered"; }
@@ -107,8 +110,8 @@ recover_box(){
   aws "${AWSR[@]}" ec2 start-instances --instance-ids "$id" >/dev/null 2>&1
   aws "${AWSR[@]}" ec2 wait instance-running --instance-ids "$id" 2>/dev/null
   for _ in $(seq 1 30); do gw_reachable && break; sleep 6; done
-  on "$GW" "sudo systemctl is-active $GW >/dev/null || sudo systemctl start $GW" >/dev/null 2>&1
-  sleep 5; note "recover: $GW back up"
+  for s in $(gw_services "$GW"); do on "$GW" "sudo systemctl restart $s" >/dev/null 2>&1; done   # bring services up IN ORDER (a bare `start $GW` was a no-op for nexus → box came back not draining)
+  if [ "$GW" = nexus ]; then on nexus 'for i in $(seq 1 90); do curl -fsS -o /dev/null http://127.0.0.1:3050/healthz 2>/dev/null && break; sleep 1; done' >/dev/null 2>&1; else sleep 5; fi; note "recover: $GW back up"
 }
 
 soak_round(){ # <round> → appends a row to steps + returns the worse-case fields via globals
