@@ -59,6 +59,19 @@
         creates: /opt/litellm-venv/lib64/python3.11/site-packages/prisma/client.py
       when: litellm_prisma_schema.stdout | length > 0
 
+    # `generate` only builds the client — it does NOT create the tables. Without a `db push`,
+    # LiteLLM_SpendLogs (and the rest of the schema) never exists, so spend logs silently persist
+    # NOTHING (reconciliation read 0 of every request). Push the schema to litellm-db so the tables
+    # exist before LiteLLM starts. Idempotent (db push syncs; a no-op when already in sync).
+    - name: prisma db push (CREATE the LiteLLM schema on litellm-db — generate alone doesn't)
+      ansible.builtin.command: /opt/litellm-venv/bin/prisma db push --accept-data-loss --schema {{ litellm_prisma_schema.stdout }}
+      environment:
+        PATH: "/opt/litellm-venv/bin:/usr/bin:/bin"
+        DATABASE_URL: "postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@{{ pg_host }}:5432/{{ pg_bench_db }}"
+      register: litellm_db_push
+      changed_when: "'already in sync' not in (litellm_db_push.stdout | default(''))"
+      when: litellm_prisma_schema.stdout | length > 0
+
 - name: LiteLLM config dir
   ansible.builtin.file: { path: /etc/litellm, state: directory, mode: "0755" }
 
