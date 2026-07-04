@@ -1,6 +1,6 @@
 # Audit-Endurance Report — working draft
 
-> Generated 2026-07-05 00:22 by `scripts/bench/ae-report.sh`. Raw data under `results-audit-endurance/raw/`
+> Generated 2026-07-05 01:46 by `scripts/bench/ae-report.sh`. Raw data under `results-audit-endurance/raw/`
 > (pulled from the control box after each completed row; per-request `.jsonl` never leaves the rig).
 > Methodology: `docs/audit-endurance-run-plan.md` (spec v2 — 550/150 tier, open-loop, dedicated DB
 > boxes, ride-to-OOM recorded honestly, n=2).
@@ -41,6 +41,7 @@ at minute 15. Worse of n=2 rounds per row.
 |---|--:|--:|--:|
 | agentgateway | **16000** | 24000 | — |
 | bifrost | **—** | — | — |
+| litellm | **—** | 500 | 1000 req/s |
 | nexus-scanoff | **16000** | 24000 | — |
 | nexus-scanon | **8000** | 24000 | 24000 req/s |
 
@@ -136,6 +137,36 @@ box unreachable) is recorded as verdict OOM with its time-to-OOM, the box auto-r
 
 Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop bifrost-db PG 30s) at 900s, 2 rounds.
 
+### litellm — phaseA
+
+#### Phase A — governed ceiling: litellm
+
+Open-loop arrival-rate steps, 300s each, profile `nonstream-550`, 2 rounds. Persistence ON.
+A step PASSES only if all three hold: RSS slope ≈ 0 over the final 180s (|slope| < 50 MB/min),
+p99 < 2000ms, and persisted/completed ≥ 0.999. No early abort: an OOM (mem ≥ 97% /
+box unreachable) is recorded as verdict OOM with its time-to-OOM, the box auto-recovered (EC2 stop/start), and the run continues.
+
+| round | rate req/s | verdict | fail mode | achieved rps | ok% | p99 ms | RSS base→end MB | slope MB/min | persisted/completed | host mem peak |
+|---|--:|---|---|--:|--:|--:|--:|--:|--:|--:|
+| v1 | 250 | FAIL | memory-growth | 250 | 100.0 | 13 | 10632→11577 | 50.42 | 75000/75000 (1.0000) | 47% |
+| v1 | 500 | FAIL | memory-growth | 500 | 100.0 | 27 | 10229→11438 | 61.08 | 150000/150000 (1.0000) | 51% |
+| v1 | 1000 | FAIL | memory-growth | 0 |  | 0 | 10227→19845 | 1109.61 | 189246/260377 (0.7268) | 88% |
+| v1 | 2000 | FAIL | memory-growth | 0 |  | 0 | 10208→19338 | 1522.39 | 162838/313455 (0.5195) | 93% |
+| v2 | 250 | FAIL | memory-growth | 250 | 100.0 | 15 | 10212→11326 | 100.30 | 75000/75000 (1.0000) | 48% |
+| v2 | 500 | PASS | - | 500 | 100.0 | 27 | 10210→11406 | 8.96 | 150000/150000 (1.0000) | 49% |
+| v2 | 1000 | OOM | OOM@?s | 908 | 69.0 | 131858 | 10210→19465 | 1033.81 | 140356/273979 (0.5123) | 89% |
+| v2 | 2000 | OOM | OOM@299s | 991 | 57.2 | 167247 | 10209→17180 | 1522.11 | 216723/312644 (0.6932) | 97% |
+
+**Governed ceiling: 500 req/s** — the highest open-loop rate that stayed bounded, sane, and complete.
+
+**First failing step (per round):**
+- v1: @250 req/s → memory-growth
+- v2: @250 req/s → memory-growth
+
+**Crash points (OOM — recorded honestly, box auto-recovered):**
+- v2 @1000 req/s → OOM@?s (persisted 140356 of 273979 before dying)
+- v2 @2000 req/s → OOM@299s (persisted 216723 of 312644 before dying)
+
 ### nexus-scanoff — phaseA
 
 #### Phase A — governed ceiling: nexus
@@ -212,11 +243,6 @@ Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop nexus-db PG 30s) at
 ## Campaign timeline (latest)
 
 ```
-[2026-07-04T10:31:39] >>> ROW bifrost (gw=bifrost)
-[2026-07-04T10:32:47] bifrost — PHASE A (full ladder × 2 rounds)…
-[2026-07-04T11:54:32] bifrost — governed ceiling: 0 req/s
-[2026-07-04T11:54:32] bifrost — PHASE B (soak × 2 rounds, minute-15 fault)…
-[2026-07-04T13:00:57] warn: bifrost Phase B returned non-zero
 [2026-07-04T13:00:57] bifrost — row complete
 [2026-07-04T13:00:57] >>> ROW litellm (gw=litellm)
 [2026-07-04T13:00:57] bringing bifrost down (one box at a time)
@@ -242,4 +268,9 @@ Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop nexus-db PG 30s) at
 | bifrost | PG logging | 5000 | yes | yes | 1 | 9000000 | 1588777 | **7411223** |
 | agentgateway | request-log DB (admin-UI store) | 5000 | yes | yes | 0 | 9000000 | 8999932 | **68** |
 [2026-07-04T16:21:14] completed WITH failures/partials — check /home/ec2-user/ae-archive/CAMPAIGN_STATUS.txt.
+[2026-07-04T16:30:35] === AUDIT-ENDURANCE CAMPAIGN START — rows:[litellm] rounds:2 archive:/home/ec2-user/ae-archive ===
+[2026-07-04T16:30:35] >>> ROW litellm (gw=litellm)
+[2026-07-04T16:31:40] litellm — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T17:45:32] litellm — governed ceiling: 500 req/s
+[2026-07-04T17:45:32] litellm — PHASE B (soak × 2 rounds, minute-15 fault)…
 ```
