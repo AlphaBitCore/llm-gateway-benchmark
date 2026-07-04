@@ -1,6 +1,6 @@
 # Audit-Endurance Report — working draft
 
-> Generated 2026-07-04 14:53 by `scripts/bench/ae-report.sh`. Raw data under `results-audit-endurance/raw/`
+> Generated 2026-07-04 18:23 by `scripts/bench/ae-report.sh`. Raw data under `results-audit-endurance/raw/`
 > (pulled from the control box after each completed row; per-request `.jsonl` never leaves the rig).
 > Methodology: `docs/audit-endurance-run-plan.md` (spec v2 — 550/150 tier, open-loop, dedicated DB
 > boxes, ride-to-OOM recorded honestly, n=2).
@@ -30,6 +30,7 @@ at minute 15. Worse of n=2 rounds per row.
 | Gateway | Mode | Load req/s | Survived 30 min | Memory bounded | p99 ms | Records expected | Persisted | **Lost** |
 |---|---|--:|:--:|:--:|--:|--:|--:|--:|
 | nexus-scanoff | full-body audit, scan=off | 5000 | yes | yes | 49 | 9000000 | 8999995 | **5** |
+| nexus-scanon | full-body audit, scan=on | 5000 | yes | yes | 673 | 9000000 | 8999998 | **2** |
 
 
 ## Phase A — governed ceilings (open-loop, 5 min/step, all three criteria)
@@ -38,6 +39,7 @@ at minute 15. Worse of n=2 rounds per row.
 |---|--:|--:|--:|
 | bifrost | **—** | — | — |
 | nexus-scanoff | **16000** | 24000 | — |
+| nexus-scanon | **8000** | 24000 | 24000 req/s |
 
 - **Latency-stable ceiling** — highest arrival rate passing ALL three criteria in EVERY round (the conservative, headline number).
 - **Durability ceiling** — highest rate that still persisted 100% of completed requests, even if p99 exceeded the SLO. A gateway can be durable-but-slow above its latency-stable ceiling.
@@ -130,6 +132,43 @@ box unreachable) is recorded as verdict OOM with its time-to-OOM, the box auto-r
 
 Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop nexus-db PG 30s) at 900s, 2 rounds.
 
+### nexus-scanon — phaseA
+
+#### Phase A — governed ceiling: nexus
+
+Open-loop arrival-rate steps, 300s each, profile `nonstream-550`, 2 rounds. Persistence ON.
+A step PASSES only if all three hold: RSS slope ≈ 0 over the final 180s (|slope| < 50 MB/min),
+p99 < 2000ms, and persisted/completed ≥ 0.999. No early abort: an OOM (mem ≥ 97% /
+box unreachable) is recorded as verdict OOM with its time-to-OOM, the box auto-recovered (EC2 stop/start), and the run continues.
+
+| round | rate req/s | verdict | fail mode | achieved rps | ok% | p99 ms | RSS base→end MB | slope MB/min | persisted/completed | host mem peak |
+|---|--:|---|---|--:|--:|--:|--:|--:|--:|--:|
+| v1 | 2000 | PASS | - | 2000 | 100.0 | 1 | 1273→595 | 9.79 | 600002/600000 (1.0000) | 8% |
+| v1 | 4000 | PASS | - | 4000 | 100.0 | 2 | 684→703 | 6.65 | 1200000/1200000 (1.0000) | 9% |
+| v1 | 8000 | PASS | - | 8000 | 100.0 | 18 | 938→1169 | -29.03 | 2400000/2400000 (1.0000) | 25% |
+| v1 | 16000 | FAIL | latency-runaway | 13123 | 98.7 | 119799 | 1092→22102 | 12.58 | 3979736/3980083 (0.9999) | 78% |
+| v1 | 24000 | OOM | OOM@119s | 4499 | 100.0 | 7290 | 754→26277 | 11487.31 | 1642200/1642244 (1.0000) | 97% |
+| v2 | 2000 | PASS | - | 2000 | 100.0 | 1 | 1191→673 | -4.58 | 600000/600000 (1.0000) | 7% |
+| v2 | 4000 | PASS | - | 4000 | 100.0 | 2 | 528→696 | 5.60 | 1200000/1200000 (1.0000) | 8% |
+| v2 | 8000 | PASS | - | 8000 | 100.0 | 9 | 849→1045 | -16.68 | 2400000/2400000 (1.0000) | 10% |
+| v2 | 16000 | FAIL | latency-runaway | 14555 | 98.8 | 105644 | 856→22151 | 19.81 | 4388185/4388351 (1.0000) | 77% |
+| v2 | 24000 | FAIL | latency-runaway | 0 |  | 0 | 868→868 | 0 | 80/0 () | 6% |
+
+**Governed ceiling: 8000 req/s** — the highest open-loop rate that stayed bounded, sane, and complete.
+
+**First failing step (per round):**
+- v1: @16000 req/s → latency-runaway
+- v2: @16000 req/s → latency-runaway
+
+**Crash points (OOM — recorded honestly, box auto-recovered):**
+- v1 @24000 req/s → OOM@119s (persisted 1642200 of 1642244 before dying)
+
+### nexus-scanon — phaseB
+
+#### Phase B — endurance soak: nexus-scanon
+
+Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop nexus-db PG 30s) at 900s, 2 rounds.
+
 
 ## Campaign timeline (latest)
 
@@ -145,4 +184,10 @@ Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop nexus-db PG 30s) at
 [2026-07-04T06:47:50] >>> ROW nexus-scanon (gw=nexus, hooks=on)
 [2026-07-04T06:47:50] nexus-scanon — setup.sh: NEXUS_HOOKS=on (+ PII gate)
 [2026-07-04T06:48:30] nexus-scanon — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T08:08:13] nexus-scanon — governed ceiling: 8000 req/s
+[2026-07-04T08:08:13] nexus-scanon — PHASE B (soak × 2 rounds, minute-15 fault)…
+[2026-07-04T10:21:01] warn: nexus-scanon Phase B returned non-zero
+[2026-07-04T10:21:02] nexus-scanon — row complete
+[2026-07-04T10:21:02] >>> ROW bifrost (gw=bifrost)
+[2026-07-04T10:21:02] bringing nexus down (one box at a time)
 ```

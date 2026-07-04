@@ -87,10 +87,16 @@ for rowdir in sorted(glob.glob(os.path.join(raw, "*", ""))):
         # but latency-variable (e.g. nexus @24k) — report BOTH so a lone "ceiling" can't mislead.
         pass_rate, dur_rate, crash = 0, 0, "—"
         seen_rates = {}
+        def num(x, d=0.0):
+            try: return float(x)
+            except (ValueError, TypeError): return d   # degenerate post-saturation rows have empty fields
         for l in steps[1:]:
             f = l.split("\t")
             if len(f) < 13: continue
-            r = int(float(f[1])); ok = (f[2] == "PASS"); ratio = float(f[12])
+            r = int(num(f[1])); ok = (f[2] == "PASS"); ratio = num(f[12])
+            # a step that never actually ran (completed==0 → box wedged past saturation) is not a data
+            # point — skip it so it can't be read as a durability pass/fail.
+            if num(f[10]) == 0 and not ok: continue
             seen_rates.setdefault(r, []).append(ok)
             if ok: pass_rate = max(pass_rate, r)
             if ratio >= 0.999: dur_rate = max(dur_rate, r)

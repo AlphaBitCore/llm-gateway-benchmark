@@ -222,9 +222,14 @@ run_and_track(){
     WORST_LOST="$R_LOST"; W_SURV="$R_SURV"; W_MEM="$R_MEM"; W_P99="$R_P99"; W_EXP="$R_EXP"; W_PERS="$R_PERS"
   fi
 }
-last_two_diff_pct(){ tail -2 "$ARCHIVE/rounds.tsv" | awk -F'\t' '{v[NR]=$8} END{
+# Do the last two rounds disagree ENOUGH to warrant another round? Relative % alone is wrong near
+# zero: Lost 1 vs 2 of 9M is noise, but reads as 50% and kept retrying pointlessly. Require BOTH an
+# absolute floor (LOST_ABS_FLOOR records) AND >10% relative before calling it a disagreement.
+last_two_diff_pct(){ tail -2 "$ARCHIVE/rounds.tsv" | awk -F'\t' -v floor="${LOST_ABS_FLOOR:-1000}" '{v[NR]=$8} END{
   if(NR<2||v[1]=="N/A"||v[2]=="N/A"){print 0; exit}
-  a=v[1]+0; b=v[2]+0; m=(a>b?a:b); if(m==0){print 0} else printf "%d", ((a>b?a-b:b-a)*100)/m }'; }
+  a=v[1]+0; b=v[2]+0; d=(a>b?a-b:b-a); m=(a>b?a:b)
+  if(d<floor){print 0; exit}                         # tiny absolute gap → treat as agreement (near-zero noise)
+  if(m==0){print 0} else printf "%d", (d*100)/m }'; }
 for r in $(seq 1 "$ROUNDS"); do run_and_track "$r"; done
 extra=0
 while [ "$STORE" != none ] && [ "$(last_two_diff_pct)" -gt 10 ] && [ "$extra" -lt 3 ]; do
