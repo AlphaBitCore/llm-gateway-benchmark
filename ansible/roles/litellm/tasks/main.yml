@@ -147,3 +147,23 @@
   failed_when: "'chatcmpl-mock' not in (r.content | default(''))"
   # The proxy now requires master_key (set in config.yaml general_settings), so the smoke
   # authenticates with it — and so must the benchmark (lib.sh AUTH_litellm = same key).
+
+# psql client to query LiteLLM_SpendLogs on litellm-db over TCP (parity with the agentgateway role).
+- name: psql client (query LiteLLM_SpendLogs on litellm-db)
+  when: litellm_spend_logs | default(true)
+  ansible.builtin.dnf: { name: "postgresql{{ postgres_major | default(16) }}", state: present }
+
+# GOVERNED-MODE GUARD (the check litellm was missing): prove spend logs actually PERSIST. The mock
+# smoke above already sent one request; it must land as a row in LiteLLM_SpendLogs on litellm-db. If
+# the schema was never created (generate without db push) or logging is off, this FAILS the provision
+# LOUDLY instead of the benchmark silently reconciling 0 of every request. Async/batched → retry.
+- name: Smoke — governed spend logs persisted (LiteLLM_SpendLogs > 0)
+  when: litellm_spend_logs | default(true)
+  ansible.builtin.command:
+    cmd: psql -h {{ pg_host }} -U {{ pg_bench_user }} -d {{ pg_bench_db }} -tAc 'SELECT count(*) FROM "LiteLLM_SpendLogs"'
+  environment: { PGPASSWORD: "{{ pg_bench_password }}" }
+  register: litellm_spendcount
+  changed_when: false
+  retries: 12
+  delay: 3
+  until: (litellm_spendcount.stdout | trim | int) > 0
