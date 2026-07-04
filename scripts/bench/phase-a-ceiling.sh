@@ -257,7 +257,14 @@ if [ "$GW" = nexus ] && [ "$AUTH" = auto ]; then
 else VK="${AUTH#Bearer }"; fi
 note "store: $GW → $STORE$( store_needs_db "$GW" && echo " on ${GW}-db" )"
 # Pre-flight gate — the EXISTING suite's health.sh (gateway up + actually routing to the mock).
-GATEWAY="$GW" bash "$BENCH_DIR/health.sh" || die "health gate failed — $GW is not routing to the mock"
+# Health gate WITH RETRY — a just-provisioned/just-restarted gateway can need a few seconds before it
+# routes to the mock (bifrost's provision ends with a restart handler; the first probe hit that ~2s
+# window and died — but it was healthy moments later). Retry up to ~90s before declaring it down.
+_hg=0; for _i in $(seq 1 9); do
+  if GATEWAY="$GW" bash "$BENCH_DIR/health.sh" >/dev/null 2>&1; then _hg=1; break; fi
+  note "health gate: $GW not ready yet (attempt $_i) — waiting 10s"; sleep 10
+done
+[ "$_hg" = 1 ] || { GATEWAY="$GW" bash "$BENCH_DIR/health.sh"; die "health gate failed after retries — $GW is not routing to the mock"; }
 
 # CONFIG GATE — after every `gateway.sh up`, prove the intended config actually took effect before
 # measuring. Fail-fast (die): a number measured on the wrong config is worse than no number.

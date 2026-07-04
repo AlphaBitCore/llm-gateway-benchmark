@@ -205,7 +205,14 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms
 note "=== PHASE B — $ROW_LABEL (gw:$GW) @${LOAD} req/s · ${DURATION}s · fault@${FAULT_AT}s for ${FAULT_DUR}s · rounds:$ROUNDS ==="
 on "$GW" true >/dev/null 2>&1 || die "$GW box not reachable"
 # Pre-flight gate — the EXISTING suite's health.sh (gateway up + actually routing to the mock).
-GATEWAY="$GW" bash "$BENCH_DIR/health.sh" || die "health gate failed — $GW is not routing to the mock"
+# Health gate WITH RETRY — a just-provisioned/just-restarted gateway can need a few seconds before it
+# routes to the mock (bifrost's provision ends with a restart handler; the first probe hit that ~2s
+# window and died — but it was healthy moments later). Retry up to ~90s before declaring it down.
+_hg=0; for _i in $(seq 1 9); do
+  if GATEWAY="$GW" bash "$BENCH_DIR/health.sh" >/dev/null 2>&1; then _hg=1; break; fi
+  note "health gate: $GW not ready yet (attempt $_i) — waiting 10s"; sleep 10
+done
+[ "$_hg" = 1 ] || { GATEWAY="$GW" bash "$BENCH_DIR/health.sh"; die "health gate failed after retries — $GW is not routing to the mock"; }
 if [ "$GW" = nexus ] && [ "$AUTH" = auto ]; then
   VK="$(on nexus 'sudo cat /etc/nexus/bench-vk 2>/dev/null')"; [ -n "$VK" ] || die "nexus VK not found (/etc/nexus/bench-vk)"
 else VK="${AUTH#Bearer }"; fi
