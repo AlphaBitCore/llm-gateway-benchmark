@@ -1,6 +1,6 @@
 # Audit-Endurance Report — working draft
 
-> Generated 2026-07-04 21:05 by `scripts/bench/ae-report.sh`. Raw data under `results-audit-endurance/raw/`
+> Generated 2026-07-05 00:22 by `scripts/bench/ae-report.sh`. Raw data under `results-audit-endurance/raw/`
 > (pulled from the control box after each completed row; per-request `.jsonl` never leaves the rig).
 > Methodology: `docs/audit-endurance-run-plan.md` (spec v2 — 550/150 tier, open-loop, dedicated DB
 > boxes, ride-to-OOM recorded honestly, n=2).
@@ -32,12 +32,14 @@ at minute 15. Worse of n=2 rounds per row.
 | nexus-scanoff | full-body audit, scan=off | 5000 | yes | yes | 49 | 9000000 | 8999995 | **5** |
 | nexus-scanon | full-body audit, scan=on | 5000 | yes | yes | 673 | 9000000 | 8999998 | **2** |
 | bifrost | PG logging | 5000 | yes | yes | 1 | 9000000 | 1588777 | **7411223** |
+| agentgateway | request-log DB (admin-UI store) | 5000 | yes | yes | 0 | 9000000 | 8999932 | **68** |
 
 
 ## Phase A — governed ceilings (open-loop, 5 min/step, all three criteria)
 
 | Row | Latency-stable ceiling (req/s) | Durability ceiling (req/s) | Crash point (OOM) |
 |---|--:|--:|--:|
+| agentgateway | **16000** | 24000 | — |
 | bifrost | **—** | — | — |
 | nexus-scanoff | **16000** | 24000 | — |
 | nexus-scanon | **8000** | 24000 | 24000 req/s |
@@ -61,6 +63,42 @@ Pass = RSS slope ≈ 0 (final 3 min) **and** p99 < 2 s **and** persisted == comp
 means the gateway stayed healthy and lost nothing — it was just slow at that extreme rate.
 
 ## Per-row detail
+
+### agentgateway — phaseA
+
+#### Phase A — governed ceiling: agentgateway
+
+Open-loop arrival-rate steps, 300s each, profile `nonstream-550`, 2 rounds. Persistence ON.
+A step PASSES only if all three hold: RSS slope ≈ 0 over the final 180s (|slope| < 50 MB/min),
+p99 < 2000ms, and persisted/completed ≥ 0.999. No early abort: an OOM (mem ≥ 97% /
+box unreachable) is recorded as verdict OOM with its time-to-OOM, the box auto-recovered (EC2 stop/start), and the run continues.
+
+| round | rate req/s | verdict | fail mode | achieved rps | ok% | p99 ms | RSS base→end MB | slope MB/min | persisted/completed | host mem peak |
+|---|--:|---|---|--:|--:|--:|--:|--:|--:|--:|
+| v1 | 2000 | PASS | - | 2000 | 100.0 | 1 | 22→44 | 2.52 | 600000/600000 (1.0000) | 2% |
+| v1 | 4000 | FAIL | latency-runaway | 4000 | 100.0 | 0 | 22→45 | 0.24 | 1200000/1200000 (1.0000) | 2% |
+| v1 | 8000 | FAIL | memory-growth | 8000 | 100.0 | 0 | 21→184 | 93.27 | 2400000/2400000 (1.0000) | 2% |
+| v1 | 16000 | PASS | - | 16000 | 100.0 | 1 | 22→82 | -17.40 | 4800000/4800000 (1.0000) | 3% |
+| v1 | 24000 | FAIL | memory-growth | 23999 | 100.0 | 1585 | 22→9633 | 1188.17 | 7199972/7199972 (1.0000) | 31% |
+| v2 | 2000 | PASS | - | 1999 | 100.0 | 1 | 22→37 | 0.09 | 599998/599998 (1.0000) | 2% |
+| v2 | 4000 | FAIL | latency-runaway | 4000 | 100.0 | 0 | 22→41 | 0.29 | 1200000/1200000 (1.0000) | 2% |
+| v2 | 8000 | FAIL | latency-runaway | 8000 | 100.0 | 0 | 22→62 | 1.63 | 2400000/2400000 (1.0000) | 2% |
+| v2 | 16000 | PASS | - | 16000 | 100.0 | 2 | 22→95 | -37.63 | 4800000/4800000 (1.0000) | 5% |
+| v2 | 24000 | FAIL | memory-growth | 24000 | 100.0 | 2514 | 25→9533 | 1236.24 | 7200000/7200000 (1.0000) | 31% |
+
+**Governed ceiling: 16000 req/s** — the highest open-loop rate that stayed bounded, sane, and complete.
+
+**First failing step (per round):**
+- v1: @4000 req/s → latency-runaway
+- v2: @4000 req/s → latency-runaway
+
+**Crash points (OOM — recorded honestly, box auto-recovered):**
+
+### agentgateway — phaseB
+
+#### Phase B — endurance soak: agentgateway
+
+Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop agentgateway-db PG 30s) at 900s, 2 rounds.
 
 ### bifrost — phaseA
 
@@ -174,28 +212,6 @@ Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop nexus-db PG 30s) at
 ## Campaign timeline (latest)
 
 ```
-[2026-07-04T03:41:37] === AUDIT-ENDURANCE CAMPAIGN START — rows:[nexus-scanoff nexus-scanon bifrost litellm agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
-[2026-07-04T03:41:37] >>> ROW nexus-scanoff (gw=nexus, hooks=off)
-[2026-07-04T03:45:11] nexus-scanoff — setup.sh: NEXUS_HOOKS=off (+ PII gate)
-[2026-07-04T03:45:13] nexus-scanoff — PHASE A (full ladder × 2 rounds)…
-[2026-07-04T05:08:15] nexus-scanoff — governed ceiling: 24000 req/s
-[2026-07-04T05:08:15] nexus-scanoff — PHASE B (soak × 2 rounds, minute-15 fault)…
-[2026-07-04T06:47:49] warn: nexus-scanoff Phase B returned non-zero
-[2026-07-04T06:47:50] nexus-scanoff — row complete
-[2026-07-04T06:47:50] >>> ROW nexus-scanon (gw=nexus, hooks=on)
-[2026-07-04T06:47:50] nexus-scanon — setup.sh: NEXUS_HOOKS=on (+ PII gate)
-[2026-07-04T06:48:30] nexus-scanon — PHASE A (full ladder × 2 rounds)…
-[2026-07-04T08:08:13] nexus-scanon — governed ceiling: 8000 req/s
-[2026-07-04T08:08:13] nexus-scanon — PHASE B (soak × 2 rounds, minute-15 fault)…
-[2026-07-04T10:21:01] warn: nexus-scanon Phase B returned non-zero
-[2026-07-04T10:21:02] nexus-scanon — row complete
-[2026-07-04T10:21:02] >>> ROW bifrost (gw=bifrost)
-[2026-07-04T10:21:02] bringing nexus down (one box at a time)
-[2026-07-04T10:26:54] bifrost — PHASE A (full ladder × 2 rounds)…
-[2026-07-04T10:26:55] warn: bifrost Phase A returned non-zero
-[2026-07-04T10:26:56] bifrost — governed ceiling: 0 req/s
-[2026-07-04T10:26:56] bifrost — PHASE B (soak × 2 rounds, minute-15 fault)…
-[2026-07-04T10:31:39] === AUDIT-ENDURANCE CAMPAIGN START — rows:[bifrost litellm agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
 [2026-07-04T10:31:39] >>> ROW bifrost (gw=bifrost)
 [2026-07-04T10:32:47] bifrost — PHASE A (full ladder × 2 rounds)…
 [2026-07-04T11:54:32] bifrost — governed ceiling: 0 req/s
@@ -204,4 +220,26 @@ Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop nexus-db PG 30s) at
 [2026-07-04T13:00:57] bifrost — row complete
 [2026-07-04T13:00:57] >>> ROW litellm (gw=litellm)
 [2026-07-04T13:00:57] bringing bifrost down (one box at a time)
+[2026-07-04T13:05:33] litellm — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T13:32:50] === AUDIT-ENDURANCE CAMPAIGN START — rows:[litellm agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
+[2026-07-04T13:32:50] >>> ROW litellm (gw=litellm)
+[2026-07-04T13:33:57] litellm — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T13:48:22] === AUDIT-ENDURANCE CAMPAIGN START — rows:[agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
+[2026-07-04T13:48:22] >>> ROW agentgateway (gw=agentgateway)
+[2026-07-04T13:50:45] agentgateway — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T15:12:36] agentgateway — governed ceiling: 16000 req/s
+[2026-07-04T15:12:36] agentgateway — PHASE B (soak × 2 rounds, minute-15 fault)…
+[2026-07-04T16:19:04] warn: agentgateway Phase B returned non-zero
+[2026-07-04T16:19:05] agentgateway — row complete
+[2026-07-04T16:19:05] bringing agentgateway down (campaign end)
+[2026-07-04T16:21:14] === CAMPAIGN COMPLETE — headline table: ===
+# Phase B — endurance soak (headline)
+
+| Gateway | Mode | Load req/s | Survived 30 min | Memory bounded | p99 ms | Records expected | Persisted | **Lost** |
+|---|---|--:|:--:|:--:|--:|--:|--:|--:|
+| nexus-scanoff | full-body audit, scan=off | 5000 | yes | yes | 49 | 9000000 | 8999995 | **5** |
+| nexus-scanon | full-body audit, scan=on | 5000 | yes | yes | 673 | 9000000 | 8999998 | **2** |
+| bifrost | PG logging | 5000 | yes | yes | 1 | 9000000 | 1588777 | **7411223** |
+| agentgateway | request-log DB (admin-UI store) | 5000 | yes | yes | 0 | 9000000 | 8999932 | **68** |
+[2026-07-04T16:21:14] completed WITH failures/partials — check /home/ec2-user/ae-archive/CAMPAIGN_STATUS.txt.
 ```

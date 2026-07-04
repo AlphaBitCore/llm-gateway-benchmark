@@ -1,0 +1,65 @@
+[2026-07-04T13:50:45] === PHASE A — governed ceiling · gw:agentgateway · rates:{2000 4000 8000 16000 24000} · 300s/step · rounds:2 · SLO p99<2000ms ===
+[2026-07-04T13:50:46] store: agentgateway → pg on agentgateway-db
+[2026-07-04T13:50:46] config gate: agentgateway-db shared_buffers=8GB listen_addresses=*
+[2026-07-04T13:50:47] config gate: agentgateway → 10.20.2.170 wiring verified ✓
+[2026-07-04T13:50:47] v1 @2000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T13:58:56]   drain: agentgateway settled after 120+15s (persisted stabilized at 600000)
+[2026-07-04T13:58:56] v1 @2000: PASS (-)  rps=2000 ok=100.0% p99=1ms rss 22→44MB slope=2.52MB/min persisted=600000/600000 (1.0000) hostmem_peak=2%
+[2026-07-04T13:58:56] v1 @4000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T14:07:06]   drain: agentgateway settled after 120+15s (persisted stabilized at 1200000)
+[2026-07-04T14:07:06] v1 @4000: FAIL (latency-runaway)  rps=4000 ok=100.0% p99=0ms rss 22→45MB slope=0.24MB/min persisted=1200000/1200000 (1.0000) hostmem_peak=2%
+[2026-07-04T14:07:06] v1 @8000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T14:15:17]   drain: agentgateway settled after 120+15s (persisted stabilized at 2400000)
+[2026-07-04T14:15:17] v1 @8000: FAIL (memory-growth)  rps=8000 ok=100.0% p99=0ms rss 21→184MB slope=93.27MB/min persisted=2400000/2400000 (1.0000) hostmem_peak=2%
+[2026-07-04T14:15:17] v1 @16000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T14:23:28]   drain: agentgateway settled after 120+15s (persisted stabilized at 4800000)
+[2026-07-04T14:23:28] v1 @16000: PASS (-)  rps=16000 ok=100.0% p99=1ms rss 22→82MB slope=-17.40MB/min persisted=4800000/4800000 (1.0000) hostmem_peak=3%
+[2026-07-04T14:23:28] v1 @24000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T14:31:40]   drain: agentgateway settled after 120+15s (persisted stabilized at 7199972)
+[2026-07-04T14:31:40] v1 @24000: FAIL (memory-growth)  rps=23999 ok=100.0% p99=1585ms rss 22→9633MB slope=1188.17MB/min persisted=7199972/7199972 (1.0000) hostmem_peak=31%
+[2026-07-04T14:31:40] v2 @2000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T14:39:51]   drain: agentgateway settled after 120+15s (persisted stabilized at 599998)
+[2026-07-04T14:39:51] v2 @2000: PASS (-)  rps=1999 ok=100.0% p99=1ms rss 22→37MB slope=0.09MB/min persisted=599998/599998 (1.0000) hostmem_peak=2%
+[2026-07-04T14:39:51] v2 @4000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T14:48:01]   drain: agentgateway settled after 120+15s (persisted stabilized at 1200000)
+[2026-07-04T14:48:01] v2 @4000: FAIL (latency-runaway)  rps=4000 ok=100.0% p99=0ms rss 22→41MB slope=0.29MB/min persisted=1200000/1200000 (1.0000) hostmem_peak=2%
+[2026-07-04T14:48:01] v2 @8000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T14:56:11]   drain: agentgateway settled after 120+15s (persisted stabilized at 2400000)
+[2026-07-04T14:56:11] v2 @8000: FAIL (latency-runaway)  rps=8000 ok=100.0% p99=0ms rss 22→62MB slope=1.63MB/min persisted=2400000/2400000 (1.0000) hostmem_peak=2%
+[2026-07-04T14:56:11] v2 @16000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T15:04:22]   drain: agentgateway settled after 120+15s (persisted stabilized at 4800000)
+[2026-07-04T15:04:22] v2 @16000: PASS (-)  rps=16000 ok=100.0% p99=2ms rss 22→95MB slope=-37.63MB/min persisted=4800000/4800000 (1.0000) hostmem_peak=5%
+[2026-07-04T15:04:22] v2 @24000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-04T15:12:35]   drain: agentgateway settled after 120+15s (persisted stabilized at 7200000)
+[2026-07-04T15:12:35] v2 @24000: FAIL (memory-growth)  rps=24000 ok=100.0% p99=2514ms rss 25→9533MB slope=1236.24MB/min persisted=7200000/7200000 (1.0000) hostmem_peak=31%
+[2026-07-04T15:12:35] === DONE — report: /home/ec2-user/ae-archive/agentgateway/phaseA/PHASE-A-REPORT.md ===

@@ -28,3 +28,25 @@
 [2026-07-04T13:00:57] bifrost — row complete
 [2026-07-04T13:00:57] >>> ROW litellm (gw=litellm)
 [2026-07-04T13:00:57] bringing bifrost down (one box at a time)
+[2026-07-04T13:05:33] litellm — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T13:32:50] === AUDIT-ENDURANCE CAMPAIGN START — rows:[litellm agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
+[2026-07-04T13:32:50] >>> ROW litellm (gw=litellm)
+[2026-07-04T13:33:57] litellm — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T13:48:22] === AUDIT-ENDURANCE CAMPAIGN START — rows:[agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
+[2026-07-04T13:48:22] >>> ROW agentgateway (gw=agentgateway)
+[2026-07-04T13:50:45] agentgateway — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T15:12:36] agentgateway — governed ceiling: 16000 req/s
+[2026-07-04T15:12:36] agentgateway — PHASE B (soak × 2 rounds, minute-15 fault)…
+[2026-07-04T16:19:04] warn: agentgateway Phase B returned non-zero
+[2026-07-04T16:19:05] agentgateway — row complete
+[2026-07-04T16:19:05] bringing agentgateway down (campaign end)
+[2026-07-04T16:21:14] === CAMPAIGN COMPLETE — headline table: ===
+# Phase B — endurance soak (headline)
+
+| Gateway | Mode | Load req/s | Survived 30 min | Memory bounded | p99 ms | Records expected | Persisted | **Lost** |
+|---|---|--:|:--:|:--:|--:|--:|--:|--:|
+| nexus-scanoff | full-body audit, scan=off | 5000 | yes | yes | 49 | 9000000 | 8999995 | **5** |
+| nexus-scanon | full-body audit, scan=on | 5000 | yes | yes | 673 | 9000000 | 8999998 | **2** |
+| bifrost | PG logging | 5000 | yes | yes | 1 | 9000000 | 1588777 | **7411223** |
+| agentgateway | request-log DB (admin-UI store) | 5000 | yes | yes | 0 | 9000000 | 8999932 | **68** |
+[2026-07-04T16:21:14] completed WITH failures/partials — check /home/ec2-user/ae-archive/CAMPAIGN_STATUS.txt.
