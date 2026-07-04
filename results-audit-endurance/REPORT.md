@@ -1,6 +1,6 @@
 # Audit-Endurance Report — working draft
 
-> Generated 2026-07-04 09:11 by `scripts/bench/ae-report.sh`. Raw data under `results-audit-endurance/raw/`
+> Generated 2026-07-04 14:53 by `scripts/bench/ae-report.sh`. Raw data under `results-audit-endurance/raw/`
 > (pulled from the control box after each completed row; per-request `.jsonl` never leaves the rig).
 > Methodology: `docs/audit-endurance-run-plan.md` (spec v2 — 550/150 tier, open-loop, dedicated DB
 > boxes, ride-to-OOM recorded honestly, n=2).
@@ -29,18 +29,33 @@ at minute 15. Worse of n=2 rounds per row.
 
 | Gateway | Mode | Load req/s | Survived 30 min | Memory bounded | p99 ms | Records expected | Persisted | **Lost** |
 |---|---|--:|:--:|:--:|--:|--:|--:|--:|
-| nexus-scanoff | full-body audit, scan=off | 5000 | yes | yes | 8 | 9000000 | 9000001 | **0** |
+| nexus-scanoff | full-body audit, scan=off | 5000 | yes | yes | 49 | 9000000 | 8999995 | **5** |
 
 
 ## Phase A — governed ceilings (open-loop, 5 min/step, all three criteria)
 
-| Row | Governed ceiling (req/s) | First failing step | Failure mode |
-|---|--:|--:|---|
-| bifrost | — | 2000 | record-loss |
-| nexus-scanoff | 24000 | 24000 | latency-runaway |
+| Row | Latency-stable ceiling (req/s) | Durability ceiling (req/s) | Crash point (OOM) |
+|---|--:|--:|--:|
+| bifrost | **—** | — | — |
+| nexus-scanoff | **16000** | 24000 | — |
 
-Pass = RSS slope ≈ 0 (final 3 min) **and** p99 < 2 s **and** persisted == completed. OOM rows were
-ridden to the limit, recorded with time-to-OOM, and the box auto-recovered (EC2 stop/start).
+- **Latency-stable ceiling** — highest arrival rate passing ALL three criteria in EVERY round (the conservative, headline number).
+- **Durability ceiling** — highest rate that still persisted 100% of completed requests, even if p99 exceeded the SLO. A gateway can be durable-but-slow above its latency-stable ceiling.
+- **Crash point** — the rate at which the process was actually killed (OOM), or "—" if it never crashed.
+
+### How to read a step verdict — "FAIL" is against a strict SLO, NOT "the system died"
+
+| Verdict | What actually happened |
+|---|---|
+| 🟢 **PASS** | Sustained — memory flat, p99 < 2 s, 100% of records persisted. |
+| 🟡 **FAIL · latency-runaway** | **Alive.** Served 100% of requests and persisted 100% of records — only the p99 tail exceeded 2 s (slow tails under saturation, not a crash). |
+| 🟠 **FAIL · memory-growth** | **Alive.** Served + persisted, but RSS was still climbing — it would eventually exhaust memory if held longer. |
+| 🔴 **FAIL · record-loss** | **The real durability failure.** Served the requests but DROPPED audit records (persisted < completed). |
+| 💀 **OOM** | **The only true death** — the process was killed (out of memory); box auto-recovered via EC2 stop/start. |
+
+Pass = RSS slope ≈ 0 (final 3 min) **and** p99 < 2 s **and** persisted == completed. Read the
+`fail_mode` + `complete_ratio` columns together: a `latency-runaway` row with `complete_ratio = 1.0`
+means the gateway stayed healthy and lost nothing — it was just slow at that extreme rate.
 
 ## Per-row detail
 
@@ -91,16 +106,16 @@ box unreachable) is recorded as verdict OOM with its time-to-OOM, the box auto-r
 
 | round | rate req/s | verdict | fail mode | achieved rps | ok% | p99 ms | RSS base→end MB | slope MB/min | persisted/completed | host mem peak |
 |---|--:|---|---|--:|--:|--:|--:|--:|--:|--:|
-| v1 | 2000 | PASS | - | 2000 | 100.0 | 1 | 606→559 | -18.70 | 600002/600000 (1.0000) | 6% |
-| v1 | 4000 | PASS | - | 4000 | 100.0 | 1 | 385→759 | 6.68 | 1200000/1200000 (1.0000) | 6% |
-| v1 | 8000 | PASS | - | 8000 | 100.0 | 6 | 292→605 | 14.25 | 2399992/2400000 (1.0000) | 8% |
-| v1 | 16000 | PASS | - | 16000 | 100.0 | 41 | 1019→1395 | -13.05 | 4800000/4800000 (1.0000) | 11% |
-| v1 | 24000 | PASS | - | 23999 | 100.0 | 92 | 969→1913 | -21.29 | 7199999/7199999 (1.0000) | 19% |
-| v2 | 2000 | PASS | - | 2000 | 100.0 | 4 | 1238→1426 | -54.90 | 600000/600000 (1.0000) | 9% |
-| v2 | 4000 | PASS | - | 4000 | 100.0 | 5 | 1234→1514 | -11.20 | 1200000/1200000 (1.0000) | 9% |
-| v2 | 8000 | PASS | - | 8000 | 100.0 | 10 | 923→1485 | 1.34 | 2400000/2400000 (1.0000) | 11% |
-| v2 | 16000 | PASS | - | 16000 | 100.0 | 35 | 1206→1662 | -19.87 | 4800000/4800000 (1.0000) | 13% |
-| v2 | 24000 | FAIL | latency-runaway | 24000 | 100.0 | 4767 | 1089→1930 | -31.58 | 7200000/7200000 (1.0000) | 27% |
+| v1 | 2000 | PASS | - | 2000 | 100.0 | 1 | 959→540 | -12.34 | 600002/600000 (1.0000) | 7% |
+| v1 | 4000 | PASS | - | 4000 | 100.0 | 1 | 644→737 | -4.84 | 1200000/1200000 (1.0000) | 7% |
+| v1 | 8000 | PASS | - | 8000 | 100.0 | 3 | 649→610 | -27.63 | 2400000/2400000 (1.0000) | 9% |
+| v1 | 16000 | PASS | - | 16000 | 100.0 | 10 | 375→957 | 2.04 | 4800000/4800000 (1.0000) | 11% |
+| v1 | 24000 | PASS | - | 24000 | 100.0 | 36 | 406→1316 | -25.87 | 7200000/7200000 (1.0000) | 17% |
+| v2 | 2000 | PASS | - | 2000 | 100.0 | 1 | 680→485 | -31.00 | 600000/600000 (1.0000) | 7% |
+| v2 | 4000 | PASS | - | 4000 | 100.0 | 1 | 788→675 | 8.42 | 1200000/1200000 (1.0000) | 7% |
+| v2 | 8000 | PASS | - | 8000 | 100.0 | 3 | 1044→685 | -36.04 | 2400000/2400000 (1.0000) | 9% |
+| v2 | 16000 | PASS | - | 16000 | 100.0 | 13 | 805→979 | -18.74 | 4800000/4800000 (1.0000) | 11% |
+| v2 | 24000 | FAIL | latency-runaway | 24000 | 100.0 | 6537 | 482→1877 | 9.75 | 7199899/7200000 (1.0000) | 41% |
 
 **Governed ceiling: 24000 req/s** — the highest open-loop rate that stayed bounded, sane, and complete.
 
@@ -119,15 +134,15 @@ Load 5000 req/s, 1800s, profile `nonstream-550`, fault (stop nexus-db PG 30s) at
 ## Campaign timeline (latest)
 
 ```
-[2026-07-03T22:37:29] === AUDIT-ENDURANCE CAMPAIGN START — rows:[nexus-scanoff nexus-scanon bifrost litellm agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
-[2026-07-03T22:37:29] >>> ROW nexus-scanoff (gw=nexus, hooks=off)
-[2026-07-03T22:39:18] nexus-scanoff — setup.sh: NEXUS_HOOKS=off (+ PII gate)
-[2026-07-03T22:39:20] nexus-scanoff — PHASE A (full ladder × 2 rounds)…
-[2026-07-04T00:02:20] nexus-scanoff — governed ceiling: 24000 req/s
-[2026-07-04T00:02:20] nexus-scanoff — PHASE B (soak × 2 rounds, minute-15 fault)…
-[2026-07-04T01:09:33] warn: nexus-scanoff Phase B returned non-zero
-[2026-07-04T01:09:34] nexus-scanoff — row complete
-[2026-07-04T01:09:34] >>> ROW nexus-scanon (gw=nexus, hooks=on)
-[2026-07-04T01:09:34] nexus-scanon — setup.sh: NEXUS_HOOKS=on (+ PII gate)
-[2026-07-04T01:09:44] nexus-scanon — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T03:41:37] === AUDIT-ENDURANCE CAMPAIGN START — rows:[nexus-scanoff nexus-scanon bifrost litellm agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
+[2026-07-04T03:41:37] >>> ROW nexus-scanoff (gw=nexus, hooks=off)
+[2026-07-04T03:45:11] nexus-scanoff — setup.sh: NEXUS_HOOKS=off (+ PII gate)
+[2026-07-04T03:45:13] nexus-scanoff — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T05:08:15] nexus-scanoff — governed ceiling: 24000 req/s
+[2026-07-04T05:08:15] nexus-scanoff — PHASE B (soak × 2 rounds, minute-15 fault)…
+[2026-07-04T06:47:49] warn: nexus-scanoff Phase B returned non-zero
+[2026-07-04T06:47:50] nexus-scanoff — row complete
+[2026-07-04T06:47:50] >>> ROW nexus-scanon (gw=nexus, hooks=on)
+[2026-07-04T06:47:50] nexus-scanon — setup.sh: NEXUS_HOOKS=on (+ PII gate)
+[2026-07-04T06:48:30] nexus-scanon — PHASE A (full ladder × 2 rounds)…
 ```

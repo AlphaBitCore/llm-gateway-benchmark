@@ -1,1 +1,1 @@
-[00:02:19] TRAP exit rc=0 line=1 cmd=[cat "$REPORT"]
+[05:08:14] TRAP exit rc=0 line=1 cmd=[cat "$REPORT"]

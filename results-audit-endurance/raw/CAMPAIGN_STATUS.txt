@@ -1,11 +1,11 @@
-[2026-07-03T22:37:29] === AUDIT-ENDURANCE CAMPAIGN START — rows:[nexus-scanoff nexus-scanon bifrost litellm agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
-[2026-07-03T22:37:29] >>> ROW nexus-scanoff (gw=nexus, hooks=off)
-[2026-07-03T22:39:18] nexus-scanoff — setup.sh: NEXUS_HOOKS=off (+ PII gate)
-[2026-07-03T22:39:20] nexus-scanoff — PHASE A (full ladder × 2 rounds)…
-[2026-07-04T00:02:20] nexus-scanoff — governed ceiling: 24000 req/s
-[2026-07-04T00:02:20] nexus-scanoff — PHASE B (soak × 2 rounds, minute-15 fault)…
-[2026-07-04T01:09:33] warn: nexus-scanoff Phase B returned non-zero
-[2026-07-04T01:09:34] nexus-scanoff — row complete
-[2026-07-04T01:09:34] >>> ROW nexus-scanon (gw=nexus, hooks=on)
-[2026-07-04T01:09:34] nexus-scanon — setup.sh: NEXUS_HOOKS=on (+ PII gate)
-[2026-07-04T01:09:44] nexus-scanon — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T03:41:37] === AUDIT-ENDURANCE CAMPAIGN START — rows:[nexus-scanoff nexus-scanon bifrost litellm agentgateway] rounds:2 archive:/home/ec2-user/ae-archive ===
+[2026-07-04T03:41:37] >>> ROW nexus-scanoff (gw=nexus, hooks=off)
+[2026-07-04T03:45:11] nexus-scanoff — setup.sh: NEXUS_HOOKS=off (+ PII gate)
+[2026-07-04T03:45:13] nexus-scanoff — PHASE A (full ladder × 2 rounds)…
+[2026-07-04T05:08:15] nexus-scanoff — governed ceiling: 24000 req/s
+[2026-07-04T05:08:15] nexus-scanoff — PHASE B (soak × 2 rounds, minute-15 fault)…
+[2026-07-04T06:47:49] warn: nexus-scanoff Phase B returned non-zero
+[2026-07-04T06:47:50] nexus-scanoff — row complete
+[2026-07-04T06:47:50] >>> ROW nexus-scanon (gw=nexus, hooks=on)
+[2026-07-04T06:47:50] nexus-scanon — setup.sh: NEXUS_HOOKS=on (+ PII gate)
+[2026-07-04T06:48:30] nexus-scanon — PHASE A (full ladder × 2 rounds)…

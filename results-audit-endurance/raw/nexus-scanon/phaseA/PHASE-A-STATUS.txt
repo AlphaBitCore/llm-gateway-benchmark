@@ -1,8 +1,8 @@
-[2026-07-04T01:09:44] === PHASE A — governed ceiling · gw:nexus · rates:{2000 4000 8000 16000 24000} · 300s/step · rounds:2 · SLO p99<2000ms ===
-[2026-07-04T01:09:44] store: nexus → pg on nexus-db
-[2026-07-04T01:09:46] config gate: nexus-db shared_buffers=8GB listen_addresses=*
-[2026-07-04T01:09:46] config gate: nexus → 10.20.2.29 wiring verified ✓
-[2026-07-04T01:09:46] v1 @2000 req/s — clean store + restart nexus, then 300s open-loop
+[2026-07-04T06:48:30] === PHASE A — governed ceiling · gw:nexus · rates:{2000 4000 8000 16000 24000} · 300s/step · rounds:2 · SLO p99<2000ms ===
+[2026-07-04T06:48:30] store: nexus → pg on nexus-db
+[2026-07-04T06:48:32] config gate: nexus-db shared_buffers=8GB listen_addresses=*
+[2026-07-04T06:48:32] config gate: nexus → 10.20.2.32 wiring verified ✓
+[2026-07-04T06:48:32] v1 @2000 req/s — clean store + restart nexus, then 300s open-loop
 [1;34m»[0m cooldown: 45s settle
 [1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
