@@ -32,7 +32,8 @@ Parameters:
   # split and the minute-15 fault (stopping PG) doesn't free RAM/CPU on the gateway's own host.
   # Identical class to the gateway boxes so the DB is never the disclosed variable.
   DbInstanceType:      { Type: String, Default: c6i.4xlarge, Description: "dedicated per-gateway PostgreSQL boxes (identical class to the gateway boxes — Audit-Endurance spec §2)" }
-  AuxInstanceType:     { Type: String, Default: c6i.4xlarge, Description: "mock + loadtest boxes" }
+  AuxInstanceType:     { Type: String, Default: c6i.4xlarge, Description: "mock box" }
+  LoadtestInstanceType: { Type: String, Default: c6i.4xlarge, Description: "load-generator box. STREAMING needs more cores than a gateway: the client consumes ~150 SSE frames per response, so one generator saturates on parse/connection-churn (a fast gateway like agentgateway throttles it to ~4k req/s at 16 vCPU). Bump this (e.g. c6i.16xlarge) so the generator, not the gateway, has headroom when measuring a streaming ceiling." }
   ControlInstanceType: { Type: String, Default: c6i.xlarge, Description: "control box — orchestration only (aws-cli + ansible + bench scripts), not under test; c6i.xlarge = 4 vCPU / 8 GiB" }
   ControlVolumeSizeGiB: { Type: Number, Default: 200, Description: "control box root gp3 size (GiB). Plain gp3 (3000 IOPS / 125 MB/s baseline) — it only drives Ansible/SSH, not load, so it needs no provisioned IOPS." }
   VolumeSizeGiB:       { Type: Number, Default: 200, Description: "root gp3 size — every gw box at 200G so audit spill (50G) + NATS jetstream (8G) + PG payload growth never fill the disk (a full disk kills the run)" }
@@ -393,7 +394,7 @@ Resources:
     Type: AWS::EC2::Instance
     Condition: cLoadtest
     Properties:
-      InstanceType: !Ref AuxInstanceType
+      InstanceType: !Ref LoadtestInstanceType
       ImageId: !Ref LatestAmiId
       KeyName: !Ref KeyName
       IamInstanceProfile: !Ref InstanceProfile

@@ -186,8 +186,11 @@ run_step(){ # <round> <rate> → one row in steps.tsv
     done ) 2>/dev/null &
   local sampler=$!; disown "$sampler" 2>/dev/null || true
   # FOREGROUND open-loop load — exactly run.sh's pattern (ssh blocks until the load finishes; NOTHING
-  # is backgrounded over ssh). timeout = STEP_DUR + slack so a wedge still can't hang forever.
-  timeout $((STEP_DUR+90)) ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" \
+  # is backgrounded over ssh). timeout = STEP_DUR + 180s: the stage dispatches for STEP_DUR, then the
+  # generator waits for in-flight requests to drain (bounded by the profile's 120s per-request timeout)
+  # + 15s warmup. A drowning streaming step (p99 in the tens of seconds) needs this slack, else the ssh
+  # is killed mid-drain and the summary is read half-written (ok%/p99 come back empty).
+  timeout $((STEP_DUR+180)) ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" \
     "sudo rm -rf $out && sudo mkdir -p $out && sudo chown \$(id -u):\$(id -g) $out && /usr/local/bin/loadtest \
        --config /tmp/bench-profile-${PROFILE}.json --target 'http://$GWPRIV:$PORT$PATHQ' \
        --model '$MODEL' --vk '$VK' --header 'X-Bench-Req-Id: {{uuid}}' \
