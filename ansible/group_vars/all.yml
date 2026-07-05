@@ -123,16 +123,24 @@ nexus_gomemlimit_pct: 70
 nexus_hub_gomemlimit_pct: 10
 nexus_cp_gomemlimit_pct: 3
 
-# Upstream (gw->mock) keepalive pool — RIGHT-SIZED FROM TEST DATA, not arbitrary. The pool
-# must be >= the peak concurrent OUTBOUND conns to the mock so they are reused, not closed and
-# reopened (socket churn). Peak TOTAL established conns on the box was ~1800 (550 non-SSE at
-# c1600; inbound + outbound + local PG/redis/nats), so the outbound share is well under that.
-# PER_HOST = 2000 is the effective cap for the single mock host (covers the ~1800 peak with
-# headroom); the total pool = 5000 keeps the conventional total >= per-host with extra room.
-# (The gateway code default per-host 500 can churn at c1600, so we keep an explicit,
-# data-backed value instead of the default.)
-nexus_upstream_max_idle_conns: 5000
-nexus_upstream_max_idle_conns_per_host: 2000
+# Upstream (gw->mock) keepalive pool — sized for the PEAK concurrent OUTBOUND conns to the mock
+# so they are reused, not closed/reopened (socket churn). The old 2000 was sized from NON-STREAM
+# data (peak ~1800 conns at c1600 non-SSE) and is FINE for non-streaming. But STREAMING holds a
+# connection open for the whole 150-frame response, so concurrency = arrival_rate × response_time
+# is far higher (e.g. ~12k concurrent at 8k req/s open-loop, ~24k at 16k). Capped at 2000, the
+# excess streams QUEUE for an upstream slot: measured nexus at 8k streaming sat at 0% CPU with
+# upstream conns pinned at 2000 and p99 1.5-3.3s — a config throttle, not a compute limit, and
+# unfair vs agentgateway (unlimited upstream pool) / bifrost (5000). Raised to 50000 to cover the
+# full open-loop STREAMING ladder up to 24k (concurrency ~40k) with headroom. The nexus box FD
+# limit is 1,048,576, so 50k idle conns is safe. Non-stream is unaffected (its concurrency stays
+# well under even the old 2000).
+nexus_upstream_max_idle_conns: 100000
+nexus_upstream_max_idle_conns_per_host: 50000
+# The ACTIVE (total) upstream conns-per-host cap — a SEPARATE knob from the idle pool above, env
+# AI_GATEWAY_UPSTREAM_MAX_CONNS_PER_HOST. Code default is 5000 (mirrors Bifrost's 5000); leaving it
+# unset silently capped nexus streaming at ~5000 concurrent upstream streams even after the idle
+# pool was raised. Set to 50000 to match, so streaming concurrency (not a stale default) is the limit.
+nexus_upstream_max_conns_per_host: 50000
 
 # Not in the code-default set — keep. On-disk spill spool (no-loss overflow target) + frame:
 nexus_audit_spool_dir: "/var/lib/nexus/audit-spool"

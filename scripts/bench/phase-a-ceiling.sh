@@ -47,29 +47,16 @@ on(){ local role="$1"; shift; local h; h="$(inv_pub "$role")"; [ -n "$h" ] || re
 lt_cpu(){ on_lt "top -bn1 2>/dev/null | awk '/%[Cc]pu/{v=100-\$8; printf \"%d\", (v<0?0:v)}'" 2>/dev/null; }
 
 GW="${GW:-${GATEWAY:-agentgateway}}"
-# Open-loop arrival-rate ladder (req/s). LiteLLM starts far lower — its GIL ceiling is ~1.1k
-# non-streaming (v1.0 §4.6), so 24k would only measure that (spec §1). Override with RATES=.
 PROFILE="${PROFILE:-nonstream-550}"         # 550/150 realistic-chat tier
-# Rate ladder. STREAMING uses a LOWER ladder than non-stream: a streamed reply holds the connection
-# open for the whole generation and (with the fast SSE parser) the gateway is the limit far sooner —
-# e.g. nexus is already ~97% CPU at 8k streaming where non-stream sails to 24k. Same-family gateways
-# therefore break in the low-thousands on streaming, so a fine low-end ladder (not 2k→24k) is what
-# resolves the ceiling. The load generator (single box) also tightens near ~8k streaming — steps at
-# or above that are gen-CPU-flagged (lower bound), not silently trusted. Override with RATES=.
-# NB: match *nonstream* FIRST — "nonstream-550" also contains the substring "stream".
-case "$PROFILE" in
-  *nonstream*) case "$GW" in
-                 litellm) RATES="${RATES:-250 500 1000 2000}";;
-                 *)       RATES="${RATES:-2000 4000 8000 16000 24000}";;
-               esac;;
-  *stream*)    case "$GW" in
-                 litellm) RATES="${RATES:-100 250 500 1000}";;
-                 *)       RATES="${RATES:-1000 2000 4000 6000 8000}";;
-               esac;;
-  *)           case "$GW" in
-                 litellm) RATES="${RATES:-250 500 1000 2000}";;
-                 *)       RATES="${RATES:-2000 4000 8000 16000 24000}";;
-               esac;;
+# Open-loop arrival-rate ladder (req/s) — the SAME for streaming and non-streaming, so a stream row
+# compares rate-for-rate against its non-stream twin. This is only possible because the generator was
+# profile-optimized to sustain open-loop STREAMING at ~16k req/s on one c6i.4xlarge (SSE parse +
+# per-request alloc were the caps; see nexus-loadtest 87b26f0). At 24k the generator tops out ~18k
+# for streaming, so a 24k stream step is generator-co-limited — recorded, and the gen_cpu column
+# flags it as a lower bound. LiteLLM starts far lower (its GIL ceiling is ~1.1k). Override with RATES=.
+case "$GW" in
+  litellm) RATES="${RATES:-250 500 1000 2000}";;
+  *)       RATES="${RATES:-2000 4000 8000 16000 24000}";;
 esac
 STEP_DUR="${STEP_DUR:-300}"                 # 5 min per step (spec §1)
 SLOPE_WINDOW="${SLOPE_WINDOW:-180}"         # final 3 min for the RSS-slope test

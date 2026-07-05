@@ -416,6 +416,10 @@
       # the code default per-host (500) can churn at c1600. See group_vars/all.yml.
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS={{ nexus_upstream_max_idle_conns }}
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS_PER_HOST={{ nexus_upstream_max_idle_conns_per_host }}
+      # MAX_CONNS_PER_HOST caps TOTAL (active) upstream conns per host — a SEPARATE knob from the idle
+      # pool above. Its code default is 5000, which silently capped streaming at ~5000 concurrent
+      # upstream streams (idle pool alone doesn't lift it). Set explicitly to match the idle pool.
+      AI_GATEWAY_UPSTREAM_MAX_CONNS_PER_HOST={{ nexus_upstream_max_conns_per_host }}
       # On-disk spill spool (no-loss overflow target) + 256 KB audit frame + the gw's bounded in-heap
       # audit queue (100k records) — not code defaults, kept. Small frames drain the queue fast and
       # the large queue absorbs high-RPS bursts → fewest drops (both restored from the historical
