@@ -52,7 +52,11 @@ def load_steps(rowdir):
                  rps=int(num(f[4])), ok=num(f[5]), p99=num(f[6]),
                  rss0=int(num(f[7])), rss1=int(num(f[8])), slope=num(f[9]),
                  completed=int(num(f[10])), persisted=int(num(f[11])),
-                 ratio=num(f[12]), hostpeak=int(num(f[13])))
+                 ratio=num(f[12]), hostpeak=int(num(f[13])),
+                 # gen_cpu_peak_pct (col 15) — present only for streaming runs measured after the
+                 # fast-parse fix; 0 for older non-stream data. >= ~90 means the LOAD GENERATOR was a
+                 # co-limit at that rate, so that step's ceiling is a lower bound (disclosed in the report).
+                 gencpu=int(num(f[14])) if len(f) > 14 else 0)
         out.append(d)
     return out
 

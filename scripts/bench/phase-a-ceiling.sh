@@ -40,18 +40,40 @@ set +e                       # on/inv_priv, PORT_/PATH_/MODEL_/AUTH_, AUDIT_TABL
 # run.sh's long foreground loads, wrong for our short control calls — a wedged connection would hang
 # the whole run). timeout 45 caps it; -n never reads stdin. store_*/rss/gw_restart all go through this.
 on(){ local role="$1"; shift; local h; h="$(inv_pub "$role")"; [ -n "$h" ] || return 1; timeout 45 ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$h" "$@"; }
+# Load-generator busy CPU % (100 − idle) on the loadtest box. Sampled alongside RSS so a step can
+# record the generator's PEAK load: if the generator itself nears saturation, it — not the gateway —
+# may be the limit at that rate (a silent co-limit that inflates latency without erroring), and the
+# step's ceiling must be read as a LOWER BOUND. Defined after on_lt (below) is available at runtime.
+lt_cpu(){ on_lt "top -bn1 2>/dev/null | awk '/%[Cc]pu/{v=100-\$8; printf \"%d\", (v<0?0:v)}'" 2>/dev/null; }
 
 GW="${GW:-${GATEWAY:-agentgateway}}"
 # Open-loop arrival-rate ladder (req/s). LiteLLM starts far lower — its GIL ceiling is ~1.1k
 # non-streaming (v1.0 §4.6), so 24k would only measure that (spec §1). Override with RATES=.
-case "$GW" in
-  litellm) RATES="${RATES:-250 500 1000 2000}";;
-  *)       RATES="${RATES:-2000 4000 8000 16000 24000}";;
+PROFILE="${PROFILE:-nonstream-550}"         # 550/150 realistic-chat tier
+# Rate ladder. STREAMING uses a LOWER ladder than non-stream: a streamed reply holds the connection
+# open for the whole generation and (with the fast SSE parser) the gateway is the limit far sooner —
+# e.g. nexus is already ~97% CPU at 8k streaming where non-stream sails to 24k. Same-family gateways
+# therefore break in the low-thousands on streaming, so a fine low-end ladder (not 2k→24k) is what
+# resolves the ceiling. The load generator (single box) also tightens near ~8k streaming — steps at
+# or above that are gen-CPU-flagged (lower bound), not silently trusted. Override with RATES=.
+# NB: match *nonstream* FIRST — "nonstream-550" also contains the substring "stream".
+case "$PROFILE" in
+  *nonstream*) case "$GW" in
+                 litellm) RATES="${RATES:-250 500 1000 2000}";;
+                 *)       RATES="${RATES:-2000 4000 8000 16000 24000}";;
+               esac;;
+  *stream*)    case "$GW" in
+                 litellm) RATES="${RATES:-100 250 500 1000}";;
+                 *)       RATES="${RATES:-1000 2000 4000 6000 8000}";;
+               esac;;
+  *)           case "$GW" in
+                 litellm) RATES="${RATES:-250 500 1000 2000}";;
+                 *)       RATES="${RATES:-2000 4000 8000 16000 24000}";;
+               esac;;
 esac
 STEP_DUR="${STEP_DUR:-300}"                 # 5 min per step (spec §1)
 SLOPE_WINDOW="${SLOPE_WINDOW:-180}"         # final 3 min for the RSS-slope test
 ROUNDS="${ROUNDS:-2}"                       # n=2 (spec §1)
-PROFILE="${PROFILE:-nonstream-550}"         # 550/150 realistic-chat tier
 SAMPLE_EVERY="${SAMPLE_EVERY:-5}"           # RSS/host sampling interval (s) — spec §2: 5s
 SLO_P99_MS="${SLO_P99_MS:-2000}"            # latency SLO (spec §1)
 SLOPE_TOL_MB_MIN="${SLOPE_TOL_MB_MIN:-50}"  # |RSS slope| at/above this MB/min = NOT bounded ("≈0")
@@ -86,7 +108,9 @@ trap 'rc=$?; { echo "[$(date +%H:%M:%S)] TRAP exit rc=$rc line=$LINENO cmd=[$BAS
 trap 'rc=$?; { echo "[$(date +%H:%M:%S)] SIGNAL rc=$rc line=$LINENO cmd=[$BASH_COMMAND]"; } >> "$ARCHIVE/DEATH.txt" 2>/dev/null' INT TERM HUP
 log(){ echo "[$(date +%H:%M:%S)] $*"; }
 note(){ echo "[$(date +'%Y-%m-%dT%H:%M:%S')] $*" >> "$STATUS"; log "$*"; }
-printf 'round\trate\tverdict\tfail_mode\tachieved_rps\tok_pct\tp99_ms\trss_base_mb\trss_end_mb\tslope_mb_min\tcompleted\tpersisted\tcomplete_ratio\thost_mem_peak_pct\n' > "$RESULTS"
+printf 'round\trate\tverdict\tfail_mode\tachieved_rps\tok_pct\tp99_ms\trss_base_mb\trss_end_mb\tslope_mb_min\tcompleted\tpersisted\tcomplete_ratio\thost_mem_peak_pct\tgen_cpu_peak_pct\n' > "$RESULTS"
+GEN_SAT_PCT="${GEN_SAT_PCT:-90}"   # generator busy-CPU% at/above which a step is flagged: the LOAD
+                                   # GENERATOR may be a co-limit, so that step's result is a lower bound
 
 DBPRIV="$(inv_priv "${GW}-db")"; : "${DBPRIV:=$(inv_priv "$GW")}"   # dedicated DB box (§2); fallback co-located
 GWPRIV="$(inv_priv "$GW")"
@@ -139,7 +163,7 @@ run_step(){ # <round> <rate> → one row in steps.tsv
   # so the previous step's heat/backlog never bleeds into this step's RSS baseline / p99.
   GATEWAY="$GW" bash "$BENCH_DIR/cooldown.sh" >>"$STATUS" 2>&1 || true
   base="$(rss_mb)"; : "${base:=0}"; end="$base"
-  echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
+  echo "epoch,rss_mb,host_mem_pct,gen_cpu_pct" > "$memcsv"
 
   local out="/var/log/perf-bench/phaseA-v$r-$rate/$GW" oomflag="$dir/.oom"; rm -f "$oomflag"
   # Background LOCAL sampler (quick foreground ssh per tick — never backgrounded over ssh). RIDES TO
@@ -155,7 +179,8 @@ run_step(){ # <round> <rate> → one row in steps.tsv
         sleep "$SAMPLE_EVERY"; continue
       fi
       fails=0; h="$(host_mem_pct)"; : "${h:=0}"
-      echo "$now,$m,$h" >> "$memcsv"
+      c="$(lt_cpu)"; : "${c:=0}"          # generator busy-CPU% this tick (co-limit detector)
+      echo "$now,$m,$h,$c" >> "$memcsv"
       if [ "$h" -ge "$OOM_PCT" ]; then echo $((now-ss)) > "$oomflag"; on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1; break; fi
       sleep "$SAMPLE_EVERY"
     done ) 2>/dev/null &
@@ -176,6 +201,7 @@ run_step(){ # <round> <rate> → one row in steps.tsv
   wait "$sampler" 2>/dev/null || true
   end="$(awk -F, 'END{print $2}' "$memcsv")"; : "${end:=$base}"
   peak_host="$(awk -F, 'NR>1{if($3+0>m)m=$3+0}END{print m+0}' "$memcsv")"
+  local peak_gencpu; peak_gencpu="$(awk -F, 'NR>1{if($4+0>m)m=$4+0}END{print m+0}' "$memcsv")"; : "${peak_gencpu:=0}"
   local t_oom=""
   if [ -f "$oomflag" ] || ! gw_reachable; then
     aborted=1; t_oom="$(cat "$oomflag" 2>/dev/null || echo '?')"
@@ -248,9 +274,11 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int(t.get('throughput_
     else fail="record-loss"; fi
   fi
 
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "v$r" "$rate" "$verdict" "$fail" "$rps" "$okp" "$p99" "$base" "$end" "$slope" "$completed" "$persisted" "$ratio" "$peak_host" >> "$RESULTS"
-  note "v$r @${rate}: $verdict${fail:+ ($fail)}  rps=$rps ok=${okp}% p99=${p99}ms rss ${base}→${end}MB slope=${slope}MB/min persisted=$persisted/$completed (${ratio}) hostmem_peak=${peak_host}%"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "v$r" "$rate" "$verdict" "$fail" "$rps" "$okp" "$p99" "$base" "$end" "$slope" "$completed" "$persisted" "$ratio" "$peak_host" "$peak_gencpu" >> "$RESULTS"
+  local gen_flag=""
+  [ "$peak_gencpu" -ge "$GEN_SAT_PCT" ] 2>/dev/null && gen_flag="  ⚠ GENERATOR peak ${peak_gencpu}% ≥ ${GEN_SAT_PCT}% — load generator may be a co-limit at this rate; treat as a LOWER BOUND"
+  note "v$r @${rate}: $verdict${fail:+ ($fail)}  rps=$rps ok=${okp}% p99=${p99}ms rss ${base}→${end}MB slope=${slope}MB/min persisted=$persisted/$completed (${ratio}) hostmem_peak=${peak_host}% gen_cpu_peak=${peak_gencpu}%${gen_flag}"
 
 }
 
@@ -305,9 +333,11 @@ REPORT="$ARCHIVE/PHASE-A-REPORT.md"
   echo "p99 < ${SLO_P99_MS}ms, and persisted/completed ≥ ${COMPLETE_TOL}. No early abort: an OOM (mem ≥ ${OOM_PCT}% /"
   echo "box unreachable) is recorded as verdict OOM with its time-to-OOM, the box auto-recovered (EC2 stop/start), and the run continues."
   echo
-  echo "| round | rate req/s | verdict | fail mode | achieved rps | ok% | p99 ms | RSS base→end MB | slope MB/min | persisted/completed | host mem peak |"
-  echo "|---|--:|---|---|--:|--:|--:|--:|--:|--:|--:|"
-  awk -F'\t' 'NR>1{printf "| %s | %s | %s | %s | %s | %s | %s | %s→%s | %s | %s/%s (%s) | %s%% |\n",$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12,$11,$13,$14}' "$RESULTS"
+  echo "| round | rate req/s | verdict | fail mode | achieved rps | ok% | p99 ms | RSS base→end MB | slope MB/min | persisted/completed | host mem peak | gen cpu peak |"
+  echo "|---|--:|---|---|--:|--:|--:|--:|--:|--:|--:|--:|"
+  awk -F'\t' 'NR>1{g=($15==""?"n/a":$15"%"); printf "| %s | %s | %s | %s | %s | %s | %s | %s→%s | %s | %s/%s (%s) | %s%% | %s |\n",$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12,$11,$13,$14,g}' "$RESULTS"
+  # Honesty note: flag any step where the load generator itself neared saturation (co-limit).
+  awk -F'\t' -v s="$GEN_SAT_PCT" 'NR>1 && $15!="" && $15+0>=s{print "> ⚠ gen-cpu co-limit: v"$1" @"$2" req/s ran the generator at "$15"% — that step is a LOWER BOUND (generator, not only the gateway, was near its limit)."}' "$RESULTS"
   echo
   ceil="$(awk -F'\t' 'NR>1 && $3=="PASS"{if($2+0>m)m=$2+0}END{print m+0}' "$RESULTS")"
   if [ "${ceil:-0}" -gt 0 ]; then

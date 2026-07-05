@@ -98,6 +98,12 @@ gw_restart(){ # restart the gateway's unit(s) in order (nexus: hub→cp→gw); w
 # <gw>-db · stop ClickHouse on tensorzero-db · rotate kong's file-log · no-op for portkey (none).
 fault_inject(){ note "FAULT: $STORE outage for ${FAULT_DUR}s (minute $((FAULT_AT/60)))"; store_fault "$GW" "$FAULT_DUR"; note "FAULT: recovered"; }
 on_lt(){ timeout 30 ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" "$@" 2>/dev/null; }
+# Load-generator busy CPU % (100 − idle) on the loadtest box — sampled during the soak so the row can
+# record the generator's PEAK load. The durability headline (Lost) is robust to moderate generator
+# load, but a saturated generator would drop achieved rps below the target; recording it keeps the
+# soak honest (disclosed if it neared saturation). See phase-a-ceiling.sh for the same probe.
+lt_cpu(){ on_lt "top -bn1 2>/dev/null | awk '/%[Cc]pu/{v=100-\$8; printf \"%d\", (v<0?0:v)}'" 2>/dev/null; }
+GEN_SAT_PCT="${GEN_SAT_PCT:-90}"
 gw_reachable(){ on "$GW" true >/dev/null 2>&1; }
 # OOM auto-recovery — ported from measure-audit-ceiling.sh (see phase-a note).
 [ -f "$ROOT/deploy.env" ] && . "$ROOT/deploy.env"; AWSR=(--region "${REGION:-us-east-1}")
@@ -122,7 +128,7 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
   # Between-round cooldown — the EXISTING suite's gate (CPU idle + sockets drained), reused as-is.
   GATEWAY="$GW" bash "$BENCH_DIR/cooldown.sh" >>"$STATUS" 2>&1 || true
   base="$(rss_mb)"; : "${base:=0}"; end="$base"
-  echo "epoch,rss_mb,host_mem_pct" > "$memcsv"
+  echo "epoch,rss_mb,host_mem_pct,gen_cpu_pct" > "$memcsv"
 
   local out="/var/log/perf-bench/phaseB-v$r-$ROW_LABEL/$GW" oomflag="$dir/.oom"; rm -f "$oomflag"
   # Background LOCAL sampler (foreground ssh per tick). Fires the minute-15 fault; detects OOM
@@ -138,7 +144,8 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
         sleep "$SAMPLE_EVERY"; continue
       fi
       fails=0; h="$(host_mem_pct)"; : "${h:=0}"
-      echo "$now,$m,$h" >> "$memcsv"
+      c="$(lt_cpu)"; : "${c:=0}"
+      echo "$now,$m,$h,$c" >> "$memcsv"
       if [ "$h" -ge "$OOM_PCT" ]; then echo "$el" > "$oomflag"; on_lt "pkill -f '[l]oadtest --config'" >/dev/null 2>&1; break; fi
       sleep "$SAMPLE_EVERY"
     done ) 2>/dev/null &
@@ -152,6 +159,7 @@ soak_round(){ # <round> → appends a row to steps + returns the worse-case fiel
   { pkill -P "$sampler"; kill "$sampler"; wait "$sampler"; } 2>/dev/null   # children first, then reap quietly (suppresses the "Terminated" notice; wait is instant once children are dead)
   end="$(awk -F, 'END{print $2}' "$memcsv")"; : "${end:=$base}"
   peak_host="$(awk -F, 'NR>1{if($3+0>m)m=$3+0}END{print m+0}' "$memcsv")"
+  local peak_gencpu; peak_gencpu="$(awk -F, 'NR>1{if($4+0>m)m=$4+0}END{print m+0}' "$memcsv")"; : "${peak_gencpu:=0}"
 
   local succ=0 total=0 p99=0
   read -r succ total p99 <<<"$(on_lt "python3 -c \"import json,glob
@@ -196,9 +204,11 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms
     survived="no (OOM@${t_oom}s)"
   else survived=$([ "$peak_host" -lt "$OOM_PCT" ] && echo yes || echo no); fi
   membound=$(awk -v s="$slope" -v t="$SLOPE_TOL_MB_MIN" 'BEGIN{g=(s>0?s:0); print (g<t)?"yes":"no"}')
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "v$r" "$LOAD" "$survived" "$membound" "$p99" "$completed" "$persisted" "$lost" "$slope" >> "$ARCHIVE/rounds.tsv"
-  note "v$r: survived=$survived membound=$membound p99=${p99}ms expected=$completed persisted=$persisted LOST=$lost (slope=${slope}MB/min hostpeak=${peak_host}%)"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "v$r" "$LOAD" "$survived" "$membound" "$p99" "$completed" "$persisted" "$lost" "$slope" "$peak_gencpu" >> "$ARCHIVE/rounds.tsv"
+  local gen_flag=""
+  [ "$peak_gencpu" -ge "$GEN_SAT_PCT" ] 2>/dev/null && gen_flag="  ⚠ generator peak ${peak_gencpu}% ≥ ${GEN_SAT_PCT}% — may have throttled achieved rps below @${LOAD}"
+  note "v$r: survived=$survived membound=$membound p99=${p99}ms expected=$completed persisted=$persisted LOST=$lost (slope=${slope}MB/min hostpeak=${peak_host}% gen_cpu_peak=${peak_gencpu}%)${gen_flag}"
   R_SURV="$survived"; R_MEM="$membound"; R_P99="$p99"; R_EXP="$completed"; R_PERS="$persisted"; R_LOST="$lost"
 }
 
