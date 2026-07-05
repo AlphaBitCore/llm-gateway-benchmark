@@ -171,11 +171,12 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms
     # ADAPTIVE DRAIN (same rationale as phase-a): poll until the durable count stops rising, so a
     # queue-backed gateway (nexus) is credited its EVENTUAL persistence rather than a fixed-window
     # snapshot. The minute-15 fault backlog especially needs this — re-ingest continues for a while.
-    local prev=-1 waited=0
-    local DRAIN_STEP="${DRAIN_STEP:-15}" MAX_DRAIN="${MAX_DRAIN:-600}"
+    local prev=-1 waited=0 stable=0
+    local DRAIN_STEP="${DRAIN_STEP:-15}" MAX_DRAIN="${MAX_DRAIN:-900}" DRAIN_STABLE="${DRAIN_STABLE:-3}"
     while :; do
       persisted="$(store_count "$GW")"; : "${persisted:=0}"
-      [ "$persisted" = "$prev" ] && break
+      if [ "$persisted" = "$prev" ]; then stable=$((stable+1)); [ "$stable" -ge "$DRAIN_STABLE" ] && break
+      else stable=0; fi
       [ "$waited" -ge "$MAX_DRAIN" ] && break
       prev="$persisted"; sleep "$DRAIN_STEP"; waited=$((waited+DRAIN_STEP))
     done

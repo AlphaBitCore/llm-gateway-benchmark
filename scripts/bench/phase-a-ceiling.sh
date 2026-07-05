@@ -203,13 +203,17 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int(t.get('throughput_
   # EVENTUAL persistence, the honest completeness signal. bifrost/agentgateway stabilize almost at once
   # (they drop or write synchronously); nexus's queue drains over seconds→minutes. If it never
   # stabilizes within MAX_DRAIN, the backlog couldn't clear at that rate — itself a ceiling signal.
-  local persisted ratio prev=-1 waited=0 drained_s=0
-  local DRAIN_STEP="${DRAIN_STEP:-15}" MAX_DRAIN="${MAX_DRAIN:-600}"
+  local persisted ratio prev=-1 waited=0 drained_s=0 stable=0
+  local DRAIN_STEP="${DRAIN_STEP:-15}" MAX_DRAIN="${MAX_DRAIN:-900}" DRAIN_STABLE="${DRAIN_STABLE:-3}"
+  # Require N CONSECUTIVE stable reads (not one): a durable queue drains in bursts (esp. streaming,
+  # whose bigger payloads make the hub drain slowly/burstily), so a single unchanged poll settled
+  # PREMATURELY and left a backlog that leaked into the next step (persisted/completed read >1).
   sleep "$SETTLE"
   while :; do
     persisted="$(store_count "$GW")"; : "${persisted:=0}"
-    [ "$persisted" = "$prev" ] && break                       # stabilized → fully drained
-    [ "$waited" -ge "$MAX_DRAIN" ] && break                   # hard cap → couldn't drain in time
+    if [ "$persisted" = "$prev" ]; then stable=$((stable+1)); [ "$stable" -ge "$DRAIN_STABLE" ] && break
+    else stable=0; fi
+    [ "$waited" -ge "$MAX_DRAIN" ] && { note "  drain: HIT MAX_DRAIN ${MAX_DRAIN}s — pipeline may not have fully drained (backlog)"; break; }
     prev="$persisted"; sleep "$DRAIN_STEP"; waited=$((waited+DRAIN_STEP)); drained_s="$waited"
   done
   ratio="$(awk "BEGIN{printf \"%.4f\", ($completed>0?$persisted/$completed:0)}")"
