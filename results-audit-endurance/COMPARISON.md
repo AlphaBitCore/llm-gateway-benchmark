@@ -54,8 +54,8 @@ Worst of n≥2 rounds. **Lost = requests the client completed (2xx) minus record
 
 | Gateway | Load req/s | Survived 30 min | Memory bounded | p99 ms | Expected | Persisted | **Lost** | Lost % |
 |---|--:|:--:|:--:|--:|--:|--:|--:|--:|
-| nexus-scanoff | 5,000 | yes | yes | 49 | 9,000,000 | 8,999,995 | **5** | 0.0001% |
-| nexus-scanon | 5,000 | yes | yes | 673 | 9,000,000 | 8,999,998 | **2** | 0.0000% |
+| nexus-scanoff | 5,000 | yes | yes | 3 | 9,000,000 | 9,000,001 | **0** | 0.0000% |
+| nexus-scanon | 5,000 | yes | yes | 5 | 8,999,999 | 8,999,999 | **0** | 0.0000% |
 | bifrost | 5,000 | yes | yes | 1 | 9,000,000 | 1,588,777 | **7,411,223** | 82.3469% |
 | agentgateway | 5,000 | yes | yes | 0 | 9,000,000 | 8,999,932 | **68** | 0.0008% |
 | litellm | 400 | yes | yes | 106 | 720,000 | 707,752 | **12,248** | 1.7011% |
@@ -64,8 +64,8 @@ Worst of n≥2 rounds. **Lost = requests the client completed (2xx) minus record
 
 | Gateway | Latency-stable ceiling (req/s) | Durability ceiling (req/s) | Crash point (OOM) |
 |---|--:|--:|--:|
-| nexus-scanoff | **16000** | 24000 | — |
-| nexus-scanon | **8000** | 24000 | 24000 |
+| nexus-scanoff | **24000** | 24000 | — |
+| nexus-scanon | **16000** | 16000 | — |
 | bifrost | **—** | — | — |
 | agentgateway | **16000** | 24000 | — |
 | litellm | **—** | 500 | 1000 |
@@ -94,21 +94,21 @@ its latency-stable ceiling.
 
 | Rate | Verdict | Outcome | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
 |--:|---|---|--:|--:|--:|--:|--:|--:|
-| 2,000 | PASS | sustained | 2,000 | 100.0 | 1 | 540 | 600,002/600,000 (1.0000) | 7 |
-| 4,000 | PASS | sustained | 4,000 | 100.0 | 1 | 737 | 1,200,000/1,200,000 (1.0000) | 7 |
-| 8,000 | PASS | sustained | 8,000 | 100.0 | 3 | 610 | 2,400,000/2,400,000 (1.0000) | 9 |
-| 16,000 | PASS | sustained | 16,000 | 100.0 | 10 | 957 | 4,800,000/4,800,000 (1.0000) | 11 |
-| 24,000 | PASS | sustained | 24,000 | 100.0 | 36 | 1,316 | 7,200,000/7,200,000 (1.0000) | 17 |
+| 2,000 | PASS | sustained | 2,000 | 100.0 | 1 | 512 | 600,002/600,000 (1.0000) | 6 |
+| 4,000 | PASS | sustained | 4,000 | 100.0 | 1 | 549 | 1,200,000/1,200,000 (1.0000) | 7 |
+| 8,000 | PASS | sustained | 8,000 | 100.0 | 3 | 583 | 2,400,000/2,400,000 (1.0000) | 9 |
+| 16,000 | PASS | sustained | 16,000 | 100.0 | 7 | 942 | 4,800,000/4,800,000 (1.0000) | 12 |
+| 24,000 | PASS | sustained | 24,000 | 100.0 | 25 | 1,391 | 7,197,127/7,200,000 (0.9996) | 22 |
 
 ### nexus-scanon
 
 | Rate | Verdict | Outcome | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
 |--:|---|---|--:|--:|--:|--:|--:|--:|
-| 2,000 | PASS | sustained | 2,000 | 100.0 | 1 | 595 | 600,002/600,000 (1.0000) | 8 |
-| 4,000 | PASS | sustained | 4,000 | 100.0 | 2 | 703 | 1,200,000/1,200,000 (1.0000) | 9 |
-| 8,000 | PASS | sustained | 8,000 | 100.0 | 18 | 1,169 | 2,400,000/2,400,000 (1.0000) | 25 |
-| 16,000 | FAIL·latency-runaway | alive: served + persisted, p99 > SLO (slow, not a crash) | 13,123 | 98.7 | 119799 | 22,102 | 3,979,736/3,980,083 (0.9999) | 78 |
-| 24,000 | OOM | crashed (OOM — process killed, box auto-recovered) | 4,499 | 100.0 | 7290 | 26,277 | 1,642,200/1,642,244 (1.0000) | 97 |
+| 2,000 | PASS | sustained | 2,000 | 100.0 | 1 | 755 | 600,002/600,000 (1.0000) | 7 |
+| 4,000 | PASS | sustained | 4,000 | 100.0 | 2 | 671 | 1,200,000/1,200,000 (1.0000) | 8 |
+| 8,000 | PASS | sustained | 8,000 | 100.0 | 6 | 916 | 2,400,000/2,400,000 (1.0000) | 10 |
+| 16,000 | PASS | sustained | 16,000 | 100.0 | 16 | 1,582 | 4,800,000/4,800,000 (1.0000) | 19 |
+| 24,000 | FAIL·memory-growth | alive: served + persisted, but RSS climbing (unbounded) | 24,000 | 99.5 | 890 | 7,003 | 7,018,906/7,200,000 (0.9748) | 30 |
 
 ### bifrost
 
