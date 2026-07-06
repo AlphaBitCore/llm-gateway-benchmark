@@ -108,18 +108,31 @@ def outcome(verdict, mode):
 def fail_nature(s):
     """Precise, NUMBER-DRIVEN classification of what a FAIL actually IS — the verdict `FAIL`
     alone conflates very different failures. Reads achieved vs target, ok%, p99, ratio, host mem,
-    hostpeak to say exactly which: OOM, RPS-DROP (generator under-delivered), OVERLOAD-TIMEOUT
-    (gateway took the full rate but queued → p99 blew up → timeouts), HIGH-LATENCY, or RECORD-LOSS.
-    This is what the report shows so a FAIL is never read as 'it died' when it did not."""
+    RSS, slope to say exactly which. Critically it distinguishes a GENERATOR shortfall from a
+    GATEWAY that melted down and dragged the generator with it — both look like 'achieved ≪ target'
+    but they are opposite conclusions. This is what the report shows so a FAIL is never misread."""
     if s["verdict"] == "PASS":
         return "sustained (memory flat, p99 < 2 s, 100% persisted)"
     if s["verdict"] == "OOM" or s["mode"] == "OOM":
         return f"OOM — process killed (host mem hit the {'%d' % s.get('hostpeak', 0)}% ceiling), box auto-recovered"
     target, ach, ok = s["rate"], s["rps"], s["ok"]
     p99, ratio, host = s["p99"], s["ratio"], s.get("hostpeak", 0)
+    rss, slope = s.get("rss1", 0), s.get("slope", 0)
+    # GATEWAY MELTDOWN first — an unbounded gateway (e.g. agentgateway's no-backpressure audit
+    # queue) balloons its OWN RSS and stalls (p99 in the tens of seconds). achieved then drops
+    # because requests pile up in-flight and back-pressure the generator to 100% — that is the
+    # GATEWAY dragging the generator down, NOT a generator shortfall. Signature: huge p99 + big
+    # RSS climb (rss_end well past a healthy baseline, or a steep positive slope).
+    if p99 > 30000 and (rss > 3000 or slope > 100):
+        return (f"GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS {rss:,} MB, slope "
+                f"{slope:+.0f} MB/min) and it stalled (p99 {int(p99):,} ms). achieved dropped to "
+                f"{ach:,} because stalled requests back-pressured the generator to 100% — the "
+                f"GATEWAY dragged the generator down, NOT a generator shortfall. This is the "
+                f"gateway's real ceiling (its `{s['mode']}` mode)")
     if ach < target * 0.7:
-        return (f"RPS-DROP — the GENERATOR under-delivered ({ach:,}/{target:,} req/s); "
-                f"the gateway's real limit is at or above this (a lower bound, not a gateway failure)")
+        return (f"RPS-DROP — the GENERATOR under-delivered ({ach:,}/{target:,} req/s) while the "
+                f"gateway stayed healthy (RSS {rss:,} MB, p99 {int(p99):,} ms); the gateway's real "
+                f"limit is at or above this — a LOWER BOUND, not a gateway failure")
     if p99 > 2000 and ok < 95:
         return (f"OVERLOAD-TIMEOUT — the gateway took the full rate (achieved {ach:,}≈{target:,}) but "
                 f"could not process it fast enough: p99 hit {int(p99):,} ms and {100-ok:.0f}% of requests "
