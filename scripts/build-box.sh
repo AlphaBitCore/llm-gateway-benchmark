@@ -54,10 +54,16 @@ KEY_FILE="${KEY_FILE:-${KEY_NAME:+$HOME/.ssh/${KEY_NAME}.pem}}"
 NEXUS_REF="${NEXUS_REF:-main}"; MOCK_REF="${MOCK_REF:-main}"; LOADTEST_REF="${LOADTEST_REF:-main}"
 VS_REF="${VS_REF:-vectorscan/5.4.11}"      # VectorCamp/vectorscan release (validated)
 
-# Repo URLs are overridable — e.g. build nexus from a PRIVATE fork during internal testing, then
-# point back at the public AlphaBitCore repos for the ABC deliverable. A git@ (SSH) URL clones via
-# your ssh-agent over agent forwarding (add the key first: ssh-add <key>); public https needs nothing.
-#   NEXUS_REPO=git@github.com:itechchoice/abc-nexus-gateway.git scripts/build-box.sh
+# Repo URLs are overridable — e.g. build from PRIVATE forks during internal testing, then point back
+# at the public AlphaBitCore repos for the ABC deliverable. A git@ (SSH) URL clones via your ssh-agent
+# over agent forwarding (add the key first: ssh-add <key>); public https needs nothing. OVERRIDE ALL
+# THREE that have internal changes, not just nexus — else artifacts/ (+ SOURCE.lock) get the public
+# version even though the box still runs a hand-deployed optimized one (a silent provenance mismatch):
+#   NEXUS_REPO=git@github.com:itechchoice/abc-nexus-gateway.git \
+#   LOADTEST_REPO=git@github.com:itechchoice/nexus-loadtest.git \
+#   MOCK_REPO=git@github.com:itechchoice/nexus-mock-provider.git \
+#     scripts/build-box.sh
+# (loadtest has the generator parse-optimization; mock has the unique-id fix — both live in itechchoice.)
 NEXUS_REPO="${NEXUS_REPO:-https://github.com/AlphaBitCore/nexus-gateway.git}"
 MOCK_REPO="${MOCK_REPO:-https://github.com/AlphaBitCore/nexus-mock-provider.git}"
 LOADTEST_REPO="${LOADTEST_REPO:-https://github.com/AlphaBitCore/nexus-loadtest.git}"
