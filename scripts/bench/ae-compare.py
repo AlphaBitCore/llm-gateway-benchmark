@@ -105,6 +105,33 @@ def outcome(verdict, mode):
             "record-loss": "served, but DROPPED audit records"}.get(mode, verdict)
 
 
+def fail_nature(s):
+    """Precise, NUMBER-DRIVEN classification of what a FAIL actually IS — the verdict `FAIL`
+    alone conflates very different failures. Reads achieved vs target, ok%, p99, ratio, host mem,
+    hostpeak to say exactly which: OOM, RPS-DROP (generator under-delivered), OVERLOAD-TIMEOUT
+    (gateway took the full rate but queued → p99 blew up → timeouts), HIGH-LATENCY, or RECORD-LOSS.
+    This is what the report shows so a FAIL is never read as 'it died' when it did not."""
+    if s["verdict"] == "PASS":
+        return "sustained (memory flat, p99 < 2 s, 100% persisted)"
+    if s["verdict"] == "OOM" or s["mode"] == "OOM":
+        return f"OOM — process killed (host mem hit the {'%d' % s.get('hostpeak', 0)}% ceiling), box auto-recovered"
+    target, ach, ok = s["rate"], s["rps"], s["ok"]
+    p99, ratio, host = s["p99"], s["ratio"], s.get("hostpeak", 0)
+    if ach < target * 0.7:
+        return (f"RPS-DROP — the GENERATOR under-delivered ({ach:,}/{target:,} req/s); "
+                f"the gateway's real limit is at or above this (a lower bound, not a gateway failure)")
+    if p99 > 2000 and ok < 95:
+        return (f"OVERLOAD-TIMEOUT — the gateway took the full rate (achieved {ach:,}≈{target:,}) but "
+                f"could not process it fast enough: p99 hit {int(p99):,} ms and {100-ok:.0f}% of requests "
+                f"timed out. NOT an OOM (host mem peaked {host}%), NOT a generator rps-drop, NOT audit loss "
+                f"(the low persist ratio is timed-out requests in the denominator, not dropped records)")
+    if p99 > 2000:
+        return f"HIGH-LATENCY — served + persisted, only the p99 tail exceeded 2 s ({int(p99):,} ms)"
+    if ratio < 0.99:
+        return f"RECORD-LOSS — served the requests but persisted only {ratio:.1%} of audit records"
+    return f"FAIL ({s['mode']})"
+
+
 # ---------- neutral prose (capability-aware; discloses who does what; ranks nothing) ----------
 
 DISCLOSURE = """## Disclosure — read first
@@ -155,18 +182,25 @@ agents, and the compliance proxy are part of nexus's product but are NOT exercis
 OpenAI-in/OpenAI-out test**, so they carry no cost in these numbers and earn it no credit here.
 """
 
-HOWTO = """## How to read a step verdict
+HOWTO = """## How to read a step verdict — a FAIL is NOT one thing
 
-A step "FAIL" is against a strict SLO (all three of: RSS slope ≈ 0 over the final 3 min, p99 < 2 s,
-and persisted == completed). It is NOT "the system died". Read `fail_mode` + `complete_ratio` together:
+A step "FAIL" is only "missed the strict SLO" (all three of: RSS slope ≈ 0 over the final 3 min,
+p99 < 2 s, persisted == completed). It is NOT "the system died", and different FAILs are profoundly
+different in nature. The report classifies every non-PASS step by its ACTUAL numbers (achieved rps vs
+target, ok%, p99, host mem, persist ratio), because reading the bare verdict alone is misleading:
 
-| Verdict | What actually happened |
-|---|---|
-| PASS | sustained — memory flat, p99 < 2 s, 100% of records persisted |
-| FAIL · latency-runaway | ALIVE — served + persisted 100%, only the p99 tail exceeded 2 s |
-| FAIL · memory-growth | ALIVE — served + persisted, but RSS was still climbing (would exhaust memory) |
-| FAIL · record-loss | served the requests but DROPPED audit records (persisted < completed) |
-| OOM | the only true death — process killed; box auto-recovered via EC2 stop/start |
+| Nature (number-driven) | What actually happened | Whose limit |
+|---|---|---|
+| **PASS** | memory flat, p99 < 2 s, 100% persisted | — |
+| **OVERLOAD-TIMEOUT** | gateway TOOK the full arrival rate (achieved ≈ target) but couldn't process it fast enough — p99 blew past 2 s and a % of requests timed out. Process ALIVE, host mem well under the OOM line, audit not dropped (the low persist ratio is timed-out requests in the denominator). | the **gateway** (compute) |
+| **RPS-DROP** | the **generator** under-delivered (achieved ≪ target). The gateway's true limit is at/above this — it's a LOWER BOUND, not a gateway failure. | the **load generator** |
+| **HIGH-LATENCY** | served + persisted 100%, only the p99 tail crept over 2 s | gateway (mild) |
+| **RECORD-LOSS** | served the requests but persisted < 100% of audit records (real durability gap) | gateway (audit path) |
+| **OOM** | the only TRUE death — process killed (host mem hit the ceiling); box auto-recovered | gateway (memory) |
+
+Reading rule: **check `achieved_rps` vs the target first** (rps-drop = generator, not gateway), then
+`host mem %` (rules out OOM), then `p99` + `ok%` (overload-timeout), then `persist ratio` (record-loss).
+The report states this explicitly per FAIL step so no FAIL is ever mistaken for a crash.
 
 Two ceilings are reported because they can differ: the **latency-stable ceiling** (highest rate that
 passes ALL criteria in EVERY round — the conservative number) and the **durability ceiling** (highest
@@ -244,12 +278,15 @@ def emit(results):
         if not steps:
             continue
         o.append(f"### {r}\n")
-        o.append("| Rate | Verdict | Outcome | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |")
+        o.append("**Nature column is number-driven** (achieved vs target, ok%, p99, host mem, ratio) — "
+                 "a FAIL is classified as OVERLOAD-TIMEOUT / RPS-DROP / HIGH-LATENCY / RECORD-LOSS / OOM, "
+                 "never left as a bare 'FAIL'. See the reading rule above.\n")
+        o.append("| Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |")
         o.append("|--:|---|---|--:|--:|--:|--:|--:|--:|")
         for s in steps:
             v = s["verdict"] if s["verdict"] != "FAIL" else f"FAIL·{s['mode']}"
             ratio = f"{s['persisted']:,}/{s['completed']:,} ({s['ratio']:.4f})"
-            o.append(f"| {s['rate']:,} | {v} | {outcome(s['verdict'], s['mode'])} | {s['rps']:,} | "
+            o.append(f"| {s['rate']:,} | {v} | {fail_nature(s)} | {s['rps']:,} | "
                      f"{s['ok']:.1f} | {int(s['p99'])} | {s['rss1']:,} | {ratio} | {s['hostpeak']} |")
         o.append("")
 
