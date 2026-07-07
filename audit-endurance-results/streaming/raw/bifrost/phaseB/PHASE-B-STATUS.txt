@@ -1,11 +1,20 @@
-[2026-07-05T10:30:21] === PHASE B — bifrost (gw:bifrost) @5000 req/s · 1800s · fault@900s for 30s · rounds:1 ===
-[2026-07-05T10:30:22] v1 — bifrost @5000 req/s for 1800s, fault at 900s; clean store + restart
+[2026-07-07T15:09:08] === PHASE B — bifrost (gw:bifrost) @5000 req/s · 1800s · fault@900s for 30s · rounds:2 ===
+[2026-07-07T15:09:09] v1 — bifrost @5000 req/s for 1800s, fault at 900s; clean store + restart
 [1;34m»[0m cooldown: 45s settle
-[1;32m✓[0m   bifrost idle (cpu 4% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m   bifrost idle (cpu 2% ≤ 15%, conns 0 ≤ 2)
 [1;32m✓[0m cooldown complete
-[2026-07-05T10:47:03] FAULT: pg outage for 30s (minute 15)
-[2026-07-05T10:47:34] FAULT: recovered
-[2026-07-05T11:03:56] v1 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
-[2026-07-05T11:06:43]   drain: settled after 120+45s (persisted=11966)
-[2026-07-05T11:06:44] v1: survived=yes membound=yes p99=899678ms expected=2324326 persisted=11966 LOST=2312360 (slope=14.72MB/min hostpeak=62% gen_cpu_peak=99%)  ⚠ generator peak 99% ≥ 90% — may have throttled achieved rps below @5000
-[2026-07-05T11:06:44] round stability: stable (n=1)
+[2026-07-07T15:25:46] FAULT: pg outage for 30s (minute 15)
+[2026-07-07T15:26:17] FAULT: recovered
+[2026-07-07T15:42:41] v1 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-07T15:45:27]   drain: settled after 120+45s (persisted=11930)
+[2026-07-07T15:45:28] v1: survived=yes membound=yes p99=899678ms expected=2291884 persisted=11930 LOST=2279954 (slope=-88.05MB/min hostpeak=61% gen_cpu_peak=97%)  ⚠ generator peak 97% ≥ 90% — may have throttled achieved rps below @5000
+[2026-07-07T15:45:28] v2 — bifrost @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 2% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T16:02:04] FAULT: pg outage for 30s (minute 15)
+[2026-07-07T16:02:35] FAULT: recovered
+[2026-07-07T16:18:54] v2 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-07T16:21:40]   drain: settled after 120+45s (persisted=11958)
+[2026-07-07T16:21:41] v2: survived=yes membound=yes p99=899678ms expected=2295088 persisted=11958 LOST=2283130 (slope=-175.79MB/min hostpeak=62% gen_cpu_peak=98%)  ⚠ generator peak 98% ≥ 90% — may have throttled achieved rps below @5000
+[2026-07-07T16:21:41] round stability: stable (n=2)

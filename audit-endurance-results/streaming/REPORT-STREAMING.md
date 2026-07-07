@@ -102,7 +102,7 @@ Open-loop arrival-rate ladder, 5 min per step, n=2 rounds. Each cell is the **wo
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | **nexus-scanoff** | · | · | · | ✅ holds<br>p99 6 ms<br>audit 100% | ✅ holds<br>p99 8 ms<br>audit 100% | ✅ holds<br>p99 39 ms<br>audit 100% | 🟠 overload<br>p99 3.2 s | 🟠 overload<br>p99 3.4 s | 🟠 overload<br>p99 10.5 s | 🟠 overload<br>p99 14.2 s | 🟠 overload<br>p99 11.1 s |
 | **nexus-scanon** | · | · | · | ✅ holds<br>p99 6 ms<br>audit 100% | ✅ holds<br>p99 9 ms<br>audit 100% | ✅ holds<br>p99 40 ms<br>audit 100% | 🟠 overload<br>p99 3.2 s | 🟠 overload<br>p99 4.2 s | 🟠 overload<br>p99 10.3 s | 🟠 overload<br>p99 5.5 s | 🟠 overload<br>p99 12.2 s |
-| **bifrost** | · | · | · | 🔴 can't serve<br>RSS 16.0 GB · p99 61.2 s | 🔴 can't serve<br>RSS 15.8 GB · p99 108 s | 🔴 can't serve<br>RSS 16.6 GB · p99 133 s | · | · | · | 🔴 can't serve<br>(wedged, 0 served) | 🔴 can't serve<br>(wedged, 0 served) |
+| **bifrost** | · | · | · | 🔴 can't serve<br>RSS 16.9 GB · p99 128 s | 🔴 can't serve<br>RSS 15.8 GB · p99 108 s | 🔴 can't serve<br>RSS 16.6 GB · p99 133 s | · | · | · | 🔴 can't serve<br>(wedged, 0 served) | 🔴 can't serve<br>(wedged, 0 served) |
 | **agentgateway** | · | · | · | ✅ holds<br>p99 5 ms<br>audit 100% | ✅ holds<br>p99 5 ms<br>audit 100% | 🔴 can't serve<br>RSS 8.0 GB · p99 183 s | · | · | · | 🔴 can't serve<br>RSS 8.7 GB · p99 226 s | 🔴 can't serve<br>RSS 8.8 GB · p99 256 s |
 | **litellm** | 🔴 can't serve<br>RSS 13.3 GB · p99 120 s | 🔴 can't serve<br>RSS 12.8 GB · p99 131 s | 🔴 can't serve<br>RSS 12.7 GB · p99 242 s | 🔴 can't serve<br>RSS 12.7 GB · p99 318 s | · | · | · | · | · | · | · |
 
@@ -118,7 +118,7 @@ Fixed rate, held 30 minutes, with the backend PostgreSQL stopped for 30 s at min
 |---|--:|:--:|--:|--:|--:|--:|--:|
 | nexus-scanoff | 5,000 | yes | 15 | 9,000,000 | 9,000,001 | **0** | 0.0000% |
 | nexus-scanon | 5,000 | yes | 17 | 9,000,000 | 9,000,001 | **0** | 0.0000% |
-| bifrost | 5,000 | yes | 899678 | 2,324,326 | 11,966 | **2,312,360** | 99.4852% |
+| bifrost | 5,000 | yes | 899678 | 2,295,088 | 11,958 | **2,283,130** | 99.4790% |
 | agentgateway | 5,000 | yes | 6 | 9,000,000 | 8,999,990 | **10** | 0.0001% |
 | litellm | — | — | — | — | — | *N/A — no rate served normally in Phase A (nothing to soak at)* | — |
 
@@ -179,11 +179,12 @@ Every metric behind the matrix, straight from `steps.tsv`. **Serving** is re-der
 
 | Round | Rate | Serving | achieved rps | ok% | p99 ms | RSS end MB | slope MB/min | host mem % | audit persisted / completed | audit % | gen_cpu% |
 |--:|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| v1 | 2,000 | 🔴 can't serve | 1,609 | 100.0 | 61,210 | 16,409 | +8295 | 55 | 11,002 / 199,043 | 5.5% | 53 |
+| v1 | 2,000 | 🔴 can't serve | 1,373 | 100.0 | 128,188 | 17,165 | +797 | 58 | 11,002 / 421,364 | 2.6% | 42 |
 | v1 | 4,000 | 🔴 can't serve | 1,338 | 100.0 | 108,265 | 16,178 | +13704 | 54 | 11,000 / 200,569 | 5.5% | 100 ⚠ |
 | v1 | 8,000 | 🔴 can't serve | 745 | 99.9 | 133,431 | 16,973 | +5315 | 56 | 11,000 / 198,233 | 5.5% | 95 ⚠ |
 | v1 | 16,000 | 🟠 overload | 0 | 0.0 | 0 | 16,712 | +8489 | 55 | 11,000 / 199,681 | 5.5% | 98 ⚠ |
 | v1 | 24,000 | 🟠 overload | 0 | 0.0 | 0 | 16,947 | +13762 | 56 | 11,000 / 200,134 | 5.5% | 99 ⚠ |
+| v2 | 2,000 | 🔴 can't serve | 1,374 | 99.9 | 128,188 | 17,317 | +179 | 58 | 11,000 / 421,632 | 2.6% | 45 |
 
 ### agentgateway
 
