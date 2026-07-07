@@ -55,6 +55,7 @@ DEPLOY_LITELLM="${DEPLOY_LITELLM:-false}"
 DEPLOY_KONG="${DEPLOY_KONG:-false}"
 DEPLOY_PORTKEY="${DEPLOY_PORTKEY:-false}"
 DEPLOY_TENSORZERO="${DEPLOY_TENSORZERO:-false}"
+DEPLOY_AGENTGATEWAY="${DEPLOY_AGENTGATEWAY:-false}"
 DEPLOY_CONTROL="${DEPLOY_CONTROL:-true}"    # in-VPC control box (set DEPLOY_CONTROL=false in deploy.env to skip it)
 ASSUME_YES="${ASSUME_YES:-0}"
 PROVISION="${PROVISION:-0}"
@@ -67,7 +68,8 @@ die(){ echo "$(c 31 "✗") $*" >&2; exit 1; }
 ask(){ # ask "question" -> returns 0 on yes
   [ "$ASSUME_YES" = "1" ] && return 0
   local a; read -r -p "$(c 33 "?") $1 [y/N] " a </dev/tty || true
-  [[ "$a" =~ ^[Yy]$ ]]
+  # case-insensitive y/yes, whitespace-tolerant (no ${a,,}: must run on macOS bash 3.2)
+  [[ "${a//[[:space:]]/}" =~ ^[Yy]([Ee][Ss])?$ ]]
 }
 # pick_one <title> <default> : reads "value|label" lines on stdin, prints a numbered
 # menu (to stderr) and echoes the chosen value (to stdout). Enter = the default. With
@@ -151,7 +153,7 @@ ask "deploy into account $ACCT?" || die "aborted — set AWS_PROFILE to the righ
 # running vCPUs; other running instances reduce the real headroom.)
 check_vcpu_quota() {
   local gw=0 aux=0 v
-  for v in "$DEPLOY_NEXUS" "$DEPLOY_BIFROST" "$DEPLOY_LITELLM" "$DEPLOY_KONG" "$DEPLOY_PORTKEY" "$DEPLOY_TENSORZERO"; do
+  for v in "$DEPLOY_NEXUS" "$DEPLOY_BIFROST" "$DEPLOY_LITELLM" "$DEPLOY_KONG" "$DEPLOY_PORTKEY" "$DEPLOY_TENSORZERO" "$DEPLOY_AGENTGATEWAY"; do
     [ "$v" = "true" ] && gw=$((gw+1)); done
   for v in "$DEPLOY_MOCK" "$DEPLOY_LOADTEST"; do [ "$v" = "true" ] && aux=$((aux+1)); done
   local ctl=0; [ "$DEPLOY_CONTROL" = "true" ] && ctl=1
@@ -338,8 +340,8 @@ VPC_CIDR=$(aws_ ec2 describe-vpcs --vpc-ids "$VPC_ID" \
 
 # ---------- 2c. security group ----------
 # The rig needs these TCP ports open (the exact set the stack's SG opens):
-SG_REQUIRED_TCP="22 80 443 3050 8080 4000 8000 8001 8787 3000 3062 9090"
-sg_rules_human="SSH:22, http:80, https:443, nexus:3050, bifrost:8080, litellm:4000, kong:8000-8001, portkey:8787, tensorzero:3000, mock:3062, metrics:9090, + intra-SG (all)"
+SG_REQUIRED_TCP="22 80 443 3050 8080 4000 8000 8001 8787 3000 8090 3062 9090"
+sg_rules_human="SSH:22, http:80, https:443, nexus:3050, bifrost:8080, litellm:4000, kong:8000-8001, portkey:8787, tensorzero:3000, agentgateway:8090, mock:3062, metrics:9090, + intra-SG (all)"
 # echo the required TCP ports an existing SG does NOT cover (for 0.0.0.0/0 or any CIDR)
 sg_missing_ports() {
   local perms; perms="$(aws_ ec2 describe-security-groups --group-ids "$1" \
@@ -397,7 +399,7 @@ ADMIN_CIDR="${ADMIN_CIDR:-0.0.0.0/0}"
 boxes=""
 for kv in MOCK:$DEPLOY_MOCK NEXUS:$DEPLOY_NEXUS BIFROST:$DEPLOY_BIFROST LOADTEST:$DEPLOY_LOADTEST \
           LITELLM:$DEPLOY_LITELLM KONG:$DEPLOY_KONG PORTKEY:$DEPLOY_PORTKEY TENSORZERO:$DEPLOY_TENSORZERO \
-          CONTROL:$DEPLOY_CONTROL; do
+          AGENTGATEWAY:$DEPLOY_AGENTGATEWAY CONTROL:$DEPLOY_CONTROL; do
   [ "${kv#*:}" = "true" ] && boxes="$boxes ${kv%%:*}"
 done
 echo
@@ -417,11 +419,29 @@ echo
 ask "deploy this?" || die "aborted."
 
 # ---------- 5. deploy ----------
+# Resolve the AL2023 AMI id ONCE here and pass it as a LITERAL (LatestAmiId is AWS::EC2::Image::Id,
+# not an SSM-resolved param) so later `gateway.sh` toggles keep this exact AMI via UsePreviousValue
+# and never replace the running boxes. See LatestAmiId in the template for why.
+# Both lookups end with `|| true`: on a FRESH deploy the stack doesn't exist yet, so
+# describe-stacks exits non-zero — and under set -e a failing $() in an assignment kills
+# the whole script SILENTLY (stderr is already >/dev/null). The case/die below handle
+# the empty value; the lookup itself must not be fatal.
+AMI_ID="$(aws cloudformation describe-stacks --region "$REGION" --stack-name "$STACK" \
+            --query "Stacks[0].Parameters[?ParameterKey=='LatestAmiId'].ParameterValue" --output text 2>/dev/null || true)"
+case "$AMI_ID" in
+  ami-*) inf "reusing pinned AMI from existing stack: $AMI_ID" ;;   # update: keep the box's AMI
+  *)     AMI_ID="$(aws ssm get-parameter --region "$REGION" \
+                     --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+                     --query Parameter.Value --output text 2>/dev/null || true)"
+         [ -n "$AMI_ID" ] && [ "$AMI_ID" != "None" ] || die "could not resolve the AL2023 AMI id from SSM"
+         inf "pinned AMI (fresh from SSM al2023-latest): $AMI_ID" ;;
+esac
 inf "deploying stack '$STACK' (a few minutes)…"
 aws cloudformation deploy --region "$REGION" --stack-name "$STACK" \
   --template-file "$ROOT/cloudformation/perf-matrix-stack.yaml" \
   --capabilities CAPABILITY_IAM \
   --parameter-overrides \
+    "LatestAmiId=$AMI_ID" \
     "ProjectName=$STACK" "KeyName=$KEY_NAME" "VpcId=$VPC_ID" "SubnetId=$SUBNET_ID" \
     "SecurityGroupId=$SECURITY_GROUP_ID" \
     "AdminCidr=$ADMIN_CIDR" "AccessCidr=$ACCESS_CIDR" "GatewayInstanceType=$GATEWAY_TYPE" "AuxInstanceType=$AUX_TYPE" \
@@ -429,7 +449,8 @@ aws cloudformation deploy --region "$REGION" --stack-name "$STACK" \
     "VolumeSizeGiB=$VOLUME_GIB" "VolumeIops=$VOLUME_IOPS" \
     "DeployMock=$DEPLOY_MOCK" "DeployNexus=$DEPLOY_NEXUS" "DeployBifrost=$DEPLOY_BIFROST" \
     "DeployLoadtest=$DEPLOY_LOADTEST" "DeployLitellm=$DEPLOY_LITELLM" "DeployKong=$DEPLOY_KONG" \
-    "DeployPortkey=$DEPLOY_PORTKEY" "DeployTensorzero=$DEPLOY_TENSORZERO" "DeployControl=$DEPLOY_CONTROL"
+    "DeployPortkey=$DEPLOY_PORTKEY" "DeployTensorzero=$DEPLOY_TENSORZERO" \
+    "DeployAgentgateway=$DEPLOY_AGENTGATEWAY" "DeployControl=$DEPLOY_CONTROL"
 ok "stack '$STACK' is up"
 
 # gp3 root-volume throughput can't be set inline on an EC2::Instance (the Ebs schema

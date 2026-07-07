@@ -20,9 +20,19 @@ ansible/authorized_keys
 # kept so any stray local bench.env is never committed
 scripts/bench/bench.env
 
-# NOTE: artifacts/ (prebuilt linux/amd64 bins + cp-ui zip) IS committed on purpose —
-# others need the binaries to run the rig (nexus is not buildable without the
-# private source). Single files are <100MB so plain git (no LFS) is fine.
+# artifacts/ split: our binaries are BUILT FROM SOURCE at pinned commits by scripts/build-box.sh
+# (recorded in artifacts/SOURCE.lock) — not committed, so nothing goes stale in git. Run build-box.sh
+# once before the first ansible-playbook to populate them. STILL committed: agentgateway (3rd-party
+# Rust release, not built here) under artifacts/linux-amd64/, and the libhs build-once cache under
+# artifacts/vectorscan/ (see its README).
+artifacts/linux-amd64/nexus-ai-gateway
+artifacts/linux-amd64/nexus-control-plane
+artifacts/linux-amd64/nexus-hub
+artifacts/linux-amd64/nexus-mock-provider
+artifacts/linux-amd64/loadtest
+artifacts/cp-ui-dist.zip
+artifacts/db-migrate/
+artifacts/SOURCE.lock
 
 # never commit real .env under artifacts (secrets); keep .env.example
 artifacts/**/.env

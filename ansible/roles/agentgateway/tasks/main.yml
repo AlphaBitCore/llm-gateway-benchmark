@@ -1,0 +1,157 @@
+---
+# agentgateway (agentgateway.dev) — Rust "agentic AI" gateway, run in its dedicated
+# LLM-gateway mode (`llm:` config block). Single STATIC musl binary from the official
+# GitHub release (v1.3.1), shipped prebuilt in artifacts/ per the repo's prebuilt-
+# artifacts rule — nothing compiles on-box.
+#
+# POSTURE — default LLM-gateway config with the request-log DB store ENABLED (audit-on):
+#   ON: request/response body parsing + token accounting + per-request stdout access log +
+#        Prometheus metrics on :15020 (all defaults), PLUS the request-log DB store
+#        (config.database.url → PG): one metadata row per request via an async write-behind writer.
+#   ⚠️ WHY audit-on is a BOUNDED-RPS measurement, not a full campaign: agentgateway's request-log
+#        writer uses an UNBOUNDED in-memory queue with NO backpressure, NO spill, and NO drop/cap —
+#        the config exposes no knob to bound it (confirmed by reverse-engineering the shipped binary).
+#        At high RPS the PG insert rate (a few k rows/s) is far below the request rate (c200 ~67k
+#        req/s), so the queue grows without limit and OOM-kills the box in ~30s: verified on
+#        c6i.4xlarge (32 GiB) — c50/c100 fine, then c200 collapsed 67k→0 RPS, box unreachable, needing
+#        a stop/start. Unlike nexus (audit queue bounded at 100k + on-disk spill + LOSS_MODE=block →
+#        backpressure, never OOMs), agentgateway cannot durably log at high RPS without crashing.
+#        So this store is run ONLY to MEASURE the max sustainable audit-on RPS (Option 2) at bounded
+#        rates behind a memory watchdog — the governed-throughput ceiling. To restore the bare-proxy
+#        posture, drop the `config:` block in the config task below.
+#   OFF (defaults): promptGuard, rate limiting, JWT auth, OTel tracing, tokenize,
+#        routing/failover — no other gateway runs these in the benchmark tiers.
+# PERF knobs audited — the defaults are already the optimal posture, so none are set:
+#   upstream pool: UNLIMITED idle conns per host (poolMaxSize unset), 90s idle timeout
+#     → no reconnect churn under load (the problem nexus had to fix with an explicit
+#     pool size does not exist here); workerThreads: defaults to the CPU count (auto-
+#     scales with the instance); no GC → no GOMEMLIMIT analogue. What the process does
+#     need is a high fd ceiling → LimitNOFILE in the unit below.
+# Client Authorization headers are passed through to the upstream by default, so the
+# benchmark's "Bearer sk-bench" reaches the mock (which ignores it) — no key config.
+
+- name: Create agentgateway service user
+  ansible.builtin.user:
+    name: agentgateway
+    system: true
+    create_home: false
+    shell: /sbin/nologin
+
+- name: Install prebuilt agentgateway binary (from artifacts/)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../artifacts/linux-amd64/agentgateway"
+    dest: /usr/local/bin/agentgateway
+    mode: "0755"
+    owner: root
+    group: root
+  # Restart on a binary change too, or a refreshed artifact leaves the old process running.
+  notify: restart agentgateway
+
+- name: Config dir
+  ansible.builtin.file: { path: /etc/agentgateway, state: directory, mode: "0755" }
+
+- name: agentgateway config.yaml (llm mode → shared mock, model {{ mock_model }})
+  ansible.builtin.copy:
+    dest: /etc/agentgateway/config.yaml
+    mode: "0644"
+    content: |
+      # request-log DB store ENABLED (config.database.url → PG): every request persists one
+      # metadata row via an async write-behind writer. ⚠️ AUDIT-ON MEASUREMENT config: this store's
+      # writer uses an unbounded, backpressure-free in-memory queue with no cap/spill (verified from
+      # the binary), so at high RPS the queue grows without bound and OOM-kills the box in ~30s. Run
+      # ONLY at bounded request rates behind a memory watchdog, to find the max sustainable audit-on
+      # RPS (the "governed throughput ceiling" — Option 2). Do NOT run a full high-RPS campaign with
+      # this on. To go back to the bare-proxy posture, drop the `config:` block below.
+      config:
+        database:
+          url: "postgres://{{ pg_bench_user }}:{{ pg_bench_password }}@localhost:5432/{{ pg_bench_db }}"
+      # llm block = dedicated LLM-gateway mode: serves /v1/chat/completions (+ the other
+      # OpenAI-compatible routes) on 0.0.0.0:{{ ports.agentgateway }}. `provider: openai`
+      # is a bare string here (unit enum variant — `openai: {}` fails to parse in this
+      # block, unlike the generic binds/ai style). params.baseUrl points the provider at
+      # the shared mock; the openai adapter appends /v1/chat/completions itself.
+      llm:
+        port: {{ ports.agentgateway }}
+        models:
+        - name: {{ mock_model }}
+          provider: openai
+          params:
+            baseUrl: "{{ mock_base_url }}"
+  notify: restart agentgateway
+
+# Fail the play at deploy time on a bad config, not at first request time.
+- name: Validate the config with the binary itself
+  ansible.builtin.command:
+    cmd: /usr/local/bin/agentgateway -f /etc/agentgateway/config.yaml --validate-only
+  changed_when: false
+
+- name: agentgateway systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/agentgateway.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=agentgateway LLM gateway (static Rust binary, llm mode)
+      After=network-online.target postgresql.service
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      User=agentgateway
+      Group=agentgateway
+      ExecStart=/usr/local/bin/agentgateway -f /etc/agentgateway/config.yaml
+      Restart=on-failure
+      RestartSec=5s
+      LimitNOFILE=1048576
+      NoNewPrivileges=yes
+      PrivateTmp=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      StandardOutput=journal
+      StandardError=journal
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart agentgateway
+
+- name: Enable + start agentgateway
+  ansible.builtin.systemd:
+    name: agentgateway
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# Apply a pending binary/config restart NOW so the smoke below validates the fresh
+# process, not a stale one (same rationale as the mock role's flush).
+- name: Apply pending agentgateway restart before smoke
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for agentgateway to listen
+  ansible.builtin.wait_for:
+    port: "{{ ports.agentgateway }}"
+    host: 127.0.0.1
+    timeout: 60
+
+- name: Smoke — must hit the mock (id == chatcmpl-mock)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.agentgateway }}/v1/chat/completions"
+    method: POST
+    body_format: json
+    return_content: true
+    headers: { Authorization: "Bearer {{ mock_api_key }}" }
+    body: { model: "{{ mock_model }}", messages: [{ role: user, content: "MOCK_CHECK_agentgateway" }] }
+  register: r
+  failed_when: "'chatcmpl-mock' not in (r.content | default(''))"
+
+# request-log DB store is ON, so prove it actually persists — the smoke request above must land as a
+# row in request_logs. Async write-behind → retry a few times for the batch to flush. (This confirms
+# the store is wired for the Option 2 audit-on measurement.)
+- name: Smoke — request-log store persisted the request (request_logs > 0)
+  become_user: postgres
+  ansible.builtin.command:
+    cmd: psql -d {{ pg_bench_db }} -tAc "SELECT count(*) FROM request_logs"
+  register: agw_logcount
+  retries: 10
+  delay: 2
+  until: (agw_logcount.stdout | trim | int) > 0
+  changed_when: false

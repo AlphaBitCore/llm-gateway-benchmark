@@ -1,6 +1,6 @@
 # Gateway Benchmark — Cross-Gateway Comparison
 
-Source: `benchmark-results` · gateways: nexus, kong, bifrost, tensorzero, portkey, litellm · two rounds (v1/v2) · latency/TTFT/ITL in ms. **Read the Disclosure and "How to read these numbers" below before the tables** — they define the peak metric (non-streaming = last stage; streaming = knee), the `vs litellm` baseline, and why the streaming TTFT figures measure relay overhead, not token cadence.
+Source: `benchmark-results` · gateways: nexus, kong, bifrost, tensorzero, agentgateway, portkey, litellm · two rounds (v1/v2) · latency/TTFT/ITL in ms. **Read the Disclosure and "How to read these numbers" below before the tables** — they define the peak metric (non-streaming = last stage; streaming = knee), the `vs litellm` baseline, and why the streaming TTFT figures measure relay overhead, not token cadence.
 
 ## Disclosure (read first)
 
@@ -20,7 +20,8 @@ nexus was benchmarked in a separate session on the same rig and instance type as
   all gateways. Any gateway that persists data drives high disk-write IO under load — nexus
   (audit spill + PG WAL), tensorzero (ClickHouse inference rows), bifrost (PG `logs`), kong (file-log)
   — which is the expected cost of durable logging/observability, not a hardware asymmetry; the volume
-  spec is identical for every box (litellm/portkey persist nothing, so their disk IO is minimal).
+  spec is identical for every box (litellm/portkey persist nothing, and agentgateway ran as a bare
+  proxy with its store disabled, so their disk IO is minimal).
 - **Upstream:** a mock provider returning an OpenAI-format **echo**. It responds instantly and, for
   streaming, emits all token chunks back-to-back with **no inter-token delay**.
 - **Scaling:** every gateway was run across all cores where the product supports it (litellm uvicorn
@@ -38,7 +39,8 @@ nexus was benchmarked in a separate session on the same rig and instance type as
   streaming TTFT values are an artifact of the unpaced mock.
 - **No row is a truly bare proxy across gateways.** Each runs its own real work: nexus = routing +
   virtual-key auth + quota + **asynchronous off-path** audit; bifrost = PG logging; tensorzero =
-  ClickHouse observability; kong = file-log + rate-limiting; litellm/portkey = closest to bare. A
+  ClickHouse observability; kong = file-log + rate-limiting; agentgateway = bare proxy (its request-log
+  store disabled — it OOMs at benchmark RPS with logging on); litellm/portkey = closest to bare. A
   large part of why nexus's hot-path number stays high is that its audit is async/off-path, whereas
   some competitors' logging sits nearer the request path. So cross-gateway throughput reflects these
   **architectural choices**, not a "same work" test; "hooks-off" is nexus's minimal-feature row, not a
@@ -74,6 +76,7 @@ capability lists.
 | **litellm** | litellm proxy | message logging OFF (pure proxy) | none | none | none |
 | **portkey** | portkey proxy | none (no DB, cache off) | none | none | none |
 | **tensorzero** | tensorzero proxy | **observability ON** (full inference rows → ClickHouse) | none | none | ClickHouse |
+| **agentgateway** | llm-mode routing | **OFF — bare proxy** (its request-log DB store is disabled; **enabling it OOM-kills the box at benchmark RPS** — unbounded writer queue, no backpressure/spill/cap. A dedicated 2-round audit-on run measured the audit draining at only ~17k rows/s, and the 128/550 tiers dropping 74–79% of records before OOM — see [agentgateway-audit-on-ceiling/](./agentgateway-audit-on-ceiling/)) | none (promptGuard off — default) | none | none |
 
 **nexus is the only gateway with a free content-scan axis to sweep**, so both its rows are shown:
 **hooks-off vs hooks-on**. Use the `hooks-off` row for cross-gateway comparison (it is nexus's
@@ -85,7 +88,13 @@ where it sits relative to the request path. nexus audit is lossless + full-body 
 and off the request path**, so it costs little hot-path latency; bifrost's PG logging and tensorzero's
 ClickHouse observability sit nearer the hot path and cost more there. kong runs best-effort file-log
 (not durable) + request-count rate-limiting and has no content scanning (its scanner is enterprise-
-only — not tested). litellm/portkey are closest to bare. So a `*-on`/observability figure is that
+only — not tested). **agentgateway ran as a bare proxy — its request-log store is disabled because it
+OOM-kills the box at benchmark RPS (unbounded writer, no backpressure/spill)** — now quantified in a
+dedicated audit-on measurement ([agentgateway-audit-on-ceiling/](./agentgateway-audit-on-ceiling/)):
+with the store on it sustains audit only below ~17k req/s and floods (dropping 74–79% of records +
+OOM) on the high-throughput 128/550 tiers — so its numbers here are a
+pure-forwarding ceiling, NOT the cost of doing audit; treat it like litellm/portkey (closest to bare),
+not like the audit gateways. So a `*-on`/observability figure is that
 gateway's own feature cost; the cross-gateway numbers reflect these architectural choices, not a
 "same work" comparison.
 
@@ -94,7 +103,8 @@ gateway's own feature cost; the cross-gateway numbers reflect these architectura
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 36,229 | 35,585 | ⭐️ 32.1× | 100.0 | 41 | 146 | 85 | 0.0 |
+| agentgateway (Rust) | 87,912 | 88,549 | ⭐️ 78.5× | 100.0 | 17 | 40 | 33 | 0.0 |
+| nexus (hooks-off) | 36,229 | 35,585 | 32.1× | 100.0 | 41 | 146 | 85 | 0.0 |
 | bifrost (Go) | 28,506 | 28,514 | 25.3× | 100.0 | 52 | 125 | 100 | 0.0 |
 | nexus (hooks-on) | 24,150 | 25,481 | 22.6× | 100.0 | 57 | 178 | 123 | 0.0 |
 | tensorzero (Rust) | 23,026 | 24,361 | 21.6× | 100.0 | 69 | 120 | 50 | 0.0 |
@@ -102,13 +112,14 @@ gateway's own feature cost; the cross-gateway numbers reflect these architectura
 | portkey (Node) | 9,585 | 9,585 | 8.5× | 100.0 | 167 | 265 | 229 | 0.0 |
 | litellm (Python) | 1,129 | 1,108 | 1.0× (base) | 100.0 | 1356 | 1978 | 1847 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 36,229 > bifrost 28,514 > nexus(h-on) 25,481 > tensorzero 24,361 > kong 21,059 > portkey 9,585 > litellm 1,129
+Ranking (peak RPS): agentgateway 88,549 > nexus(h-off) 36,229 > bifrost 28,514 > nexus(h-on) 25,481 > tensorzero 24,361 > kong 21,059 > portkey 9,585 > litellm 1,129
 
 ## 128-token streaming
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 12,214 | 11,956 | ⭐️ 68.5× | 100.0 | 12 | 75 | 43 | 0.0 |
+| agentgateway (Rust) | 16,171 | 15,098 | ⭐️ 90.6× | 100.0 | 6 | 13 | 7 | 0.1 |
+| nexus (hooks-off) | 12,214 | 11,956 | 68.5× | 100.0 | 12 | 75 | 43 | 0.0 |
 | kong (OpenResty/Lua) | 9,804 | 9,704 | 55.0× | 100.0 | 109 | 674 | 509 | 0.0 |
 | nexus (hooks-on) | 7,513 | 7,547 | 42.3× | 100.0 | 6 | 21 | 12 | 0.0 |
 | tensorzero (Rust) | 6,192 | 5,919 | 34.7× | 100.0 | 66 | 110 | 14 | 1.1 |
@@ -116,13 +127,14 @@ Ranking (peak RPS): nexus(h-off) 36,229 > bifrost 28,514 > nexus(h-on) 25,481 > 
 | bifrost (Go) | 3,751 | 3,760 | 21.1× | 100.0 | 32 | 235 | 158 | 0.2 |
 | litellm (Python) | 178 | 177 | 1.0× (base) | 100.0 | 251 | 731 | 600 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 12,214 > kong 9,804 > nexus(h-on) 7,547 > tensorzero 6,192 > portkey 4,318 > bifrost 3,760 > litellm 178
+Ranking (peak RPS): agentgateway 16,171 > nexus(h-off) 12,214 > kong 9,804 > nexus(h-on) 7,547 > tensorzero 6,192 > portkey 4,318 > bifrost 3,760 > litellm 178
 
 ## 550-token non-streaming
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 40,927 | 35,318 | ⭐️ 36.1× | 100.0 | 36 | 125 | 73 | 0.0 |
+| agentgateway (Rust) | 75,511 | 76,421 | ⭐️ 67.4× | 100.0 | 18 | 42 | 34 | 0.0 |
+| nexus (hooks-off) | 40,927 | 35,318 | 36.1× | 100.0 | 36 | 125 | 73 | 0.0 |
 | nexus (hooks-on) | 24,413 | 23,303 | 21.5× | 100.0 | 60 | 167 | 120 | 0.0 |
 | bifrost (Go) | 22,685 | 23,080 | 20.4× | 100.0 | 63 | 167 | 124 | 0.0 |
 | tensorzero (Rust) | 21,735 | 20,687 | 19.2× | 100.0 | 71 | 127 | 102 | 0.0 |
@@ -130,13 +142,14 @@ Ranking (peak RPS): nexus(h-off) 12,214 > kong 9,804 > nexus(h-on) 7,547 > tenso
 | portkey (Node) | 8,940 | 9,042 | 8.0× | 100.0 | 170 | 262 | 233 | 0.0 |
 | litellm (Python) | 1,110 | 1,134 | 1.0× (base) | 100.0 | 1356 | 2044 | 1880 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 40,927 > nexus(h-on) 24,413 > bifrost 23,080 > tensorzero 21,735 > kong 19,566 > portkey 9,042 > litellm 1,134
+Ranking (peak RPS): agentgateway 76,421 > nexus(h-off) 40,927 > nexus(h-on) 24,413 > bifrost 23,080 > tensorzero 21,735 > kong 19,566 > portkey 9,042 > litellm 1,134
 
 ## 550-token streaming
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 7,314 | 7,338 | ⭐️ 72.5× | 100.0 | 34 | 275 | 164 | 0.1 |
+| agentgateway (Rust) | 9,362 | 9,488 | ⭐️ 93.8× | 100.0 | 5 | 10 | 5 | 0.0 |
+| nexus (hooks-off) | 7,314 | 7,338 | 72.5× | 100.0 | 34 | 275 | 164 | 0.1 |
 | kong (OpenResty/Lua) | 6,401 | 6,339 | 63.2× | 100.0 | 174 | 973 | 768 | 0.0 |
 | nexus (hooks-on) | 3,904 | 3,909 | 38.6× | 100.0 | 203 | 241 | 219 | 0.0 |
 | portkey (Node) | 3,140 | 3,154 | 31.2× | 100.0 | 84 | 1069 | 1022 | 0.0 |
@@ -144,13 +157,14 @@ Ranking (peak RPS): nexus(h-off) 40,927 > nexus(h-on) 24,413 > bifrost 23,080 > 
 | bifrost (Go) | 1,313 | 1,318 | 13.0× | 100.0 | 27 | 135 | 88 | 0.1 |
 | litellm (Python) | 101 | 95 | 1.0× (base) | 100.0 | 310 | 2466 | 2068 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 7,338 > kong 6,401 > nexus(h-on) 3,909 > portkey 3,154 > tensorzero 2,402 > bifrost 1,318 > litellm 101
+Ranking (peak RPS): agentgateway 9,488 > nexus(h-off) 7,338 > kong 6,401 > nexus(h-on) 3,909 > portkey 3,154 > tensorzero 2,402 > bifrost 1,318 > litellm 101
 
 ## 12k-token non-streaming
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 12,147 | 12,018 | ⭐️ 11.1× | 100.0 | 56 | 269 | 162 | 0.0 |
+| agentgateway (Rust) | 19,688 | 19,681 | ⭐️ 18.0× | 100.0 | 3 | 439 | 235 | 0.0 |
+| nexus (hooks-off) | 12,147 | 12,018 | 11.1× | 100.0 | 56 | 269 | 162 | 0.0 |
 | kong (OpenResty/Lua) | 10,222 | 10,273 | 9.4× | 100.0 | 73 | 170 | 136 | 0.0 |
 | bifrost (Go) | 9,062 | 9,099 | 8.3× | 100.0 | 82 | 221 | 162 | 0.0 |
 | nexus (hooks-on) | 5,696 | 5,909 | 5.4× | 100.0 | 132 | 290 | 228 | 0.0 |
@@ -158,13 +172,14 @@ Ranking (peak RPS): nexus(h-off) 7,338 > kong 6,401 > nexus(h-on) 3,909 > portke
 | litellm (Python) | 1,054 | 1,096 | 1.0× (base) | 100.0 | 694 | 1233 | 1135 | 0.0 |
 | tensorzero (Rust) | 465 | 0 | 0.4× | 100.0 | 127 | 91488 | 505 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 12,147 > kong 10,273 > bifrost 9,099 > nexus(h-on) 5,909 > portkey 4,782 > litellm 1,096 > tensorzero 465
+Ranking (peak RPS): agentgateway 19,688 > nexus(h-off) 12,147 > kong 10,273 > bifrost 9,099 > nexus(h-on) 5,909 > portkey 4,782 > litellm 1,096 > tensorzero 465
 
 ## 12k-token streaming
 
 | gateway | v1 RPS | v2 RPS | vs litellm | ok% | lat p50 | lat p99 | ttft p95 | itl p95 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| nexus (hooks-off) | 8,875 | 9,051 | ⭐️ 44.6× | 100.0 | 5 | 17 | 10 | 0.0 |
+| agentgateway (Rust) | 13,364 | 13,585 | ⭐️ 67.0× | 100.0 | 7 | 219 | 117 | 0.1 |
+| nexus (hooks-off) | 8,875 | 9,051 | 44.6× | 100.0 | 5 | 17 | 10 | 0.0 |
 | kong (OpenResty/Lua) | 7,013 | 7,056 | 34.8× | 100.0 | 100 | 366 | 262 | 0.0 |
 | nexus (hooks-on) | 4,665 | 4,598 | 23.0× | 100.0 | 169 | 225 | 193 | 0.0 |
 | portkey (Node) | 3,060 | 3,084 | 15.2× | 100.0 | 132 | 175 | 149 | 0.0 |
@@ -172,7 +187,7 @@ Ranking (peak RPS): nexus(h-off) 12,147 > kong 10,273 > bifrost 9,099 > nexus(h-
 | bifrost (Go) | 1,445 | 1,449 | 7.1× | 100.0 | 61 | 242 | 133 | 0.1 |
 | litellm (Python) | 201 | 203 | 1.0× (base) | 100.0 | 370 | 1757 | 1380 | 0.0 |
 
-Ranking (peak RPS): nexus(h-off) 9,051 > kong 7,056 > nexus(h-on) 4,665 > portkey 3,084 > tensorzero 1,798 > bifrost 1,449 > litellm 203
+Ranking (peak RPS): agentgateway 13,585 > nexus(h-off) 9,051 > kong 7,056 > nexus(h-on) 4,665 > portkey 3,084 > tensorzero 1,798 > bifrost 1,449 > litellm 203
 
 ## Notes & fairness
 
@@ -254,6 +269,25 @@ inference rows becoming the bottleneck at that body size (inferred). This is the
 full-inference-row observability at large bodies; no other gateway here ran an equivalent
 observability sink.
 
+**agentgateway (Rust).** Tokio/hyper data plane, no GC; a single static binary in its dedicated
+LLM-gateway (`llm`) mode. Mechanisms below were read from its source (v1.3.1), not inferred. **It ran
+as a BARE PROXY — its request-log database store is DISABLED** (routing + body-parse for token
+accounting + Prometheus metrics only, no persistence). This is not a like-for-like row with the
+audit/logging gateways (nexus/bifrost/kong/tensorzero): it does no durable logging, so its numbers
+are a pure-forwarding ceiling, not the cost of doing observability. **The store was disabled because
+it cannot run at benchmark RPS without crashing:** its request-log writer uses an unbounded
+in-memory queue with no backpressure, no disk spill, and no drop/cap (source: `log_store.rs`, async
+writer, 64-row batches). With the store ON the PG insert rate is far below the request rate, the queue grows without limit,
+and the box OOM-kills. A dedicated 2-round audit-on run — fully-tuned PG, all 6 tiers, see
+[agentgateway-audit-on-ceiling/](./agentgateway-audit-on-ceiling/) — measured the durable drain at
+only ~17k rows/s: the 128/550 non-streaming tiers sustain ZERO stages, dropping 74–79% of audit
+records before OOM; audit holds only where offered load stays under ~17k req/s (large-body 12k and
+streaming), though the 128/550 streaming tiers still OOM on their c50 cold-start burst. Each OOM is
+recoverable only by an EC2 stop/start. So agentgateway
+here is EITHER a bare proxy (these numbers, 0% persisted) OR, with logging on, unable to stay up
+under load — it cannot do durable audit at these rates. Upstream pooling defaults to unlimited idle
+connections per host (no reconnect churn).
+
 **portkey (Node).** V8/libuv on Hono. In this rig portkey ran under **PM2 cluster mode, one worker
 per vCPU** (all cores) — it was not single-core-bound here. It still caps around ≈1/3–1/2 of
 kong/bifrost, consistent with per-worker JS/JSON + GC overhead and shared-socket accept (hypothesis;
@@ -270,6 +304,7 @@ matching the vendor's published per-instance figures. At saturation requests que
 - Kong — [NGINX/OpenResty event handling for CPU efficiency](https://konghq.com/blog/engineering/nginx-openresty-event-handling-strategy-for-cpu-efficiency) · [AI Gateway](https://developer.konghq.com/ai-gateway/) · [AI Proxy plugin](https://developer.konghq.com/plugins/ai-proxy/) · [AI PII Sanitizer](https://developer.konghq.com/plugins/ai-sanitizer/) · [AI audit log reference](https://developer.konghq.com/ai-gateway/ai-audit-log-reference/) · [http-log plugin](https://developer.konghq.com/plugins/http-log/)
 - Bifrost — [GitHub maximhq/bifrost](https://github.com/maximhq/bifrost) · [benchmarks](https://www.getmaxim.ai/bifrost/resources/benchmarks) · [drop-in LLM proxy 40x faster than litellm](https://www.getmaxim.ai/blog/bifrost-a-drop-in-llm-proxy-40x-faster-than-litellm/) · Go GC tail latency [golang/go#56966](https://github.com/golang/go/issues/56966)
 - TensorZero — [benchmarks](https://www.tensorzero.com/docs/gateway/benchmarks/) · [optimize latency & throughput](https://www.tensorzero.com/docs/deployment/optimize-latency-and-throughput) · [GitHub tensorzero/tensorzero](https://github.com/tensorzero/tensorzero)
+- agentgateway — [GitHub agentgateway/agentgateway](https://github.com/agentgateway/agentgateway) · [docs](https://agentgateway.dev/docs/) · request-log store: `crates/agentgateway/src/telemetry/log_store.rs` (async writer, batch 64, warn-and-drop on failure)
 - Portkey — [GitHub Portkey-AI/gateway](https://github.com/Portkey-AI/gateway) · [README](https://github.com/Portkey-AI/gateway/blob/main/README.md)
 - LiteLLM — [benchmarks](https://docs.litellm.ai/docs/benchmarks) · [production deploy](https://docs.litellm.ai/docs/proxy/prod) · [latency overhead](https://docs.litellm.ai/docs/troubleshoot/latency_overhead) · [GitHub BerriAI/litellm](https://github.com/BerriAI/litellm)
 

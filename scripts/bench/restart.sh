@@ -24,6 +24,9 @@ ready_url() {
     # probe would always time out (false "not ready" WARN, then proceed anyway). Probe the Admin
     # API /status instead (8001) — returns 200 once kong is up and its DB is reachable.
     kong)  echo "http://127.0.0.1:8001/status" ;;
+    # agentgateway: `/` on the llm listener is a passthrough route (forwards to the mock,
+    # which 404s), so probe its dedicated readiness server instead (:15021, default).
+    agentgateway) echo "http://127.0.0.1:15021/healthz/ready" ;;
     *)     echo "http://127.0.0.1:$port/" ;;
   esac
 }

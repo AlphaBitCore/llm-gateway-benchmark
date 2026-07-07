@@ -11,7 +11,7 @@
 #   scripts/gateway.sh rebuild  <gw>        # down + up — terminate and recreate FRESH, then provision
 #   scripts/gateway.sh swap <old> <new>     # down <old>, then up <new> — finish one, start the next
 #
-# <gw> ∈ nexus bifrost litellm kong portkey tensorzero. (mock / loadtest / control are always-on.)
+# <gw> ∈ nexus bifrost litellm kong portkey tensorzero agentgateway. (mock / loadtest / control are always-on.)
 #
 # After EVERY command it refreshes the control box's access + IP state (the only place gateway IPs
 # live — the loadtest box gets its --target from the inventory at run time, nothing static there):
@@ -31,7 +31,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$ROOT/deploy.env" ] && { set -a; . "$ROOT/deploy.env"; set +a; }
 STACK="${STACK:-gw-bench}"; REGION="${REGION:-us-east-1}"
 TEMPLATE="$ROOT/cloudformation/perf-matrix-stack.yaml"
-GATEWAYS="nexus bifrost litellm kong portkey tensorzero"
+GATEWAYS="nexus bifrost litellm kong portkey tensorzero agentgateway"
 aws_(){ aws --region "$REGION" "$@"; }
 die(){ echo "✗ $*" >&2; exit 1; }
 

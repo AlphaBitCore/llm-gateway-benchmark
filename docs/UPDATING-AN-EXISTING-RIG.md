@@ -25,8 +25,9 @@ working tree. A `git pull` on the control box (and your laptop) is all it takes.
 
 ## Bucket 2 — provisioning (`ansible/**`, `artifacts/**`): re-provision from the control box
 
-Role logic or prebuilt binaries changed (gateway binaries in `artifacts/`, `GOMEMLIMIT`, the EBS
-throughput gate, mock config, datastore tuning, …). Re-run the playbook for the affected boxes —
+Role logic or our binaries changed (rebuild them from source with `scripts/build-box.sh` → they
+land in `artifacts/`; or `GOMEMLIMIT`, the EBS throughput gate, mock config, datastore tuning, …).
+Re-run the playbook for the affected boxes —
 it's idempotent, so it only changes what drifted, and restarts a service only when its config or
 binary actually changed:
 

@@ -1,0 +1,35 @@
+# Benchmark report — `kong-128-nonstream`
+
+- profile: `nonstream-128`  ·  stages: `50:30s,100:30s,200:30s,400:30s,800:60s,1200:60s,1600:60s`  ·  nexus hooks: `off`
+- gateways: `kong`
+- mock upstream: shared (id `chatcmpl-mock`); all gateways forward to it over the private subnet
+- **comparison metric: per-gateway TTFT** — the shared mock's upstream latency
+  is common to every gateway, so it cancels in the gateway-to-gateway TTFT delta.
+
+## Generator health (data validity gate)
+
+If any row is INVALID the load generator (not the gateway) was the bottleneck —
+those numbers don't count; raise `ulimit -n` on the loadtest box and re-run.
+
+| gateway | verdict |
+|---------|---------|
+| kong | OK (fd_limit=1048576) |
+
+## Headline (peak stage)
+
+| gateway | rps | ok% | lat_p99 ms | ttft_p95 ms |
+|---------|----:|----:|-----------:|------------:|
+| kong | 20002.7 | 100.0 | 179 | 70 |
+
+## kong
+
+| stage | conc | reqs | rps | ok% | lat_p50 | lat_p95 | lat_p99 | ttft_p50 | ttft_p95 |
+|------:|-----:|-----:|----:|----:|--------:|--------:|--------:|---------:|---------:|
+| 1 | c50 | 209677 | 13978.5 | 100.0 | 3 | 6 | 21 | 38 | 3 |
+| 2 | c100 | 242705 | 16180.3 | 100.0 | 5 | 11 | 35 | 60 | 5 |
+| 3 | c200 | 262514 | 17500.9 | 100.0 | 10 | 20 | 64 | 89 | 10 |
+| 4 | c400 | 286584 | 19105.6 | 100.0 | 18 | 40 | 94 | 117 | 18 |
+| 5 | c800 | 901619 | 20036.0 | 100.0 | 34 | 99 | 120 | 139 | 34 |
+| 6 | c1200 | 892923 | 19842.7 | 100.0 | 50 | 129 | 160 | 183 | 50 |
+| 7 | c1600 | 900121 | 20002.7 | 100.0 | 70 | 160 | 179 | 191 | 70 |
+

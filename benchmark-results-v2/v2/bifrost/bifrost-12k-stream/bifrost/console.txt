@@ -1,0 +1,90 @@
+loadtest → 1 scenario(s), 5 stage(s), peak conc 800, FD 1048576
+results → /var/log/perf-bench/bifrost-12k-stream/bifrost/results-20260706T215918Z.jsonl
+
+stage load       dur         reqs     rps    ok% |   lat_p50   lat_p95   lat_p99  lat_p999 |  ttft_p50  ttft_p95 |  itl_p50  itl_p95
+  [stage 1 + 10s] rps   1286.5  p50      33  p99     132  err   0.0%
+  [stage 1 + 20s] rps   1364.6  p50      34  p99     107  err   0.0%
+  [stage 1 + 30s] rps   1388.7  p50      33  p99     110  err   0.0%
+1     c50        30s        27537  1376.8 100.0% |        33        68       109       146 |        28        60 |      0.0      0.0
+  [stage 2 + 10s] rps   1345.4  p50      62  p99     286  err   0.0%
+  [stage 2 + 20s] rps   1377.7  p50      62  p99     284  err   0.0%
+  [stage 2 + 30s] rps   1365.4  p50      60  p99     300  err   0.0%
+2     c100       30s        27432  1371.6 100.0% |        61       186       290       361 |        54       170 |      0.0      0.0
+  [stage 3 + 10s] rps   1356.2  p50     112  p99     621  err   0.0%
+  [stage 3 + 20s] rps   1308.7  p50     110  p99     711  err   0.0%
+  [stage 3 + 30s] rps   1329.9  p50      94  p99     731  err   0.0%
+  [stage 3 + 40s] rps   1356.1  p50     104  p99     666  err   0.0%
+  [stage 3 + 50s] rps   1365.1  p50      91  p99     711  err   0.0%
+  [stage 3 + 60s] rps   1363.9  p50     101  p99     649  err   0.0%
+3     c200       60s        67237  1344.7 100.0% |       100       488       698      1053 |        89       454 |      0.0      0.1
+  [stage 4 + 10s] rps   1332.7  p50     174  p99    1282  err   0.0%
+  [stage 4 + 20s] rps   1257.0  p50     127  p99    1782  err   0.0%
+  [stage 4 + 30s] rps   1230.5  p50     163  p99    1593  err   0.0%
+  [stage 4 + 40s] rps   1308.3  p50     214  p99    1331  err   0.0%
+  [stage 4 + 50s] rps   1322.6  p50     172  p99    1454  err   0.0%
+  [stage 4 + 60s] rps   1300.4  p50     203  p99    1282  err   0.0%
+4     c400       60s        64188  1283.8 100.0% |       176      1085      1536      2253 |       155      1030 |      0.0      0.3
+  [stage 5 + 10s] rps   1287.5  p50     230  p99    3023  err   0.0%
+  [stage 5 + 20s] rps   1291.5  p50     247  p99    3170  err   0.0%
+  [stage 5 + 30s] rps   1336.3  p50     203  p99    2679  err   0.0%
+  [stage 5 + 40s] rps   1354.8  p50     214  p99    2793  err   0.0%
+  [stage 5 + 50s] rps   1340.8  p50     183  p99    2793  err   0.0%
+  [stage 5 + 60s] rps   1340.1  p50     269  p99    2974  err   0.0%
+5     c800       60s        66634  1332.7 100.0% |       224      2036      2826      3875 |       196      1970 |      0.0      0.2
+
+====================================================================================================
+ LLM GATEWAY LOAD TEST REPORT
+====================================================================================================
+ Generated : 2026-07-06T22:03:19Z
+ Model     : closed-loop = fixed concurrency per stage (throughput ceiling; weight = share of the VU pool);
+             open-loop  = fixed arrival rate per stage, latency coordinated-omission-corrected (honest tails vs offered load)
+ Warmup    : 10s excluded from steady-state stats
+ Cache     : mode=bust (UUID-front cache-bust threads each conversation + joins server records)
+ Scenarios : bench-stream(w=100,openai-chat,stream,sized)
+ Raw       : results-20260706T215918Z.jsonl
+----------------------------------------------------------------------------------------------------
+ STAGE 1  —  concurrency 50  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ bench-stream    27537   1376.8 100.0 |       33       68      109      146 |       28       60 |      0.0      0.0 | 352473.6  200:27537
+----------------------------------------------------------------------------------------------------
+ STAGE 2  —  concurrency 100  for 30s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ bench-stream    27432   1371.6 100.0 |       61      186      290      361 |       54      170 |      0.0      0.0 | 351129.6  200:27432
+----------------------------------------------------------------------------------------------------
+ STAGE 3  —  concurrency 200  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ bench-stream    67237   1344.7 100.0 |      100      488      698     1053 |       89      454 |      0.0      0.1 | 344253.4  200:67237
+----------------------------------------------------------------------------------------------------
+ STAGE 4  —  concurrency 400  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ bench-stream    64188   1283.8 100.0 |      176     1085     1536     2253 |      155     1030 |      0.0      0.3 | 328642.6  200:64188
+----------------------------------------------------------------------------------------------------
+ STAGE 5  —  concurrency 800  for 60s
+----------------------------------------------------------------------------------------------------
+ scenario         reqs      rps    ok% |  lat_p50  lat_p95  lat_p99 lat_p999 | ttft_p50 ttft_p95 |  itl_p50  itl_p95 | out_tok/s  codes/errors
+ bench-stream    66634   1332.7 100.0 |      224     2036     2826     3875 |      196     1970 |      0.0      0.2 | 341166.1  200:66634
+----------------------------------------------------------------------------------------------------
+ AGGREGATE
+----------------------------------------------------------------------------------------------------
+ Total turns      : 253028   (successful 253028, 100.00%)
+ Completion tokens: 64775168
+ (latencies in ms; per-stage percentiles above are the meaningful view for a step test)
+----------------------------------------------------------------------------------------------------
+ GENERATOR HEALTH (is the load tester itself the bottleneck?)
+----------------------------------------------------------------------------------------------------
+ FD limit (this host) : 1048576
+ JSONL records dropped: 0 
+ Generator-side errors: none (port/FD exhaustion not observed → results reflect the SERVER, not the generator)
+----------------------------------------------------------------------------------------------------
+ THRESHOLDS
+----------------------------------------------------------------------------------------------------
+ (none configured)
+====================================================================================================
+report : /var/log/perf-bench/bifrost-12k-stream/bifrost/report-20260706T215918Z.txt
+summary: /var/log/perf-bench/bifrost-12k-stream/bifrost/summary-20260706T215918Z.json
+csv    : /var/log/perf-bench/bifrost-12k-stream/bifrost/report-20260706T215918Z.csv
+prom   : /var/log/perf-bench/bifrost-12k-stream/bifrost/metrics-20260706T215918Z.prom

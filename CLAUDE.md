@@ -9,7 +9,7 @@ for the quickstart.
 ## What this is
 
 - A **multi-box** matrix: each gateway (Nexus, Bifrost, LiteLLM, Kong, Portkey,
-  TensorZero) runs **isolated on its own EC2 box**, all in one subnet, all forwarding
+  TensorZero, agentgateway) runs **isolated on its own EC2 box**, all in one subnet, all forwarding
   to a single **shared mock provider** (`id == chatcmpl-mock`). Plus a load-
   generator box running the project's own Go `loadtest` (the only load tool).
 - **Host-native, no containers** — every service is a package/binary + systemd unit
@@ -22,26 +22,34 @@ for the quickstart.
 ```
 cloudformation/   perf-matrix-stack.yaml (8 benchmark boxes + optional control box, SG, IAM) · network-stack · validate-stack
 ansible/          site.yml + group_vars + roles/: common · datastore · mock · loadtest
-                  · 6 gateway roles (nexus/bifrost/litellm/kong/portkey/tensorzero)
+                  · 7 gateway roles (nexus/bifrost/litellm/kong/portkey/tensorzero/agentgateway)
 deploy.sh · down.sh   (repo root: bring up / tear down)
-scripts/          gen-inventory.sh · box.sh · boxes.sh · nexus-configure.sh · nexus-auth.sh
+scripts/          build-box.sh (from-source builder) · gen-inventory.sh · box.sh · boxes.sh · nexus-configure.sh · nexus-auth.sh
 scripts/bench/    load-test orchestration suite (clean/setup/restart/health/cooldown/run/monitor/verify-audit/report)
-artifacts/        prebuilt linux/amd64 binaries + cp-ui zip + prisma db-migrate (committed)
+artifacts/        our bins (nexus ×3 + mock + loadtest) + cp-ui zip + db-migrate — built from source by build-box.sh (gitignored) · agentgateway bin + vectorscan/libhs.a cache (committed)
 docs/             LOADTEST-RUNBOOK.md (how to run + read results)
 ```
 
 ## Workflow
 
 ```
-deploy (CFN) → gen-inventory → provision (Ansible) → smoke-verify → load-test → tear down / stop
+build-box (from source) → deploy (CFN) → gen-inventory → provision (Ansible) → smoke-verify → load-test → tear down / stop
 ```
 
 ```bash
+scripts/build-box.sh                                     # build our bins from pinned source → artifacts/ (once, before first provision)
 ./deploy.sh                                              # CFN: bring up the boxes
 scripts/gen-inventory.sh <stack> <key.pem> <region>      # inventory from stack outputs
 cd ansible && ansible-playbook -i inventory.ini site.yml # host-native install + per-role smoke
 GATEWAY=bifrost scripts/bench/run-tiers.sh               # benchmark a gateway (all tiers)
 ```
+
+`build-box.sh` spins a throwaway EC2 builder, compiles our binaries (nexus ×3 + cp-ui + mock +
+loadtest) from pinned commits, self-terminates, and populates `artifacts/` (gitignored). Run it
+**once before the first `ansible-playbook`**; skip it on re-provisions where `artifacts/` is already
+populated. It links a cached `artifacts/vectorscan/libhs.a` (fast) or compiles libhs once and caches
+it. Source defaults to the public AlphaBitCore repos; override `NEXUS_REPO`/`MOCK_REPO`/`LOADTEST_REPO`
+(+ their `*_REF`) to build from a private fork (e.g. `itechchoice/abc-nexus-gateway`).
 
 Each gateway role ends with a smoke check asserting it reaches the shared mock.
 `docs/LOADTEST-RUNBOOK.md` covers running the benchmark and reading the report
@@ -60,9 +68,13 @@ Each gateway role ends with a smoke check asserting it reaches the shared mock.
   the clearly-labelled local-rig default (`benchpass`) live in the repo. The benchmark
   has no config file — run knobs are inline env vars (see `scripts/bench/README.md`).
 - **Host-native only.** No Docker; each service is a package/binary + systemd unit.
-- **Prebuilt artifacts.** Gateway binaries that can't be built on a stock box (Nexus
-  with Vectorscan, the mock, loadtest) ship prebuilt in `artifacts/` and roles **copy**
-  them — roles don't compile on-box.
+- **Built from source, not committed.** Our binaries (Nexus ×3 with Vectorscan, cp-ui, mock,
+  loadtest) are compiled from **pinned commits** by `scripts/build-box.sh` on a throwaway builder,
+  landing in `artifacts/` (gitignored, recorded in `artifacts/SOURCE.lock`) — so nothing goes stale
+  in git. Roles still only **copy** from `artifacts/` — they never compile on-box. The committed
+  exceptions are `artifacts/linux-amd64/agentgateway` (a pinned third-party Rust release, not built
+  here) and `artifacts/vectorscan/libhs.a` (a build-once libhs cache — FAT_RUNTIME=OFF, AVX512VBMI,
+  tied to the c6i target; see its README — that `build-box.sh` links instead of recompiling each run).
 - **Fairness is the point.** Same OS/instance/tuning, same mock, same load stages;
   standardized PostgreSQL+Redis where applicable. Document any per-gateway exception
   (e.g. TensorZero observability off) honestly rather than hiding it.
@@ -73,7 +85,7 @@ Each gateway role ends with a smoke check asserting it reaches the shared mock.
 ## Tech stack
 
 AWS (CloudFormation, EC2 Amazon Linux 2023, IAM); Ansible (`ansible.posix`,
-`community.postgresql`); host-native PostgreSQL + Redis + NATS; the six gateways in
+`community.postgresql`); host-native PostgreSQL + Redis + NATS; the seven gateways in
 Go / Python / Lua / Node / Rust; the project's own Go `loadtest` as the only generator. Control machine
 needs the AWS CLI, an EC2 key pair, and `ansible-core`.
 

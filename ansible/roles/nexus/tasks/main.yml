@@ -409,11 +409,16 @@
       # the rig's optimal), so it is not set here — a stock deploy is zero perf-config. GOMEMLIMIT
       # stays explicit (drop-in above) — bare EC2 has no cgroup for the auto-set to read. (The audit
       # queue AI_GATEWAY_AUDIT_MAX_QUEUED_RECORDS is NOT defaulted — set explicitly below.) ---
-      # Upstream (gw->mock) keepalive pool — right-sized from test data (peak total conns on the
-      # box ~1800 at c1600; outbound share well under that → 2000 covers it). Explicit because
-      # the code default per-host (500) can churn at c1600. See group_vars/all.yml.
+      # Upstream (gw->mock) keepalive pool — sized for PEAK concurrent OUTBOUND streams. The old 2000
+      # was non-stream-sized; streaming holds a conn open for the whole response so concurrency runs
+      # far higher (0% CPU + conns pinned at 2000 + p99 1.5-3.3s = a config throttle, not a limit).
+      # Raised to cover the streaming ladder. See group_vars/all.yml.
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS={{ nexus_upstream_max_idle_conns }}
       AI_GATEWAY_UPSTREAM_MAX_IDLE_CONNS_PER_HOST={{ nexus_upstream_max_idle_conns_per_host }}
+      # MAX_CONNS_PER_HOST caps TOTAL (active) upstream conns per host — a SEPARATE knob from the idle
+      # pool above. Its code default is 5000, which silently capped streaming at ~5000 concurrent
+      # upstream streams (idle pool alone doesn't lift it). Set explicitly to match the idle pool.
+      AI_GATEWAY_UPSTREAM_MAX_CONNS_PER_HOST={{ nexus_upstream_max_conns_per_host }}
       # On-disk spill spool (no-loss overflow target) + 256 KB audit frame + the gw's bounded in-heap
       # audit queue (100k records) — not code defaults, kept. Small frames drain the queue fast and
       # the large queue absorbs high-RPS bursts → fewest drops (both restored from the historical

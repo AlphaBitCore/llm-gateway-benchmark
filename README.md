@@ -15,16 +15,27 @@ CloudFormation (infra) + Ansible (host-native install) for a fair, reproducible,
 | kong | Kong AI Gateway (ai-proxy) | Lua | 8000 | PG |
 | portkey | Portkey | Node | 8787 | PG+Redis(idle) |
 | tensorzero | TensorZero (obs off) | Rust | 3000 | — (ClickHouse-native, disabled) |
+| agentgateway | agentgateway (request-log DB on) | Rust | 8090 | PG |
 | loadtest | Go loadtest (the only load tool) | — | — | — |
 
 ## Prerequisites (control machine)
 - AWS CLI configured; an EC2 key pair.
 - `ansible-core` + collections: `ansible-galaxy collection install ansible.posix community.postgresql`
-- Gateway/mock/loadtest binaries + cp-ui ship **prebuilt in `artifacts/`** — the roles
-  copy them, nothing compiles on-box. Nexus's DB tooling (Prisma) ships as the
-  self-contained `artifacts/db-migrate` asset and the OAuth login helper is vendored
-  as `scripts/nexus-auth.sh`, so **no Nexus source checkout is needed** — the rig
-  deploys from assets only.
+- Our binaries (nexus ×3 + cp-ui + mock + loadtest) are **built from pinned source** by
+  `scripts/build-box.sh` into `artifacts/` (gitignored) — run it once before provisioning (step 0).
+  The roles only **copy** from `artifacts/`; nothing compiles on-box. Committed exceptions: the
+  `agentgateway` binary (a third-party Rust release) and the `artifacts/vectorscan/libhs.a` build
+  cache. Nexus's DB tooling (Prisma) rides along as the `artifacts/db-migrate` asset and the OAuth
+  login helper is vendored as `scripts/nexus-auth.sh` — no separate source checkout needed to deploy.
+
+## 0. Build our binaries (from source)
+```bash
+scripts/build-box.sh   # throwaway EC2 builder → compiles nexus ×3 + cp-ui + mock + loadtest
+                       # from pinned commits into artifacts/ (gitignored), then self-terminates.
+```
+Skip if `artifacts/` is already populated from an earlier build. Source defaults to the public
+AlphaBitCore repos; override `NEXUS_REPO`/`MOCK_REPO`/`LOADTEST_REPO` (+ their `*_REF`) to build
+from a private fork (e.g. `git@github.com:itechchoice/abc-nexus-gateway.git`).
 
 ## 1. Deploy infra
 ```bash
@@ -97,11 +108,11 @@ Nothing persists except the IaC in git. Delete when idle to control cost.
 ## Layout
 ```
 cloudformation/   perf-matrix-stack.yaml (8 benchmark boxes + optional control box, SG, IAM) · network-stack · validate-stack
-ansible/          site.yml + group_vars + roles/ (common · datastore · mock · 6 gateways · loadtest)
+ansible/          site.yml + group_vars + roles/ (common · datastore · mock · 7 gateways · loadtest)
 deploy.sh · down.sh   (repo root: bring up / tear down)
-scripts/          gen-inventory.sh · box.sh · nexus-configure.sh · spin-control-box.sh
+scripts/          build-box.sh (from-source builder) · gen-inventory.sh · box.sh · nexus-configure.sh · spin-control-box.sh
                   control-ssh-setup.sh · control-bootstrap.sh (in-VPC control box)
 scripts/bench/    load-test orchestration (clean/setup/restart/run/monitor/report) + profiles
-artifacts/        prebuilt linux/amd64 binaries + cp-ui zip + prisma db-migrate
+artifacts/        our bins + cp-ui + db-migrate built from source by build-box.sh (gitignored) · agentgateway bin + vectorscan/libhs.a (committed)
 docs/             LOADTEST-RUNBOOK.md · CONTROL-BOX-RUNBOOK.md · CONTROL-BOX.md
 ```

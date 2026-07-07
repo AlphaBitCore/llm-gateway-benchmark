@@ -96,7 +96,7 @@ act="$(printf '%s\n' \
 
 case "$act" in
   stop)
-    read -r -p "$(c 33 "?") stop [$sel]? [y/N] " a </dev/tty || true; [[ "$a" =~ ^[Yy]$ ]] || die "aborted."
+    read -r -p "$(c 33 "?") stop [$sel]? [y/N] " a </dev/tty || true; [[ "${a//[[:space:]]/}" =~ ^[Yy]([Ee][Ss])?$ ]] || die "aborted."
     aws_ ec2 stop-instances --instance-ids $sel --query 'StoppingInstances[].[InstanceId,CurrentState.Name]' --output text
     ok "stopping (compute charge freed; EBS kept)." ;;
   start)

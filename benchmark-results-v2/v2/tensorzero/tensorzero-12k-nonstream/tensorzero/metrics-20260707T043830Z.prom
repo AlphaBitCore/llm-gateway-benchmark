@@ -1,0 +1,42 @@
+# HELP loadtest_rps achieved throughput req/s
+# TYPE loadtest_rps gauge
+loadtest_rps{stage="1",load="c50"} 5791.85
+loadtest_rps{stage="2",load="c100"} 16539.4
+loadtest_rps{stage="3",load="c200"} 1321.86
+loadtest_rps{stage="4",load="c400"} 4175.22
+loadtest_rps{stage="5",load="c800"} 3691.46
+# HELP loadtest_error_rate fraction of failed requests
+# TYPE loadtest_error_rate gauge
+loadtest_error_rate{stage="1",load="c50"} 0
+loadtest_error_rate{stage="2",load="c100"} 0.6028392807477901
+loadtest_error_rate{stage="3",load="c200"} 0.002980648480171877
+loadtest_error_rate{stage="4",load="c400"} 9.580333491410187e-06
+loadtest_error_rate{stage="5",load="c800"} 0
+# HELP loadtest_lat_p50_ms latency p50 ms
+# TYPE loadtest_lat_p50_ms gauge
+loadtest_lat_p50_ms{stage="1",load="c50"} 4.24
+loadtest_lat_p50_ms{stage="2",load="c100"} 0.69
+loadtest_lat_p50_ms{stage="3",load="c200"} 24.768
+loadtest_lat_p50_ms{stage="4",load="c400"} 43.648
+loadtest_lat_p50_ms{stage="5",load="c800"} 91.904
+# HELP loadtest_lat_p99_ms latency p99 ms
+# TYPE loadtest_lat_p99_ms gauge
+loadtest_lat_p99_ms{stage="1",load="c50"} 63.104
+loadtest_lat_p99_ms{stage="2",load="c100"} 58.752
+loadtest_lat_p99_ms{stage="3",load="c200"} 208.384
+loadtest_lat_p99_ms{stage="4",load="c400"} 261.632
+loadtest_lat_p99_ms{stage="5",load="c800"} 478.208
+# HELP loadtest_lat_p999_ms latency p99.9 ms
+# TYPE loadtest_lat_p999_ms gauge
+loadtest_lat_p999_ms{stage="1",load="c50"} 164.352
+loadtest_lat_p999_ms{stage="2",load="c100"} 106.24
+loadtest_lat_p999_ms{stage="3",load="c200"} 119799.808
+loadtest_lat_p999_ms{stage="4",load="c400"} 36044.8
+loadtest_lat_p999_ms{stage="5",load="c800"} 32178.176
+# HELP loadtest_ttft_p95_ms time-to-first-token p95 ms
+# TYPE loadtest_ttft_p95_ms gauge
+loadtest_ttft_p95_ms{stage="1",load="c50"} 12.64
+loadtest_ttft_p95_ms{stage="2",load="c100"} 17.216
+loadtest_ttft_p95_ms{stage="3",load="c200"} 106.752
+loadtest_ttft_p95_ms{stage="4",load="c400"} 136.704
+loadtest_ttft_p95_ms{stage="5",load="c800"} 281.6

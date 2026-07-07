@@ -37,6 +37,7 @@ the **same subnet** for low, equal network latency to the shared mock.
 | **kong** | Kong AI Gateway (ai-proxy) | Lua / OpenResty | 8000 | PostgreSQL |
 | **portkey** | Portkey Gateway | Node / TypeScript | 8787 | PostgreSQL + Redis |
 | **tensorzero** | TensorZero Gateway | Rust | 3000 | — (ClickHouse-native, observability off) |
+| **agentgateway** | agentgateway (llm mode, request-log DB) | Rust | 8090 | PostgreSQL |
 | **loadtest** | Go loadtest (the only load generator) | Go | — | — |
 
 ¹ Nexus also runs NATS (its audit / event bus — architectural, not a cache).
@@ -75,7 +76,7 @@ aws-cloudformation-perf-test/
 ├── ansible/                   ← host-native install + tuning per role
 │   ├── site.yml
 │   ├── group_vars/
-│   └── roles/{common,mock,nexus,bifrost,litellm,kong,portkey,tensorzero,loadtest}/
-├── artifacts/                ← prebuilt binaries (mock, gateways, loadtest) + cp-ui + db-migrate
+│   └── roles/{common,mock,nexus,bifrost,litellm,kong,portkey,tensorzero,agentgateway,loadtest}/
+├── artifacts/                ← our bins + cp-ui + db-migrate built from source by build-box.sh (gitignored); agentgateway bin + vectorscan/libhs.a committed
 └── scripts/                  ← deploy/orchestration helpers (gen-inventory.sh, box.sh, bench/)
 ```

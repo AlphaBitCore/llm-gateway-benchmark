@@ -8,7 +8,7 @@
 # role). Idempotent: naming an already-deployed gateway just re-provisions it.
 #
 #   scripts/deploy-gateways.sh litellm kong                              # two of them
-#   scripts/deploy-gateways.sh litellm kong portkey tensorzero bifrost   # all the rest
+#   scripts/deploy-gateways.sh litellm kong portkey tensorzero bifrost agentgateway   # all the rest
 #
 # Env (or repo-root deploy.env): STACK (gw-bench), REGION (us-east-1), KEY_FILE (the stack
 # SSH key .pem, used by gen-inventory + Ansible). AWS_PROFILE = your shell default.
@@ -27,7 +27,7 @@ KEY_FILE="${KEY_FILE:?set KEY_FILE (path to the stack SSH key .pem) in deploy.en
 
 # Map each gateway arg to its CFN Deploy<Gw> param (capitalize the first letter only:
 # litellm->DeployLitellm, tensorzero->DeployTensorzero) and validate it.
-known="litellm kong portkey tensorzero bifrost nexus"
+known="litellm kong portkey tensorzero bifrost nexus agentgateway"
 params=()
 for gw in "$@"; do
   case " $known " in *" $gw "*) ;; *) echo "unknown gateway '$gw' (known: $known)" >&2; exit 1;; esac

@@ -1,0 +1,42 @@
+# HELP loadtest_rps achieved throughput req/s
+# TYPE loadtest_rps gauge
+loadtest_rps{stage="1",load="c50"} 6495.5
+loadtest_rps{stage="2",load="c100"} 15476.4
+loadtest_rps{stage="3",load="c200"} 1425.4
+loadtest_rps{stage="4",load="c400"} 2518.08
+loadtest_rps{stage="5",load="c800"} 7934.1
+# HELP loadtest_error_rate fraction of failed requests
+# TYPE loadtest_error_rate gauge
+loadtest_error_rate{stage="1",load="c50"} 0
+loadtest_error_rate{stage="2",load="c100"} 0.5894458659636608
+loadtest_error_rate{stage="3",load="c200"} 0.0028062298302230504
+loadtest_error_rate{stage="4",load="c400"} 0.0031611386453170853
+loadtest_error_rate{stage="5",load="c800"} 0.47250475794356006
+# HELP loadtest_lat_p50_ms latency p50 ms
+# TYPE loadtest_lat_p50_ms gauge
+loadtest_lat_p50_ms{stage="1",load="c50"} 3.784
+loadtest_lat_p50_ms{stage="2",load="c100"} 0.734
+loadtest_lat_p50_ms{stage="3",load="c200"} 23.616
+loadtest_lat_p50_ms{stage="4",load="c400"} 43.904
+loadtest_lat_p50_ms{stage="5",load="c800"} 33.408
+# HELP loadtest_lat_p99_ms latency p99 ms
+# TYPE loadtest_lat_p99_ms gauge
+loadtest_lat_p99_ms{stage="1",load="c50"} 57.984
+loadtest_lat_p99_ms{stage="2",load="c100"} 59.776
+loadtest_lat_p99_ms{stage="3",load="c200"} 219.648
+loadtest_lat_p99_ms{stage="4",load="c400"} 277.504
+loadtest_lat_p99_ms{stage="5",load="c800"} 343.04
+# HELP loadtest_lat_p999_ms latency p99.9 ms
+# TYPE loadtest_lat_p999_ms gauge
+loadtest_lat_p999_ms{stage="1",load="c50"} 80.128
+loadtest_lat_p999_ms{stage="2",load="c100"} 203.264
+loadtest_lat_p999_ms{stage="3",load="c200"} 32702.464
+loadtest_lat_p999_ms{stage="4",load="c400"} 79234.95
+loadtest_lat_p999_ms{stage="5",load="c800"} 22478.848
+# HELP loadtest_ttft_p95_ms time-to-first-token p95 ms
+# TYPE loadtest_ttft_p95_ms gauge
+loadtest_ttft_p95_ms{stage="1",load="c50"} 8.736
+loadtest_ttft_p95_ms{stage="2",load="c100"} 19.52
+loadtest_ttft_p95_ms{stage="3",load="c200"} 108.8
+loadtest_ttft_p95_ms{stage="4",load="c400"} 139.776
+loadtest_ttft_p95_ms{stage="5",load="c800"} 222.72
