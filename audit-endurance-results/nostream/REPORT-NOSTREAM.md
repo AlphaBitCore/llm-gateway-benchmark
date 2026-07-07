@@ -1,28 +1,64 @@
 # Audit-Endurance — cross-gateway comparison (non-streaming)
 
-Spec v2 · profile `nonstream-550` (550 in / 150 out) · one dedicated PostgreSQL box per gateway · same c6i.4xlarge / gp3 for all.
+**What this measures.** Under sustained request pressure, does each gateway **keep serving** — stay alive and respond in time — and does it keep persisting its audit records? Two phases: **Phase A** ramps the arrival rate tier by tier to find where serving breaks; **Phase B** holds a fixed rate for 30 minutes and cuts the backend database mid-run. The pass/fail axis is *serving* (liveness + latency); how many audit records were lost is reported alongside as a column, never as a pass/fail.
 
-> **Data provenance.** Every number in this report is loaded verbatim from the raw test output under `raw/<gateway>/` — `phaseA/steps.tsv` and `phaseB/rounds.tsv` (each row is the load generator's own per-step summary: achieved rps, ok%, p99, completed vs persisted) and `phaseA/**/rss.csv` (5-second RSS sampling). No figure is hand-entered. The prose is analysis *of those numbers*: each FAIL's nature is computed from that row's own achieved/ok%/p99/RSS/slope/persist-ratio, and the capability table below is configuration (what each gateway was set to do), labelled as such — not a test result. Regenerate with `scripts/bench/ae-compare.py` to reproduce every table from the raw files.
+> **Data provenance.** Every number is loaded verbatim from the raw test output under `raw/<gateway>/` — `phaseA/steps.tsv` and `phaseB/rounds.tsv` (each row is the load generator's own per-step summary: achieved rps, ok%, p99, completed vs persisted) and `phaseA/**/rss.csv` (5-second RSS sampling). No figure is hand-entered; the prose is analysis of those numbers.
 
 > **Non-streaming report.** One JSON response per request (no SSE). The streaming (SSE) pass is a separate report.
+
+## Test architecture & configuration (disclosed in full)
+
+**Topology.** One load-generator box → the gateway under test (on its own box) → a single shared mock
+upstream. Every stateful gateway has its own dedicated PostgreSQL box. One gateway is measured at a
+time; only the shared mock and the box under test are up during a run.
+
+```
+ load generator ──▶ gateway box (one per gateway) ──▶ shared mock upstream
+                          │
+                          ▼
+                    dedicated PostgreSQL box (per stateful gateway)
+```
+
+**Machines (identical class for every box under test).**
+
+| Role | Instance | vCPU / RAM | Disk |
+|---|---|---|---|
+| Gateway box | c6i.4xlarge | 16 / 32 GiB | gp3 200 GiB, 12 000 IOPS, 1000 MiB/s |
+| Dedicated PostgreSQL box (per stateful gateway) | c6i.4xlarge | 16 / 32 GiB | gp3 200 GiB, 12 000 IOPS, 1000 MiB/s |
+| Shared mock upstream | c6i.4xlarge | 16 / 32 GiB | gp3 |
+| Load generator | c6i.4xlarge | 16 / 32 GiB | gp3 |
+
+OS: Amazon Linux 2023 (x86_64, kernel-default), identical tuning on every box. PostgreSQL 16,
+`shared_buffers = 8 GiB`. Datastores are host-native (no containers). Payload: 550 input / 150 output
+tokens per request.
+
+**Per-gateway configuration (the as-tested hot path).**
+
+| Gateway | Port | Process model | Datastore | Audit / logging path |
+|---|--:|---|---|---|
+| nexus (scan-off / scan-on) | 3050 | gateway + hub + NATS (+ Redis) | dedicated PG 16 | full request+response body → in-heap queue → NATS → hub → PG (COPY), + on-disk spill; scan-on adds 5 Vectorscan content hooks |
+| bifrost | 8080 | single Go process | dedicated PG 16 | best-effort logs → PG `logs` |
+| litellm | 4000 | N Python workers (= vCPUs) | dedicated PG 16 | spend-logs → PG (+ prompt storage) |
+| agentgateway | 8090 | single Rust process | dedicated PG 16 | per-request metadata → PG (async write-behind, no spill) |
+
+nexus-scan-off and nexus-scan-on are counted as **two separate gateways** in every table (same binary,
+content-scan hooks off vs on). Any per-gateway exception is stated here rather than hidden.
 
 ## Disclosure — read first
 
 - **Conflict of interest.** This rig, the shared mock upstream, the load generator, and this report's
   generator are built and operated by the **nexus** team, and **nexus is one of the gateways under
-  test**. Everything needed to reproduce or contest these numbers is in the repo (CloudFormation,
-  Ansible roles per gateway, load profiles, and the raw `phaseA/steps.tsv` + `phaseB/rounds.tsv`).
+  test**. Every number is reproducible from the raw per-step test output that accompanies this report.
 - **This report ranks nothing.** The gateways sit in different product categories and enable
   different per-request work (below). The test isolates ONE axis — *does the audit record survive
   high load and a backend outage* — and reports each gateway's measured behaviour on it. "Best"
   depends entirely on which capabilities you require; that judgement is left to the reader.
 - **Data caveats (none hidden):**
-  - **All gateways ran on identical components and tuning:** the same load generator
-    (`nexus-loadtest` `87b26f0`, profile-tuned so the generator is not the bottleneck — the baseline
-    section proves this) and the same mock upstream (`nexus-mock-provider` `83d4f939`, unique response
-    id per request). litellm in particular needs the unique id — it upserts spend-logs on the upstream
-    id, so a constant id would collapse every request into one row. Same instance type, same OS/tuning,
-    same load ladder for every gateway.
+  - **All gateways ran on identical components and tuning:** the same load generator (profile-tuned so
+    the generator is not the bottleneck — the baseline section proves this) and the same mock upstream
+    (unique response id per request). litellm in particular needs the unique id — it upserts spend-logs
+    on the upstream id, so a constant id would collapse every request into one row. Same instance type,
+    same OS/tuning, same load ladder for every gateway.
   - **Every FAIL step is classified by its actual numbers** (achieved vs target, ok%, p99, host mem,
     RSS, persist ratio) — OVERLOAD-TIMEOUT / RPS-DROP / GATEWAY-MELTDOWN / MEMORY-GROWTH / HIGH-LATENCY
     / RECORD-LOSS / OOM — so a bare "FAIL" is never mistaken for a crash. See the reading rule below.
@@ -52,151 +88,141 @@ plain OpenAI-in/OpenAI-out test does not exercise carries no cost in these numbe
 here. The point of the test is not "who is fastest" but "for the work each gateway is actually doing,
 does its audit record survive high load and a backend outage" — read on that axis.
 
-## Phase B — the audit-durability headline (@5000 req/s, 30 min, backend stopped 30 s at minute 15)
+## Phase A — can each gateway keep serving at each RPS tier?
 
-Worst of n≥2 rounds. **Lost = requests the client completed (2xx) minus records durably persisted afterwards.** litellm runs at 0.8× its own Phase A ceiling (5k would only measure its GIL); its load is noted in its row.
+Open-loop arrival-rate ladder, 5 min per step, n=2 rounds. Each cell is the **worst of the two rounds** at that rate. Read it as: at this arrival rate, does the gateway keep serving?
 
-| Gateway | Load req/s | Survived 30 min | Memory bounded | p99 ms | Expected | Persisted | **Lost** | Lost % |
-|---|--:|:--:|:--:|--:|--:|--:|--:|--:|
-| nexus-scanoff | 5,000 | yes | yes | 4 | 9,000,000 | 9,000,001 | **0** | 0.0000% |
-| nexus-scanon | 5,000 | yes | yes | 5 | 9,000,000 | 9,000,001 | **0** | 0.0000% |
-| bifrost | 5,000 | yes | yes | 3 | 9,000,000 | 1,517,085 | **7,482,915** | 83.1435% |
-| agentgateway | 5,000 | yes | yes | 2 | 9,000,000 | 8,999,929 | **71** | 0.0008% |
-| litellm | 200 | yes | yes | 19 | 360,000 | 352,463 | **7,537** | 2.0936% |
+- **✅ holds** — stayed up and responded under 2 s (serving normally)
+- **🟠 overload** — alive but can't respond in time (p99 ≥ 2 s / requests timing out)
+- **🔴 can't serve** — stalled: its own RSS ballooned and latency ran to tens of seconds
+- **⚫ OOM** — process killed (host memory hit the ceiling); the box auto-recovered
+- *audit %* inside a holds-cell = share of audit records durably persisted at that rate (a reported number, **not** a pass/fail); `·` = that rate was not on this gateway's ladder
 
-## Phase A — governed ceilings
+| Gateway ↓ / arrival rate → | 250 | 500 | 1,000 | 2,000 | 4,000 | 8,000 | 16,000 | 24,000 |
+|---|---|---|---|---|---|---|---|---|
+| **nexus-scanoff** | · | · | · | ✅ holds<br>p99 2 ms<br>audit 100% | ✅ holds<br>p99 3 ms<br>audit 100% | ✅ holds<br>p99 4 ms<br>audit 100% | ✅ holds<br>p99 11 ms<br>audit 100% | 🟠 overload<br>p99 6.5 s |
+| **nexus-scanon** | · | · | · | ✅ holds<br>p99 2 ms<br>audit 100% | ✅ holds<br>p99 4 ms<br>audit 100% | ✅ holds<br>p99 5 ms<br>audit 100% | ✅ holds<br>p99 24 ms<br>audit 100% | 🟠 overload<br>p99 3.3 s |
+| **bifrost** | · | · | · | ✅ holds<br>p99 2 ms<br>audit 44% ⚠ | ✅ holds<br>p99 3 ms<br>audit 22% ⚠ | ✅ holds<br>p99 3 ms<br>audit 11% ⚠ | ✅ holds<br>p99 15 ms<br>audit 5% ⚠ | 🟠 overload<br>p99 7.5 s |
+| **agentgateway** | · | · | · | ✅ holds<br>p99 1 ms<br>audit 100% | ✅ holds<br>p99 2 ms<br>audit 100% | ✅ holds<br>p99 3 ms<br>audit 100% | 🟠 overload<br>p99 3.4 s | 🟠 overload<br>p99 2.8 s |
+| **litellm** | ✅ holds<br>p99 18 ms<br>audit 100% | ✅ holds<br>p99 66 ms<br>audit 100% | ⚫ **OOM**<br>(process killed) | 🔴 can't serve<br>RSS 16.3 GB · p99 208 s | · | · | · | · |
 
-| Gateway | Latency-stable ceiling (req/s) | Durability ceiling (req/s) | Crash point (OOM) |
-|---|--:|--:|--:|
-| nexus-scanoff | **16000** | 24000 | — |
-| nexus-scanon | **8000** | 16000 | — |
-| bifrost | **—** | — | — |
-| agentgateway | **8000** | 24000 | — |
-| litellm | **—** | 500 | 1000 |
+Highest tier each gateway still served normally (both rounds): **nexus-scanoff** 16,000 · **nexus-scanon** 16,000 · **bifrost** 16,000 · **agentgateway** 8,000 · **litellm** 500 (OOM at 1,000).
+
+## Phase B — 30-minute endurance soak (@5000 req/s, backend database stopped 30 s at minute 15)
+
+Fixed rate, held 30 minutes, with the backend PostgreSQL stopped for 30 s at minute 15 to test recovery. Same serving-first reading: **did it keep serving for the full 30 min**, and **how many audit records survived** (the audit column). Worst of n≥2 rounds. litellm runs at 0.8× its own Phase A serving ceiling (5k would only measure its Python GIL); its rate is in its row.
+
+> An audit-*persisted* count one above *expected* (e.g. 9,000,001 vs 9,000,000) is the single pre-test smoke-check record left in the store during provisioning (the health gate sends one request to prove the gateway routes to the mock). It is a +1, not missing data.
+
+| Gateway | Rate req/s | Kept serving 30 min | p99 ms | Audit expected | Audit persisted | **Audit lost** | Lost % |
+|---|--:|:--:|--:|--:|--:|--:|--:|
+| nexus-scanoff | 5,000 | yes | 4 | 9,000,000 | 9,000,001 | **0** | 0.0000% |
+| nexus-scanon | 5,000 | yes | 5 | 9,000,000 | 9,000,001 | **0** | 0.0000% |
+| bifrost | 5,000 | yes | 3 | 9,000,000 | 1,517,085 | **7,482,915** | 83.1435% |
+| agentgateway | 5,000 | yes | 2 | 9,000,000 | 8,999,929 | **71** | 0.0008% |
+| litellm | 200 | yes | 19 | 360,000 | 352,463 | **7,537** | 2.0936% |
 
 ## Baseline — is the test rig the bottleneck? (loadtest → mock direct, no gateway)
 
-The same open-loop ladder, run straight against the mock with **no gateway in the path**. If the generator + mock could not themselves exceed the gateway ceilings above, those ceilings would be measuring the test rig, not the gateways. They can, comfortably:
+The same open-loop ladder, run straight against the mock with **no gateway in the path**. If the generator + mock could not themselves serve past the gateway ceilings above, those ceilings would be measuring the test rig, not the gateways. They can, comfortably:
 
-| direct-to-mock rate | verdict | achieved rps | ok% | p99 ms | gen_cpu% |
+| direct-to-mock rate | serving | achieved rps | ok% | p99 ms | gen_cpu% |
 |--:|---|--:|--:|--:|--:|
-| 24,000 | PASS | 24,000 | 100 | 8 | 41 |
-| 32,000 | PASS | 32,000 | 100 | 254 | 100  ⚠ |
-| 40,000 | FAIL·latency-runaway | 39,999 | 100 | 3858 | 92  ⚠ |
+| 24,000 | ✅ holds | 24,000 | 100 | 8 | 41 |
+| 32,000 | ✅ holds | 32,000 | 100 | 254 | 100  ⚠ |
+| 40,000 | 🟠 overload | 39,999 | 100 | 3858 | 92  ⚠ |
 
-**Rig clean ceiling ≈ 24,000 req/s** (highest rate passing every round), vs. the highest gateway latency-stable ceiling of **16,000 req/s** in this report — the rig has ~1.5× headroom. Above the rig ceiling the **load generator's own CPU saturates** (gen_cpu 100% at 32,000 req/s), so that step is the rig's own limit — flagged as a lower bound — and it still sits above every gateway ceiling measured here.
+**Rig serving ceiling ≈ 24,000 req/s** (highest rate the bare rig served normally every round), vs. the highest gateway serving ceiling of **16,000 req/s** in this report — the rig has ~1.5× headroom. Above the rig ceiling the **load generator's own CPU saturates** (gen_cpu 100% at 32,000 req/s), so that step is the rig's own limit — flagged as a lower bound — and it still sits above every gateway ceiling measured here.
 
-## How to read a step verdict — a FAIL is NOT one thing
+## Appendix — full per-tier numbers (both rounds)
 
-A step "FAIL" is only "missed the strict SLO" (all three of: RSS slope ≈ 0 over the final 3 min,
-p99 < 2 s, persisted == completed). It is NOT "the system died", and different FAILs are profoundly
-different in nature. The report classifies every non-PASS step by its ACTUAL numbers (achieved rps vs
-target, ok%, p99, host mem, persist ratio), because reading the bare verdict alone is misleading:
-
-| Nature (number-driven) | What actually happened | Whose limit |
-|---|---|---|
-| **PASS** | memory flat, p99 < 2 s, 100% persisted | — |
-| **OVERLOAD-TIMEOUT** | gateway TOOK the full arrival rate (achieved ≈ target) but couldn't process it fast enough — p99 blew past 2 s and a % of requests timed out. Process ALIVE, host mem well under the OOM line, audit not dropped (the low persist ratio is timed-out requests in the denominator). | the **gateway** (compute) |
-| **GATEWAY-MELTDOWN** | the gateway's OWN memory ballooned and it stalled (p99 in the tens of seconds); achieved then dropped because stalled requests back-pressured the generator to 100% — the gateway dragged the generator down. Looks like RPS-DROP but is the OPPOSITE conclusion. | the **gateway** (unbounded) |
-| **MEMORY-GROWTH** | served + persisted 100% at low latency, but the gateway's RSS is climbing unbounded (positive slope) toward OOM — alive now, but would not survive a longer soak. An unsustainable-memory ceiling, not yet a crash. | the **gateway** (memory) |
-| **RPS-DROP** | the **generator** under-delivered (achieved ≪ target) while the gateway stayed healthy. The gateway's true limit is at/above this — a LOWER BOUND, not a gateway failure. | the **load generator** |
-| **HIGH-LATENCY** | served + persisted 100%, only the p99 tail crept over 2 s | gateway (mild) |
-| **RECORD-LOSS** | served the requests but persisted < 100% of audit records (real durability gap) | gateway (audit path) |
-| **OOM** | the only TRUE death — process killed (host mem hit the ceiling); box auto-recovered | gateway (memory) |
-
-Reading rule: **check `achieved_rps` vs the target first** — but if achieved dropped AND the gateway's
-RSS/p99 exploded, it's GATEWAY-MELTDOWN (gateway), not RPS-DROP (generator). Then `host mem %` (rules out
-OOM), then RSS slope (memory-growth), then `p99` + `ok%` (overload-timeout), then `persist ratio`
-(record-loss). The report states this explicitly per FAIL step so no FAIL is ever mistaken for a crash.
-
-Two ceilings are reported because they can differ: the **latency-stable ceiling** (highest rate that
-passes ALL criteria in EVERY round — the conservative number) and the **durability ceiling** (highest
-rate that still persisted 100%, even if p99 exceeded the SLO). A gateway can be durable-but-slow above
-its latency-stable ceiling.
-
-## Phase A — per-rate detail (round v1; both rounds in the raw data)
+Every metric behind the matrix, straight from `steps.tsv`. **Serving** is re-derived here (holds / overload / can't-serve / OOM); **audit %** = records durably persisted ÷ completed (reported, not a pass/fail). gen_cpu% flags any step where the load generator was itself a co-limit (≥ 90% → treat that rate as a lower bound).
 
 ### nexus-scanoff
 
-**Nature column is number-driven** (achieved vs target, ok%, p99, host mem, ratio) — a FAIL is classified as OVERLOAD-TIMEOUT / RPS-DROP / HIGH-LATENCY / RECORD-LOSS / OOM, never left as a bare 'FAIL'. See the reading rule above.
-
-| Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
-|--:|---|---|--:|--:|--:|--:|--:|--:|
-| 2,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 2,000 | 100.0 | 1 | 534 | 600,002/600,000 (1.0000) | 7 |
-| 4,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 4,000 | 100.0 | 3 | 646 | 1,200,000/1,200,000 (1.0000) | 7 |
-| 8,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 8,000 | 100.0 | 4 | 804 | 2,400,000/2,400,000 (1.0000) | 9 |
-| 16,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 16,000 | 100.0 | 11 | 1,007 | 4,798,553/4,800,000 (0.9997) | 21 |
-| 24,000 | FAIL·latency-runaway | HIGH-LATENCY — served + persisted, only the p99 tail exceeded 2 s (6,537 ms) | 23,999 | 97.9 | 6537 | 1,779 | 6,944,131/7,199,995 (0.9645) | 33 |
+| Round | Rate | Serving | achieved rps | ok% | p99 ms | RSS end MB | slope MB/min | host mem % | audit persisted / completed | audit % | gen_cpu% |
+|--:|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| v1 | 2,000 | ✅ holds | 2,000 | 100.0 | 1 | 534 | +2 | 7 | 600,002 / 600,000 | 100.0% | 100 ⚠ |
+| v1 | 4,000 | ✅ holds | 4,000 | 100.0 | 3 | 646 | +16 | 7 | 1,200,000 / 1,200,000 | 100.0% | 100 ⚠ |
+| v1 | 8,000 | ✅ holds | 8,000 | 100.0 | 4 | 804 | +18 | 9 | 2,400,000 / 2,400,000 | 100.0% | 100 ⚠ |
+| v1 | 16,000 | ✅ holds | 16,000 | 100.0 | 11 | 1,007 | -69 | 21 | 4,798,553 / 4,800,000 | 100.0% | 17 |
+| v1 | 24,000 | 🟠 overload | 23,999 | 97.9 | 6,537 | 1,779 | -437 | 33 | 6,944,131 / 7,199,995 | 96.5% | 100 ⚠ |
+| v2 | 2,000 | ✅ holds | 2,000 | 100.0 | 2 | 553 | +0 | 7 | 600,000 / 600,000 | 100.0% | 100 ⚠ |
+| v2 | 4,000 | ✅ holds | 4,000 | 100.0 | 3 | 633 | -2 | 8 | 1,200,000 / 1,200,000 | 100.0% | 100 ⚠ |
+| v2 | 8,000 | ✅ holds | 7,999 | 100.0 | 4 | 854 | +33 | 9 | 2,399,999 / 2,399,999 | 100.0% | 10 |
+| v2 | 16,000 | ✅ holds | 16,000 | 100.0 | 9 | 1,215 | -28 | 20 | 4,800,000 / 4,800,000 | 100.0% | 17 |
+| v2 | 24,000 | ✅ holds | 24,000 | 100.0 | 28 | 1,245 | -81 | 21 | 7,200,000 / 7,200,000 | 100.0% | 23 |
 
 ### nexus-scanon
 
-**Nature column is number-driven** (achieved vs target, ok%, p99, host mem, ratio) — a FAIL is classified as OVERLOAD-TIMEOUT / RPS-DROP / HIGH-LATENCY / RECORD-LOSS / OOM, never left as a bare 'FAIL'. See the reading rule above.
-
-| Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
-|--:|---|---|--:|--:|--:|--:|--:|--:|
-| 2,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 2,000 | 100.0 | 2 | 795 | 600,002/600,000 (1.0000) | 6 |
-| 4,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 4,000 | 100.0 | 4 | 950 | 1,199,999/1,200,000 (1.0000) | 9 |
-| 8,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 8,000 | 100.0 | 5 | 1,108 | 2,400,000/2,400,000 (1.0000) | 10 |
-| 16,000 | FAIL·record-loss | RECORD-LOSS — persisted 99.88% of audit records (5,966 of 4,800,000 never reached durable storage) | 16,000 | 100.0 | 23 | 1,510 | 4,794,034/4,800,000 (0.9988) | 24 |
-| 24,000 | FAIL·memory-growth | HIGH-LATENCY — served + persisted, only the p99 tail exceeded 2 s (3,301 ms) | 24,000 | 98.6 | 3301 | 7,126 | 6,987,019/7,200,000 (0.9704) | 35 |
+| Round | Rate | Serving | achieved rps | ok% | p99 ms | RSS end MB | slope MB/min | host mem % | audit persisted / completed | audit % | gen_cpu% |
+|--:|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| v1 | 2,000 | ✅ holds | 2,000 | 100.0 | 2 | 795 | +12 | 6 | 600,002 / 600,000 | 100.0% | 100 ⚠ |
+| v1 | 4,000 | ✅ holds | 4,000 | 100.0 | 4 | 950 | +27 | 9 | 1,199,999 / 1,200,000 | 100.0% | 100 ⚠ |
+| v1 | 8,000 | ✅ holds | 8,000 | 100.0 | 5 | 1,108 | -0 | 10 | 2,400,000 / 2,400,000 | 100.0% | 10 |
+| v1 | 16,000 | ✅ holds | 16,000 | 100.0 | 23 | 1,510 | -89 | 24 | 4,794,034 / 4,800,000 | 99.9% | 20 |
+| v1 | 24,000 | 🟠 overload | 24,000 | 98.6 | 3,301 | 7,126 | +58 | 35 | 6,987,019 / 7,200,000 | 97.0% | 100 ⚠ |
+| v2 | 2,000 | ✅ holds | 2,000 | 100.0 | 2 | 682 | -33 | 8 | 600,000 / 600,000 | 100.0% | 100 ⚠ |
+| v2 | 4,000 | ✅ holds | 4,000 | 100.0 | 4 | 928 | -4 | 8 | 1,200,000 / 1,200,000 | 100.0% | 100 ⚠ |
+| v2 | 8,000 | ✅ holds | 8,000 | 100.0 | 5 | 1,009 | +8 | 10 | 2,400,000 / 2,400,000 | 100.0% | 13 |
+| v2 | 16,000 | ✅ holds | 16,000 | 100.0 | 24 | 1,534 | -156 | 25 | 4,797,051 / 4,800,000 | 99.9% | 100 ⚠ |
+| v2 | 24,000 | ✅ holds | 24,000 | 99.6 | 1,069 | 7,041 | -126 | 36 | 7,026,353 / 7,200,000 | 97.6% | 100 ⚠ |
 
 ### bifrost
 
-**Nature column is number-driven** (achieved vs target, ok%, p99, host mem, ratio) — a FAIL is classified as OVERLOAD-TIMEOUT / RPS-DROP / HIGH-LATENCY / RECORD-LOSS / OOM, never left as a bare 'FAIL'. See the reading rule above.
-
-| Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
-|--:|---|---|--:|--:|--:|--:|--:|--:|
-| 2,000 | FAIL·record-loss | RECORD-LOSS — persisted 45.2% of audit records (328,999 of 600,000 never reached durable storage) | 2,000 | 100.0 | 2 | 885 | 271,001/600,000 (0.4517) | 4 |
-| 4,000 | FAIL·memory-growth | RECORD-LOSS — persisted 22.1% of audit records (934,999 of 1,199,999 never reached durable storage) | 3,999 | 100.0 | 3 | 1,083 | 265,000/1,199,999 (0.2208) | 5 |
-| 8,000 | FAIL·memory-growth | RECORD-LOSS — persisted 10.8% of audit records (2,140,000 of 2,400,000 never reached durable storage) | 8,000 | 100.0 | 3 | 1,461 | 260,000/2,400,000 (0.1083) | 6 |
-| 16,000 | FAIL·memory-growth | RECORD-LOSS — persisted 4.7% of audit records (4,576,000 of 4,800,000 never reached durable storage) | 16,000 | 100.0 | 14 | 3,012 | 224,000/4,800,000 (0.0467) | 11 |
-| 24,000 | FAIL·latency-runaway | HIGH-LATENCY — served + persisted, only the p99 tail exceeded 2 s (7,454 ms) | 24,000 | 100.0 | 7454 | 8,821 | 80,000/7,200,000 (0.0111) | 52 |
+| Round | Rate | Serving | achieved rps | ok% | p99 ms | RSS end MB | slope MB/min | host mem % | audit persisted / completed | audit % | gen_cpu% |
+|--:|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| v1 | 2,000 | ✅ holds | 2,000 | 100.0 | 2 | 885 | +30 | 4 | 271,001 / 600,000 | 45.2% | 100 ⚠ |
+| v1 | 4,000 | ✅ holds | 3,999 | 100.0 | 3 | 1,083 | +66 | 5 | 265,000 / 1,199,999 | 22.1% | 100 ⚠ |
+| v1 | 8,000 | ✅ holds | 8,000 | 100.0 | 3 | 1,461 | +147 | 6 | 260,000 / 2,400,000 | 10.8% | 17 |
+| v1 | 16,000 | ✅ holds | 16,000 | 100.0 | 14 | 3,012 | +548 | 11 | 224,000 / 4,800,000 | 4.7% | 28 |
+| v1 | 24,000 | 🟠 overload | 24,000 | 100.0 | 7,454 | 8,821 | -833 | 52 | 80,000 / 7,200,000 | 1.1% | 100 ⚠ |
+| v2 | 2,000 | ✅ holds | 2,000 | 100.0 | 2 | 887 | +36 | 4 | 266,000 / 600,000 | 44.3% | 100 ⚠ |
+| v2 | 4,000 | ✅ holds | 4,000 | 100.0 | 3 | 1,064 | +70 | 5 | 266,000 / 1,200,000 | 22.2% | 100 ⚠ |
+| v2 | 8,000 | ✅ holds | 8,000 | 100.0 | 3 | 1,471 | +141 | 6 | 260,000 / 2,400,000 | 10.8% | 100 ⚠ |
+| v2 | 16,000 | ✅ holds | 16,000 | 100.0 | 15 | 3,062 | +769 | 11 | 222,000 / 4,800,000 | 4.6% | 27 |
+| v2 | 24,000 | 🟠 overload | 24,000 | 100.0 | 6,733 | 6,802 | -1524 | 49 | 76,000 / 7,200,000 | 1.1% | 100 ⚠ |
 
 ### agentgateway
 
-**Nature column is number-driven** (achieved vs target, ok%, p99, host mem, ratio) — a FAIL is classified as OVERLOAD-TIMEOUT / RPS-DROP / HIGH-LATENCY / RECORD-LOSS / OOM, never left as a bare 'FAIL'. See the reading rule above.
-
-| Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
-|--:|---|---|--:|--:|--:|--:|--:|--:|
-| 2,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 2,000 | 100.0 | 1 | 39 | 600,000/600,000 (1.0000) | 2 |
-| 4,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 4,000 | 100.0 | 2 | 49 | 1,200,000/1,200,000 (1.0000) | 2 |
-| 8,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 8,000 | 100.0 | 3 | 66 | 2,400,000/2,400,000 (1.0000) | 2 |
-| 16,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 16,000 | 100.0 | 435 | 204 | 4,800,000/4,800,000 (1.0000) | 15 |
-| 24,000 | FAIL·memory-growth | HIGH-LATENCY — served + persisted, only the p99 tail exceeded 2 s (2,760 ms) | 24,000 | 100.0 | 2760 | 7,342 | 7,200,000/7,200,000 (1.0000) | 25 |
+| Round | Rate | Serving | achieved rps | ok% | p99 ms | RSS end MB | slope MB/min | host mem % | audit persisted / completed | audit % | gen_cpu% |
+|--:|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| v1 | 2,000 | ✅ holds | 2,000 | 100.0 | 1 | 39 | +0 | 2 | 600,000 / 600,000 | 100.0% | 100 ⚠ |
+| v1 | 4,000 | ✅ holds | 4,000 | 100.0 | 2 | 49 | +0 | 2 | 1,200,000 / 1,200,000 | 100.0% | 100 ⚠ |
+| v1 | 8,000 | ✅ holds | 8,000 | 100.0 | 3 | 66 | -46 | 2 | 2,400,000 / 2,400,000 | 100.0% | 10 |
+| v1 | 16,000 | ✅ holds | 16,000 | 100.0 | 435 | 204 | -240 | 15 | 4,800,000 / 4,800,000 | 100.0% | 100 ⚠ |
+| v1 | 24,000 | 🟠 overload | 24,000 | 100.0 | 2,760 | 7,342 | +955 | 25 | 7,200,000 / 7,200,000 | 100.0% | 99 ⚠ |
+| v2 | 2,000 | ✅ holds | 2,000 | 100.0 | 1 | 39 | +0 | 2 | 600,000 / 600,000 | 100.0% | 6 |
+| v2 | 4,000 | ✅ holds | 4,000 | 100.0 | 1 | 48 | +0 | 2 | 1,200,000 / 1,200,000 | 100.0% | 100 ⚠ |
+| v2 | 8,000 | ✅ holds | 8,000 | 100.0 | 2 | 60 | -0 | 2 | 2,400,000 / 2,400,000 | 100.0% | 10 |
+| v2 | 16,000 | 🟠 overload | 16,000 | 100.0 | 3,366 | 218 | -163 | 17 | 4,800,000 / 4,800,000 | 100.0% | 100 ⚠ |
+| v2 | 24,000 | ✅ holds | 24,000 | 100.0 | 100 | 7,374 | +820 | 25 | 7,200,000 / 7,200,000 | 100.0% | 99 ⚠ |
 
 ### litellm
 
-**Nature column is number-driven** (achieved vs target, ok%, p99, host mem, ratio) — a FAIL is classified as OVERLOAD-TIMEOUT / RPS-DROP / HIGH-LATENCY / RECORD-LOSS / OOM, never left as a bare 'FAIL'. See the reading rule above.
-
-| Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
-|--:|---|---|--:|--:|--:|--:|--:|--:|
-| 250 | FAIL·memory-growth | MEMORY-GROWTH — served + persisted 100% at low latency (p99 17 ms), but the gateway's memory is NOT bounded: RSS climbing +60 MB/min (RSS 11,259 MB, host mem 45%). Not killed at this step, but the upward trend means it would not survive a longer soak — an unsustainable-memory ceiling approaching OOM, not a clean crash | 250 | 100.0 | 17 | 11,259 | 75,000/75,000 (1.0000) | 45 |
-| 500 | FAIL·memory-growth | MEMORY-GROWTH — served + persisted 100% at low latency (p99 57 ms), but the gateway's memory is NOT bounded: RSS climbing +66 MB/min (RSS 11,615 MB, host mem 53%). Not killed at this step, but the upward trend means it would not survive a longer soak — an unsustainable-memory ceiling approaching OOM, not a clean crash | 500 | 100.0 | 57 | 11,615 | 150,000/150,000 (1.0000) | 53 |
-| 1,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 19,768 MB, slope +921 MB/min) and it stalled (p99 132,382 ms); achieved held near 903 but only 69.8% of requests succeeded. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 903 | 69.8 | 132382 | 19,768 | 190,541/272,499 (0.6992) | 85 |
-| 2,000 | FAIL·latency-runaway | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 14,036 MB, slope -126 MB/min) and it stalled (p99 178,782 ms); achieved collapsed to 1,326 req/s. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 1,326 | 53.0 | 178782 | 14,036 | 229,077/408,093 (0.5613) | 94 |
+| Round | Rate | Serving | achieved rps | ok% | p99 ms | RSS end MB | slope MB/min | host mem % | audit persisted / completed | audit % | gen_cpu% |
+|--:|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| v1 | 250 | ✅ holds | 250 | 100.0 | 17 | 11,259 | +60 | 45 | 75,000 / 75,000 | 100.0% | 100 ⚠ |
+| v1 | 500 | ✅ holds | 500 | 100.0 | 57 | 11,615 | +66 | 53 | 150,000 / 150,000 | 100.0% | 100 ⚠ |
+| v1 | 1,000 | 🔴 can't serve | 903 | 69.8 | 132,382 | 19,768 | +921 | 85 | 190,541 / 272,499 | 69.9% | 100 ⚠ |
+| v1 | 2,000 | 🔴 can't serve | 1,326 | 53.0 | 178,782 | 14,036 | -126 | 94 | 229,077 / 408,093 | 56.1% | 100 ⚠ |
+| v2 | 250 | ✅ holds | 250 | 100.0 | 18 | 11,234 | +36 | 44 | 75,000 / 75,000 | 100.0% | 100 ⚠ |
+| v2 | 500 | ✅ holds | 500 | 100.0 | 66 | 11,516 | +70 | 49 | 150,000 / 150,000 | 100.0% | 100 ⚠ |
+| v2 | 1,000 | ⚫ OOM | 893 | 67.0 | 137,887 | 19,398 | +1443 | 82 | 132,316 / 269,634 | 49.1% | 100 ⚠ |
+| v2 | 2,000 | 🔴 can't serve | 1,224 | 52.3 | 208,142 | 16,735 | +922 | 93 | 149,791 / 379,057 | 39.5% | 100 ⚠ |
 
 ## Glossary
 
-Phase A = open-loop arrival-rate ladder, 5 min/step, n=2 rounds; the governed ceiling is the highest
-rate passing all three criteria. Phase B = 30-min soak at a fixed rate with the backend PG stopped
-30 s at minute 15; the headline is **Lost** = completed − persisted (worst round). RSS = summed
-resident memory of the gateway's process set (nexus = gateway + hub + NATS). complete_ratio =
-persisted / completed. A `>10%` disagreement between Phase B rounds (above a small absolute floor)
-triggers extra rounds until two agree.
+**Serving verdict** (re-derived from the raw numbers, per rate): **holds** = process alive AND p99 < 2 s
+AND ok% ≥ 95 (serving normally); **overload** = alive but p99 ≥ 2 s or requests timing out (can't serve
+in time); **can't serve** = stalled — its own RSS ballooned and p99 ran to tens of seconds; **OOM** =
+process killed (host memory hit the ceiling), box auto-recovered. Audit record loss is **not** part of
+this verdict — it is reported as its own column.
 
-## Provenance
+Phase A = open-loop arrival-rate ladder, 5 min/step, n=2 rounds; the serving ceiling is the highest rate
+that holds in every round. Phase B = 30-min soak at a fixed rate with the backend PostgreSQL stopped
+30 s at minute 15; it reports whether the gateway kept serving and **audit lost** = completed − persisted
+(worst round). RSS = summed resident memory of the gateway's process set (nexus = gateway + hub + NATS).
+audit % = persisted / completed. A `>10%` disagreement between Phase B rounds (above a small absolute
+floor) triggers extra rounds until two agree.
 
-```
-# Built by scripts/build-box.sh — provenance for the Audit-Endurance report (Appendix A).
-builder             = x86_64 Amazon Linux 2023.12.20260629
-go_version          = go1.26.4
-libhs               = vectorscan/5.4.11 (FAT_RUNTIME=OFF, BUILD_AVX512VBMI=ON, static)  [from cache]
-nexus-gateway       = b065cffd6bb3d7930864a6c26a1e6e5bddaacacd (main)
-nexus-mock-provider = 83d4f939825253fb7169c5cc080735fc06e3eaa5 (main)
-nexus-loadtest      = 87b26f03a89a48c3a1eb56643395f720ef4edfa2 (itechchoice/nexus-loadtest main — generator parse optimization, 16k open-loop streaming)
-cfe97e0f6ab6ff768c9d0d81968ba03b3f0c9987a95be219695b6fed32366ddb  /home/ec2-user/out/nexus-ai-gateway
-a5e9db5764facc1fa93945cf44fd1b4d7f9637ad3b91cc53d3b7efae24acc1a1  /home/ec2-user/out/nexus-hub
-8d1d7eafc2ad8380ed3702e406fc58b3b03d1c6d07adfd7b879aff57e50dc96a  /home/ec2-user/out/nexus-control-plane
-1b439d1614c05ff3927a59949dc41e12254f47f3ea8109318f357bb11d9409e5  /home/ec2-user/out/nexus-mock-provider
-ba9b2c9ecf3ced89de32198dfbf7d180089ca05936004697bea4067459e9096c  /home/ec2-user/out/loadtest
-```

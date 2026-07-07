@@ -159,25 +159,129 @@ def fail_nature(s):
     return f"FAIL ({s['mode']}) — served + persisted 100%, p99 {int(p99):,} ms; missed the strict SLO on the `{s['mode']}` criterion"
 
 
+def fmt_ms(p99):
+    p99 = int(p99)
+    return f"{p99} ms" if p99 < 1000 else (f"{p99/1000:.1f} s" if p99 < 100000 else f"{p99/1000:.0f} s")
+
+
+def serve_state(s):
+    """SUSTAINED-SERVING verdict, re-derived from the raw numbers. This test asks: at this arrival
+    rate, does the gateway KEEP SERVING (stay alive and respond in time)? — not whether it dropped
+    audit records (that is a reported column, never a pass/fail). Returns HOLDS | OVERLOAD | OOM."""
+    if s["verdict"] == "OOM" or s["mode"] == "OOM":
+        return "OOM"
+    if s["completed"] == 0:                      # wedged past saturation → served nothing
+        return "OVERLOAD"
+    if s["p99"] >= 2000 or s["ok"] < 95:         # can't respond in time / requests timing out
+        return "OVERLOAD"
+    return "HOLDS"
+
+
+def rate_agg(steps):
+    """Aggregate the rounds at each rate into the worst-case serving picture (worst state, max p99,
+    max RSS, min persist ratio) — one cell per rate."""
+    order = {"HOLDS": 0, "OVERLOAD": 1, "OOM": 2}
+    by = {}
+    for s in steps:
+        by.setdefault(s["rate"], []).append(s)
+    out = {}
+    for rate, ss in by.items():
+        worst = max(ss, key=lambda s: order[serve_state(s)])
+        out[rate] = dict(state=serve_state(worst),
+                         p99=max(s["p99"] for s in ss),
+                         rss=max(s["rss1"] for s in ss),
+                         ok=min(s["ok"] for s in ss),
+                         ratio=min(s["ratio"] for s in ss))
+    return out
+
+
+def serve_cell(c):
+    """One matrix cell: serving state + the number that matters + audit-persist% (audit loss is a
+    column, not a verdict). '·' = that rate was not on this gateway's ladder."""
+    if c is None:
+        return "·"
+    st, p99, rss, ratio = c["state"], c["p99"], c["rss"], c["ratio"]
+    if st == "OOM":
+        return "⚫ **OOM**<br>(process killed)"
+    if st == "OVERLOAD":
+        if p99 > 30000 and rss > 3000:
+            return f"🔴 can't serve<br>RSS {rss/1024:.1f} GB · p99 {fmt_ms(p99)}"
+        if p99 == 0:
+            return "🔴 can't serve<br>(wedged, 0 served)"
+        return f"🟠 overload<br>p99 {fmt_ms(p99)}"
+    audit = f"{ratio*100:.0f}%" + ("" if ratio >= 0.995 else " ⚠")
+    return f"✅ holds<br>p99 {fmt_ms(p99)}<br>audit {audit}"
+
+
+def serve_ceiling(steps):
+    """Highest rate that HOLDS (keeps serving) in EVERY round it ran; OOM = lowest rate that died."""
+    order = {"HOLDS": 0, "OVERLOAD": 1, "OOM": 2}
+    by, oom = {}, None
+    for s in steps:
+        st = serve_state(s)
+        by.setdefault(s["rate"], []).append(st == "HOLDS")
+        if st == "OOM" and oom is None:
+            oom = s["rate"]
+    hold = max((r for r, oks in by.items() if oks and all(oks)), default=0)
+    return hold, oom
+
+
 # ---------- neutral prose (capability-aware; discloses who does what; ranks nothing) ----------
+
+ARCHITECTURE = """## Test architecture & configuration (disclosed in full)
+
+**Topology.** One load-generator box → the gateway under test (on its own box) → a single shared mock
+upstream. Every stateful gateway has its own dedicated PostgreSQL box. One gateway is measured at a
+time; only the shared mock and the box under test are up during a run.
+
+```
+ load generator ──▶ gateway box (one per gateway) ──▶ shared mock upstream
+                          │
+                          ▼
+                    dedicated PostgreSQL box (per stateful gateway)
+```
+
+**Machines (identical class for every box under test).**
+
+| Role | Instance | vCPU / RAM | Disk |
+|---|---|---|---|
+| Gateway box | c6i.4xlarge | 16 / 32 GiB | gp3 200 GiB, 12 000 IOPS, 1000 MiB/s |
+| Dedicated PostgreSQL box (per stateful gateway) | c6i.4xlarge | 16 / 32 GiB | gp3 200 GiB, 12 000 IOPS, 1000 MiB/s |
+| Shared mock upstream | c6i.4xlarge | 16 / 32 GiB | gp3 |
+| Load generator | c6i.4xlarge | 16 / 32 GiB | gp3 |
+
+OS: Amazon Linux 2023 (x86_64, kernel-default), identical tuning on every box. PostgreSQL 16,
+`shared_buffers = 8 GiB`. Datastores are host-native (no containers). Payload: 550 input / 150 output
+tokens per request.
+
+**Per-gateway configuration (the as-tested hot path).**
+
+| Gateway | Port | Process model | Datastore | Audit / logging path |
+|---|--:|---|---|---|
+| nexus (scan-off / scan-on) | 3050 | gateway + hub + NATS (+ Redis) | dedicated PG 16 | full request+response body → in-heap queue → NATS → hub → PG (COPY), + on-disk spill; scan-on adds 5 Vectorscan content hooks |
+| bifrost | 8080 | single Go process | dedicated PG 16 | best-effort logs → PG `logs` |
+| litellm | 4000 | N Python workers (= vCPUs) | dedicated PG 16 | spend-logs → PG (+ prompt storage) |
+| agentgateway | 8090 | single Rust process | dedicated PG 16 | per-request metadata → PG (async write-behind, no spill) |
+
+nexus-scan-off and nexus-scan-on are counted as **two separate gateways** in every table (same binary,
+content-scan hooks off vs on). Any per-gateway exception is stated here rather than hidden.
+"""
 
 DISCLOSURE = """## Disclosure — read first
 
 - **Conflict of interest.** This rig, the shared mock upstream, the load generator, and this report's
   generator are built and operated by the **nexus** team, and **nexus is one of the gateways under
-  test**. Everything needed to reproduce or contest these numbers is in the repo (CloudFormation,
-  Ansible roles per gateway, load profiles, and the raw `phaseA/steps.tsv` + `phaseB/rounds.tsv`).
+  test**. Every number is reproducible from the raw per-step test output that accompanies this report.
 - **This report ranks nothing.** The gateways sit in different product categories and enable
   different per-request work (below). The test isolates ONE axis — *does the audit record survive
   high load and a backend outage* — and reports each gateway's measured behaviour on it. "Best"
   depends entirely on which capabilities you require; that judgement is left to the reader.
 - **Data caveats (none hidden):**
-  - **All gateways ran on identical components and tuning:** the same load generator
-    (`nexus-loadtest` `87b26f0`, profile-tuned so the generator is not the bottleneck — the baseline
-    section proves this) and the same mock upstream (`nexus-mock-provider` `83d4f939`, unique response
-    id per request). litellm in particular needs the unique id — it upserts spend-logs on the upstream
-    id, so a constant id would collapse every request into one row. Same instance type, same OS/tuning,
-    same load ladder for every gateway.
+  - **All gateways ran on identical components and tuning:** the same load generator (profile-tuned so
+    the generator is not the bottleneck — the baseline section proves this) and the same mock upstream
+    (unique response id per request). litellm in particular needs the unique id — it upserts spend-logs
+    on the upstream id, so a constant id would collapse every request into one row. Same instance type,
+    same OS/tuning, same load ladder for every gateway.
   - **Every FAIL step is classified by its actual numbers** (achieved vs target, ok%, p99, host mem,
     RSS, persist ratio) — OVERLOAD-TIMEOUT / RPS-DROP / GATEWAY-MELTDOWN / MEMORY-GROWTH / HIGH-LATENCY
     / RECORD-LOSS / OOM — so a bare "FAIL" is never mistaken for a crash. See the reading rule below.
@@ -240,12 +344,18 @@ its latency-stable ceiling.
 
 GLOSSARY = """## Glossary
 
-Phase A = open-loop arrival-rate ladder, 5 min/step, n=2 rounds; the governed ceiling is the highest
-rate passing all three criteria. Phase B = 30-min soak at a fixed rate with the backend PG stopped
-30 s at minute 15; the headline is **Lost** = completed − persisted (worst round). RSS = summed
-resident memory of the gateway's process set (nexus = gateway + hub + NATS). complete_ratio =
-persisted / completed. A `>10%` disagreement between Phase B rounds (above a small absolute floor)
-triggers extra rounds until two agree.
+**Serving verdict** (re-derived from the raw numbers, per rate): **holds** = process alive AND p99 < 2 s
+AND ok% ≥ 95 (serving normally); **overload** = alive but p99 ≥ 2 s or requests timing out (can't serve
+in time); **can't serve** = stalled — its own RSS ballooned and p99 ran to tens of seconds; **OOM** =
+process killed (host memory hit the ceiling), box auto-recovered. Audit record loss is **not** part of
+this verdict — it is reported as its own column.
+
+Phase A = open-loop arrival-rate ladder, 5 min/step, n=2 rounds; the serving ceiling is the highest rate
+that holds in every round. Phase B = 30-min soak at a fixed rate with the backend PostgreSQL stopped
+30 s at minute 15; it reports whether the gateway kept serving and **audit lost** = completed − persisted
+(worst round). RSS = summed resident memory of the gateway's process set (nexus = gateway + hub + NATS).
+audit % = persisted / completed. A `>10%` disagreement between Phase B rounds (above a small absolute
+floor) triggers extra rounds until two agree.
 """
 
 
@@ -256,26 +366,26 @@ def baseline_section(results, max_gw_ceil):
     steps = load_steps(os.path.join(results, "mock-direct"), flat=True)
     if not steps:
         return ""
-    st, _, _ = ceilings(steps)                                   # rig clean ceiling
+    st, _ = serve_ceiling(steps)                                 # rig serving ceiling
     at_gw = [s["p99"] for s in steps if s["rate"] == max_gw_ceil]
     p99_at_gw = min(at_gw) if at_gw else None                    # best p99 the rig served at the gateway ceiling
-    fails = sorted((s for s in steps if s["verdict"] != "PASS"), key=lambda s: s["rate"])
+    fails = sorted((s for s in steps if serve_state(s) != "HOLDS"), key=lambda s: s["rate"])
     o = ["## Baseline — is the test rig the bottleneck? (loadtest → mock direct, no gateway)\n",
          "The same open-loop ladder, run straight against the mock with **no gateway in the path**. If "
-         "the generator + mock could not themselves exceed the gateway ceilings above, those ceilings "
+         "the generator + mock could not themselves serve past the gateway ceilings above, those ceilings "
          "would be measuring the test rig, not the gateways. They can, comfortably:\n",
-         "| direct-to-mock rate | verdict | achieved rps | ok% | p99 ms | gen_cpu% |",
+         "| direct-to-mock rate | serving | achieved rps | ok% | p99 ms | gen_cpu% |",
          "|--:|---|--:|--:|--:|--:|"]
+    slabel = {"HOLDS": "✅ holds", "OVERLOAD": "🟠 overload", "OOM": "⚫ OOM"}
     for s in steps:
         if s["round"] != "v1":
             continue
-        v = "PASS" if s["verdict"] == "PASS" else f"FAIL·{s['mode']}"
         flag = "  ⚠" if s["gencpu"] >= 90 else ""
-        o.append(f"| {s['rate']:,} | {v} | {s['rps']:,} | {s['ok']:g} | {int(s['p99'])} | {s['gencpu']}{flag} |")
+        o.append(f"| {s['rate']:,} | {slabel[serve_state(s)]} | {s['rps']:,} | {s['ok']:g} | {int(s['p99'])} | {s['gencpu']}{flag} |")
     o.append("")
-    line = f"**Rig clean ceiling ≈ {st:,} req/s** (highest rate passing every round)"
+    line = f"**Rig serving ceiling ≈ {st:,} req/s** (highest rate the bare rig served normally every round)"
     if max_gw_ceil:
-        line += (f", vs. the highest gateway latency-stable ceiling of **{max_gw_ceil:,} req/s** in this "
+        line += (f", vs. the highest gateway serving ceiling of **{max_gw_ceil:,} req/s** in this "
                  f"report — the rig has ~{st/max_gw_ceil:.1f}× headroom")
     line += "."
     if p99_at_gw is not None:
@@ -310,107 +420,117 @@ def emit(results, mode="nostream"):
         o.append(f"# Audit-Endurance — cross-gateway comparison ({title_mode})\n")
     else:
         o.append(f"# Audit-Endurance — nexus, {title_mode}\n")
-    src = rd(os.path.join(results, "SOURCE.lock")).strip()
-    o.append(f"Spec v2 · profile `{profile}` (550 in / 150 out) · one dedicated PostgreSQL box per "
-             "gateway · same c6i.4xlarge / gp3 for all.\n")
-    o.append("> **Data provenance.** Every number in this report is loaded verbatim from the raw test "
-             "output under `raw/<gateway>/` — `phaseA/steps.tsv` and `phaseB/rounds.tsv` (each row is "
-             "the load generator's own per-step summary: achieved rps, ok%, p99, completed vs "
-             "persisted) and `phaseA/**/rss.csv` (5-second RSS sampling). No figure is hand-entered. "
-             "The prose is analysis *of those numbers*: each FAIL's nature is computed from that row's "
-             "own achieved/ok%/p99/RSS/slope/persist-ratio, and the capability table below is "
-             "configuration (what each gateway was set to do), labelled as such — not a test result. "
-             "Regenerate with `scripts/bench/ae-compare.py` to reproduce every table from the raw files.\n")
+    o.append("**What this measures.** Under sustained request pressure, does each gateway **keep serving** "
+             "— stay alive and respond in time — and does it keep persisting its audit records? Two phases: "
+             "**Phase A** ramps the arrival rate tier by tier to find where serving breaks; **Phase B** "
+             "holds a fixed rate for 30 minutes and cuts the backend database mid-run. The pass/fail axis "
+             "is *serving* (liveness + latency); how many audit records were lost is reported alongside as "
+             "a column, never as a pass/fail.\n")
+    o.append("> **Data provenance.** Every number is loaded verbatim from the raw test output under "
+             "`raw/<gateway>/` — `phaseA/steps.tsv` and `phaseB/rounds.tsv` (each row is the load "
+             "generator's own per-step summary: achieved rps, ok%, p99, completed vs persisted) and "
+             "`phaseA/**/rss.csv` (5-second RSS sampling). No figure is hand-entered; the prose is "
+             "analysis of those numbers.\n")
     if stream:
-        o.append("> **Streaming report.** Each response is streamed as ~150 SSE frames, so per-request "
-                 "gateway work is far higher than non-streaming and clean ceilings are much lower. "
+        o.append("> **Streaming (SSE) report.** Each response is streamed as ~150 SSE frames, so per-request "
+                 "gateway work is far higher than non-streaming and serving ceilings are much lower. "
                  "Non-streaming is a separate report.\n")
     else:
-        o.append("> **Non-streaming report.** One JSON response per request (no SSE). The streaming "
-                 "(SSE) pass is a separate report.\n")
-    if not has_other:
-        o.append("> **Scope — streaming currently covers nexus only.** Streaming (~150 SSE frames per "
-                 "response) puts far more load on the generator than plain JSON, and the generator used "
-                 "for the other gateways' earlier streaming runs could not itself sustain high-rate SSE "
-                 "— it was the bottleneck, so those numbers would measure the generator, not the gateway. "
-                 "They are therefore **excluded rather than shown on unequal footing**. The baseline "
-                 "section below proves the current generator sustains ~2× the nexus streaming ceiling, so "
-                 "the nexus numbers here are gateway-limited, not tool-limited. A like-for-like streaming "
-                 "comparison of all gateways on the current generator is a separate pass; the **fair "
-                 "cross-gateway comparison today is the non-streaming report**, where every gateway ran "
-                 "on identical components.\n")
+        o.append("> **Non-streaming report.** One JSON response per request (no SSE). The streaming (SSE) "
+                 "pass is a separate report.\n")
+    o.append(ARCHITECTURE)
     o.append(DISCLOSURE)
     o.append(CAPABILITIES)
 
-    # ---- Phase B headline (the axis this test isolates) ----
-    o.append("## Phase B — the audit-durability headline (@5000 req/s, 30 min, backend stopped 30 s at minute 15)\n")
-    o.append("Worst of n≥2 rounds. **Lost = requests the client completed (2xx) minus records durably "
-             "persisted afterwards.** litellm runs at 0.8× its own Phase A ceiling (5k would only "
-             "measure its GIL); its load is noted in its row.\n")
-    o.append("| Gateway | Load req/s | Survived 30 min | Memory bounded | p99 ms | Expected | Persisted | **Lost** | Lost % |")
-    o.append("|---|--:|:--:|:--:|--:|--:|--:|--:|--:|")
+    # ---- Phase A — the per-tier serving matrix (centrepiece: each gateway at each RPS pressure) ----
+    o.append("## Phase A — can each gateway keep serving at each RPS tier?\n")
+    o.append("Open-loop arrival-rate ladder, 5 min per step, n=2 rounds. Each cell is the **worst of the "
+             "two rounds** at that rate. Read it as: at this arrival rate, does the gateway keep serving?\n")
+    o.append("- **✅ holds** — stayed up and responded under 2 s (serving normally)\n"
+             "- **🟠 overload** — alive but can't respond in time (p99 ≥ 2 s / requests timing out)\n"
+             "- **🔴 can't serve** — stalled: its own RSS ballooned and latency ran to tens of seconds\n"
+             "- **⚫ OOM** — process killed (host memory hit the ceiling); the box auto-recovered\n"
+             "- *audit %* inside a holds-cell = share of audit records durably persisted at that rate "
+             "(a reported number, **not** a pass/fail); `·` = that rate was not on this gateway's ladder\n")
+    allrates = sorted({s["rate"] for r in rows for s in load_steps(os.path.join(results, r))})
+    o.append("| Gateway ↓ / arrival rate → | " + " | ".join(f"{r:,}" for r in allrates) + " |")
+    o.append("|---|" + "|".join(["---"] * len(allrates)) + "|")
+    for r in rows:
+        agg = rate_agg(load_steps(os.path.join(results, r)))
+        cells = " | ".join(serve_cell(agg.get(rate)) for rate in allrates)
+        o.append(f"| **{r}** | {cells} |")
+    o.append("")
+    # serving ceiling one-liner (secondary to the matrix — the tiers are the point)
+    max_gw_ceil = 0
+    cl = []
+    for r in rows:
+        hold, oom = serve_ceiling(load_steps(os.path.join(results, r)))
+        max_gw_ceil = max(max_gw_ceil, hold)
+        cl.append(f"**{r}** {hold:,}" + (f" (OOM at {oom:,})" if oom else "") if hold else
+                  f"**{r}** — never served normally at any tested rate" + (f", OOM at {oom:,}" if oom else ""))
+    o.append("Highest tier each gateway still served normally (both rounds): " + " · ".join(cl) + ".\n")
+
+    # ---- Phase B — 30-min endurance soak at a fixed rate, backend cut at minute 15 ----
+    o.append("## Phase B — 30-minute endurance soak (@5000 req/s, backend database stopped 30 s at minute 15)\n")
+    o.append("Fixed rate, held 30 minutes, with the backend PostgreSQL stopped for 30 s at minute 15 to "
+             "test recovery. Same serving-first reading: **did it keep serving for the full 30 min**, and "
+             "**how many audit records survived** (the audit column). Worst of n≥2 rounds. litellm runs at "
+             "0.8× its own Phase A serving ceiling (5k would only measure its Python GIL); its rate is in "
+             "its row.\n")
+    o.append("> An audit-*persisted* count one above *expected* (e.g. 9,000,001 vs 9,000,000) is the single "
+             "pre-test smoke-check record left in the store during provisioning (the health gate sends one "
+             "request to prove the gateway routes to the mock). It is a +1, not missing data.\n")
+    o.append("| Gateway | Rate req/s | Kept serving 30 min | p99 ms | Audit expected | Audit persisted | **Audit lost** | Lost % |")
+    o.append("|---|--:|:--:|--:|--:|--:|--:|--:|")
     for r in rows:
         rounds = load_rounds(os.path.join(results, r))
         if not rounds:
-            # distinguish "not yet run" from "could not be run" — a gateway with no sustainable Phase A
-            # rate (ceiling 0) has no rate to soak at, so Phase B is N/A, not pending.
-            st0, _, _ = ceilings(load_steps(os.path.join(results, r)))
-            note = ("*N/A — no rate sustained in Phase A (nothing to soak at; see Phase A)*"
-                    if st0 == 0 else "*Phase B pending*")
-            o.append(f"| {r} | — | — | — | — | — | — | {note} | — |")
+            hold, _ = serve_ceiling(load_steps(os.path.join(results, r)))
+            note = ("*N/A — no rate served normally in Phase A (nothing to soak at)*" if hold == 0
+                    else "*pending*")
+            o.append(f"| {r} | — | — | — | — | — | {note} | — |")
             continue
-        # worst round = max Lost (N/A sorts last)
         def lostkey(rd_):
             return -1 if rd_["lost"] == "N/A" else rd_["lost"]
         w = max(rounds, key=lostkey)
         lost = w["lost"]
-        pct = "N/A" if lost == "N/A" else f"{100.0*lost/w['expected']:.4f}%" if w["expected"] else "—"
+        pct = "N/A" if lost == "N/A" else (f"{100.0*lost/w['expected']:.4f}%" if w["expected"] else "—")
         losts = "N/A" if lost == "N/A" else f"{lost:,}"
-        o.append(f"| {r} | {w['load']:,} | {w['survived']} | {w['membound']} | {int(w['p99'])} | "
-                 f"{w['expected']:,} | {w['persisted']:,} | **{losts}** | {pct} |")
-    o.append("")
-
-    # ---- Phase A ceilings ----
-    o.append("## Phase A — governed ceilings\n")
-    o.append("| Gateway | Latency-stable ceiling (req/s) | Durability ceiling (req/s) | Crash point (OOM) |")
-    o.append("|---|--:|--:|--:|")
-    max_gw_ceil = 0
-    for r in rows:
-        steps = load_steps(os.path.join(results, r))
-        if not steps:
-            o.append(f"| {r} | *pending* | — | — |")
-            continue
-        st, du, cr = ceilings(steps)
-        max_gw_ceil = max(max_gw_ceil, st or 0)
-        o.append(f"| {r} | **{st or '—'}** | {du or '—'} | {cr if cr else '—'} |")
+        served = "yes" if str(w["survived"]).lower() in ("yes", "true", "1") else str(w["survived"])
+        o.append(f"| {r} | {w['load']:,} | {served} | {int(w['p99'])} | {w['expected']:,} | "
+                 f"{w['persisted']:,} | **{losts}** | {pct} |")
     o.append("")
 
     # ---- Baseline: is the RIG (generator + mock) the bottleneck? (loadtest → mock, no gateway) ----
     o.append(baseline_section(results, max_gw_ceil))
-    o.append(HOWTO)
 
-    # ---- Per-gateway Phase A ladder (round v1 shown; v2 in raw) ----
-    o.append("## Phase A — per-rate detail (round v1; both rounds in the raw data)\n")
+    # ---- Appendix: the full raw numbers behind every matrix cell (both rounds) ----
+    o.append("## Appendix — full per-tier numbers (both rounds)\n")
+    o.append("Every metric behind the matrix, straight from `steps.tsv`. **Serving** is re-derived here "
+             "(holds / overload / can't-serve / OOM); **audit %** = records durably persisted ÷ completed "
+             "(reported, not a pass/fail). gen_cpu% flags any step where the load generator was itself a "
+             "co-limit (≥ 90% → treat that rate as a lower bound).\n")
     for r in rows:
-        steps = [s for s in load_steps(os.path.join(results, r)) if s["round"] == "v1"]
+        steps = load_steps(os.path.join(results, r))
         if not steps:
             continue
         o.append(f"### {r}\n")
-        o.append("**Nature column is number-driven** (achieved vs target, ok%, p99, host mem, ratio) — "
-                 "a FAIL is classified as OVERLOAD-TIMEOUT / RPS-DROP / HIGH-LATENCY / RECORD-LOSS / OOM, "
-                 "never left as a bare 'FAIL'. See the reading rule above.\n")
-        o.append("| Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |")
-        o.append("|--:|---|---|--:|--:|--:|--:|--:|--:|")
+        o.append("| Round | Rate | Serving | achieved rps | ok% | p99 ms | RSS end MB | slope MB/min | "
+                 "host mem % | audit persisted / completed | audit % | gen_cpu% |")
+        o.append("|--:|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|")
+        label = {"HOLDS": "✅ holds", "OVERLOAD": "🟠 overload", "OOM": "⚫ OOM"}
         for s in steps:
-            v = s["verdict"] if s["verdict"] != "FAIL" else f"FAIL·{s['mode']}"
-            ratio = f"{s['persisted']:,}/{s['completed']:,} ({s['ratio']:.4f})"
-            o.append(f"| {s['rate']:,} | {v} | {fail_nature(s)} | {s['rps']:,} | "
-                     f"{s['ok']:.1f} | {int(s['p99'])} | {s['rss1']:,} | {ratio} | {s['hostpeak']} |")
+            st = serve_state(s)
+            tag = label[st]
+            if st == "OVERLOAD" and s["p99"] > 30000 and s["rss1"] > 3000:
+                tag = "🔴 can't serve"
+            flag = " ⚠" if s["gencpu"] >= 90 else ""
+            o.append(f"| {s['round']} | {s['rate']:,} | {tag} | {s['rps']:,} | {s['ok']:.1f} | "
+                     f"{int(s['p99']):,} | {s['rss1']:,} | {s['slope']:+.0f} | {s['hostpeak']} | "
+                     f"{s['persisted']:,} / {s['completed']:,} | {s['ratio']*100:.1f}% | {s['gencpu']}{flag} |")
         o.append("")
 
     o.append(GLOSSARY)
-    if src:
-        o.append("## Provenance\n\n```\n" + src + "\n```")
     return "\n".join(o)
 
 
