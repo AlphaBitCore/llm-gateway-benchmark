@@ -170,6 +170,13 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms
   # logs warmup requests too; summary-aggregate excludes warmup and skews Lost. (See phase-a note.)
   local completed; completed="$(on_lt "cat $out/results-*.jsonl 2>/dev/null | wc -l" | tr -dc '0-9')"; : "${completed:=0}"
 
+  # Archive the generator's FULL per-round artefacts into this round's dir before the next round's
+  # `rm -rf $out` wipes them: the summary JSON (full latency distribution + throughput + health) and
+  # the console. rounds.tsv only keeps the extracted p99 — this preserves the rich data for later
+  # re-analysis. The (potentially huge) results-*.jsonl is NOT copied.
+  scp "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest):$out/summary-*.json" "$dir/" >/dev/null 2>&1 || true
+  scp "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest):$out/console.txt"     "$dir/" >/dev/null 2>&1 || true
+
   note "v$r reconciling — settle ${SETTLE}s + adaptive drain (durable queue keeps writing after load)"
   sleep "$SETTLE"
   # 'none' (portkey) has no store → expected/persisted/lost are N/A, not a huge false loss.
