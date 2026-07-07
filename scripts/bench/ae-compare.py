@@ -142,9 +142,19 @@ def fail_nature(s):
                 f"(the low persist ratio is timed-out requests in the denominator, not dropped records)")
     if p99 > 2000:
         return f"HIGH-LATENCY — served + persisted, only the p99 tail exceeded 2 s ({int(p99):,} ms)"
-    if ratio < 0.99:
-        return f"RECORD-LOSS — served the requests but persisted only {ratio:.1%} of audit records"
-    return f"FAIL ({s['mode']})"
+    if ratio < 0.999:  # matches the persistence criterion (COMPLETE_TOL); show the count so a 99.9% edge reads honestly
+        short = s["completed"] - s["persisted"]
+        pct = f"{ratio:.1%}" if ratio < 0.99 else f"{ratio:.2%}"
+        return (f"RECORD-LOSS — persisted {pct} of audit records ({short:,} of {s['completed']:,} "
+                f"never reached durable storage)")
+    if s["mode"] == "memory-growth" or slope > 50:
+        trend = (f"RSS climbing +{slope:.0f} MB/min" if slope > 50
+                 else f"RSS {rss:,} MB, elevated and not flat")
+        return (f"MEMORY-GROWTH — served + persisted 100% at low latency (p99 {int(p99):,} ms), but the "
+                f"gateway's memory is NOT bounded: {trend} (RSS {rss:,} MB, host mem {host}%). Not killed "
+                f"at this step, but the upward trend means it would not survive a longer soak — an "
+                f"unsustainable-memory ceiling approaching OOM, not a clean crash")
+    return f"FAIL ({s['mode']}) — served + persisted 100%, p99 {int(p99):,} ms; missed the strict SLO on the `{s['mode']}` criterion"
 
 
 # ---------- neutral prose (capability-aware; discloses who does what; ranks nothing) ----------
@@ -212,14 +222,17 @@ target, ok%, p99, host mem, persist ratio), because reading the bare verdict alo
 |---|---|---|
 | **PASS** | memory flat, p99 < 2 s, 100% persisted | — |
 | **OVERLOAD-TIMEOUT** | gateway TOOK the full arrival rate (achieved ≈ target) but couldn't process it fast enough — p99 blew past 2 s and a % of requests timed out. Process ALIVE, host mem well under the OOM line, audit not dropped (the low persist ratio is timed-out requests in the denominator). | the **gateway** (compute) |
-| **RPS-DROP** | the **generator** under-delivered (achieved ≪ target). The gateway's true limit is at/above this — it's a LOWER BOUND, not a gateway failure. | the **load generator** |
+| **GATEWAY-MELTDOWN** | the gateway's OWN memory ballooned and it stalled (p99 in the tens of seconds); achieved then dropped because stalled requests back-pressured the generator to 100% — the gateway dragged the generator down. Looks like RPS-DROP but is the OPPOSITE conclusion. | the **gateway** (unbounded) |
+| **MEMORY-GROWTH** | served + persisted 100% at low latency, but the gateway's RSS is climbing unbounded (positive slope) toward OOM — alive now, but would not survive a longer soak. An unsustainable-memory ceiling, not yet a crash. | the **gateway** (memory) |
+| **RPS-DROP** | the **generator** under-delivered (achieved ≪ target) while the gateway stayed healthy. The gateway's true limit is at/above this — a LOWER BOUND, not a gateway failure. | the **load generator** |
 | **HIGH-LATENCY** | served + persisted 100%, only the p99 tail crept over 2 s | gateway (mild) |
 | **RECORD-LOSS** | served the requests but persisted < 100% of audit records (real durability gap) | gateway (audit path) |
 | **OOM** | the only TRUE death — process killed (host mem hit the ceiling); box auto-recovered | gateway (memory) |
 
-Reading rule: **check `achieved_rps` vs the target first** (rps-drop = generator, not gateway), then
-`host mem %` (rules out OOM), then `p99` + `ok%` (overload-timeout), then `persist ratio` (record-loss).
-The report states this explicitly per FAIL step so no FAIL is ever mistaken for a crash.
+Reading rule: **check `achieved_rps` vs the target first** — but if achieved dropped AND the gateway's
+RSS/p99 exploded, it's GATEWAY-MELTDOWN (gateway), not RPS-DROP (generator). Then `host mem %` (rules out
+OOM), then RSS slope (memory-growth), then `p99` + `ok%` (overload-timeout), then `persist ratio`
+(record-loss). The report states this explicitly per FAIL step so no FAIL is ever mistaken for a crash.
 
 Two ceilings are reported because they can differ: the **latency-stable ceiling** (highest rate that
 passes ALL criteria in EVERY round — the conservative number) and the **durability ceiling** (highest

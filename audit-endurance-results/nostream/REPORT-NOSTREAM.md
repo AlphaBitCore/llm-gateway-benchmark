@@ -99,14 +99,17 @@ target, ok%, p99, host mem, persist ratio), because reading the bare verdict alo
 |---|---|---|
 | **PASS** | memory flat, p99 < 2 s, 100% persisted | — |
 | **OVERLOAD-TIMEOUT** | gateway TOOK the full arrival rate (achieved ≈ target) but couldn't process it fast enough — p99 blew past 2 s and a % of requests timed out. Process ALIVE, host mem well under the OOM line, audit not dropped (the low persist ratio is timed-out requests in the denominator). | the **gateway** (compute) |
-| **RPS-DROP** | the **generator** under-delivered (achieved ≪ target). The gateway's true limit is at/above this — it's a LOWER BOUND, not a gateway failure. | the **load generator** |
+| **GATEWAY-MELTDOWN** | the gateway's OWN memory ballooned and it stalled (p99 in the tens of seconds); achieved then dropped because stalled requests back-pressured the generator to 100% — the gateway dragged the generator down. Looks like RPS-DROP but is the OPPOSITE conclusion. | the **gateway** (unbounded) |
+| **MEMORY-GROWTH** | served + persisted 100% at low latency, but the gateway's RSS is climbing unbounded (positive slope) toward OOM — alive now, but would not survive a longer soak. An unsustainable-memory ceiling, not yet a crash. | the **gateway** (memory) |
+| **RPS-DROP** | the **generator** under-delivered (achieved ≪ target) while the gateway stayed healthy. The gateway's true limit is at/above this — a LOWER BOUND, not a gateway failure. | the **load generator** |
 | **HIGH-LATENCY** | served + persisted 100%, only the p99 tail crept over 2 s | gateway (mild) |
 | **RECORD-LOSS** | served the requests but persisted < 100% of audit records (real durability gap) | gateway (audit path) |
 | **OOM** | the only TRUE death — process killed (host mem hit the ceiling); box auto-recovered | gateway (memory) |
 
-Reading rule: **check `achieved_rps` vs the target first** (rps-drop = generator, not gateway), then
-`host mem %` (rules out OOM), then `p99` + `ok%` (overload-timeout), then `persist ratio` (record-loss).
-The report states this explicitly per FAIL step so no FAIL is ever mistaken for a crash.
+Reading rule: **check `achieved_rps` vs the target first** — but if achieved dropped AND the gateway's
+RSS/p99 exploded, it's GATEWAY-MELTDOWN (gateway), not RPS-DROP (generator). Then `host mem %` (rules out
+OOM), then RSS slope (memory-growth), then `p99` + `ok%` (overload-timeout), then `persist ratio`
+(record-loss). The report states this explicitly per FAIL step so no FAIL is ever mistaken for a crash.
 
 Two ceilings are reported because they can differ: the **latency-stable ceiling** (highest rate that
 passes ALL criteria in EVERY round — the conservative number) and the **durability ceiling** (highest
@@ -136,7 +139,7 @@ its latency-stable ceiling.
 | 2,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 2,000 | 100.0 | 2 | 795 | 600,002/600,000 (1.0000) | 6 |
 | 4,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 4,000 | 100.0 | 4 | 950 | 1,199,999/1,200,000 (1.0000) | 9 |
 | 8,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 8,000 | 100.0 | 5 | 1,108 | 2,400,000/2,400,000 (1.0000) | 10 |
-| 16,000 | FAIL·record-loss | FAIL (record-loss) | 16,000 | 100.0 | 23 | 1,510 | 4,794,034/4,800,000 (0.9988) | 24 |
+| 16,000 | FAIL·record-loss | RECORD-LOSS — persisted 99.88% of audit records (5,966 of 4,800,000 never reached durable storage) | 16,000 | 100.0 | 23 | 1,510 | 4,794,034/4,800,000 (0.9988) | 24 |
 | 24,000 | FAIL·memory-growth | HIGH-LATENCY — served + persisted, only the p99 tail exceeded 2 s (3,301 ms) | 24,000 | 98.6 | 3301 | 7,126 | 6,987,019/7,200,000 (0.9704) | 35 |
 
 ### bifrost
@@ -145,10 +148,10 @@ its latency-stable ceiling.
 
 | Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
 |--:|---|---|--:|--:|--:|--:|--:|--:|
-| 2,000 | FAIL·record-loss | RECORD-LOSS — served the requests but persisted only 45.2% of audit records | 2,000 | 100.0 | 2 | 885 | 271,001/600,000 (0.4517) | 4 |
-| 4,000 | FAIL·memory-growth | RECORD-LOSS — served the requests but persisted only 22.1% of audit records | 3,999 | 100.0 | 3 | 1,083 | 265,000/1,199,999 (0.2208) | 5 |
-| 8,000 | FAIL·memory-growth | RECORD-LOSS — served the requests but persisted only 10.8% of audit records | 8,000 | 100.0 | 3 | 1,461 | 260,000/2,400,000 (0.1083) | 6 |
-| 16,000 | FAIL·memory-growth | RECORD-LOSS — served the requests but persisted only 4.7% of audit records | 16,000 | 100.0 | 14 | 3,012 | 224,000/4,800,000 (0.0467) | 11 |
+| 2,000 | FAIL·record-loss | RECORD-LOSS — persisted 45.2% of audit records (328,999 of 600,000 never reached durable storage) | 2,000 | 100.0 | 2 | 885 | 271,001/600,000 (0.4517) | 4 |
+| 4,000 | FAIL·memory-growth | RECORD-LOSS — persisted 22.1% of audit records (934,999 of 1,199,999 never reached durable storage) | 3,999 | 100.0 | 3 | 1,083 | 265,000/1,199,999 (0.2208) | 5 |
+| 8,000 | FAIL·memory-growth | RECORD-LOSS — persisted 10.8% of audit records (2,140,000 of 2,400,000 never reached durable storage) | 8,000 | 100.0 | 3 | 1,461 | 260,000/2,400,000 (0.1083) | 6 |
+| 16,000 | FAIL·memory-growth | RECORD-LOSS — persisted 4.7% of audit records (4,576,000 of 4,800,000 never reached durable storage) | 16,000 | 100.0 | 14 | 3,012 | 224,000/4,800,000 (0.0467) | 11 |
 | 24,000 | FAIL·latency-runaway | HIGH-LATENCY — served + persisted, only the p99 tail exceeded 2 s (7,454 ms) | 24,000 | 100.0 | 7454 | 8,821 | 80,000/7,200,000 (0.0111) | 52 |
 
 ### agentgateway
@@ -169,8 +172,8 @@ its latency-stable ceiling.
 
 | Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
 |--:|---|---|--:|--:|--:|--:|--:|--:|
-| 250 | FAIL·memory-growth | FAIL (memory-growth) | 250 | 100.0 | 17 | 11,259 | 75,000/75,000 (1.0000) | 45 |
-| 500 | FAIL·memory-growth | FAIL (memory-growth) | 500 | 100.0 | 57 | 11,615 | 150,000/150,000 (1.0000) | 53 |
+| 250 | FAIL·memory-growth | MEMORY-GROWTH — served + persisted 100% at low latency (p99 17 ms), but the gateway's memory is NOT bounded: RSS climbing +60 MB/min (RSS 11,259 MB, host mem 45%). Not killed at this step, but the upward trend means it would not survive a longer soak — an unsustainable-memory ceiling approaching OOM, not a clean crash | 250 | 100.0 | 17 | 11,259 | 75,000/75,000 (1.0000) | 45 |
+| 500 | FAIL·memory-growth | MEMORY-GROWTH — served + persisted 100% at low latency (p99 57 ms), but the gateway's memory is NOT bounded: RSS climbing +66 MB/min (RSS 11,615 MB, host mem 53%). Not killed at this step, but the upward trend means it would not survive a longer soak — an unsustainable-memory ceiling approaching OOM, not a clean crash | 500 | 100.0 | 57 | 11,615 | 150,000/150,000 (1.0000) | 53 |
 | 1,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 19,768 MB, slope +921 MB/min) and it stalled (p99 132,382 ms). achieved dropped to 903 because stalled requests back-pressured the generator to 100% — the GATEWAY dragged the generator down, NOT a generator shortfall. This is the gateway's real ceiling (its `memory-growth` mode) | 903 | 69.8 | 132382 | 19,768 | 190,541/272,499 (0.6992) | 85 |
 | 2,000 | FAIL·latency-runaway | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 14,036 MB, slope -126 MB/min) and it stalled (p99 178,782 ms). achieved dropped to 1,326 because stalled requests back-pressured the generator to 100% — the GATEWAY dragged the generator down, NOT a generator shortfall. This is the gateway's real ceiling (its `latency-runaway` mode) | 1,326 | 53.0 | 178782 | 14,036 | 229,077/408,093 (0.5613) | 94 |
 
