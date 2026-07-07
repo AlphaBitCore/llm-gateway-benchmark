@@ -1,0 +1,66 @@
+[2026-07-07T03:00:22] === PHASE A — governed ceiling · gw:bifrost · rates:{2000 4000 8000 16000 24000} · 300s/step · rounds:2 · SLO p99<2000ms ===
+[2026-07-07T03:00:22] store: bifrost → pg on bifrost-db
+[2026-07-07T03:00:23] health gate: bifrost not ready yet (attempt 1) — waiting 10s
+[2026-07-07T03:00:33] config gate: bifrost-db shared_buffers=8GB listen_addresses=*
+[2026-07-07T03:00:34] config gate: bifrost → 10.20.2.155 wiring verified ✓
+[2026-07-07T03:00:34] v1 @2000 req/s — clean store + restart bifrost, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T03:09:14]   drain: bifrost settled after 120+45s (persisted stabilized at 271001)
+[2026-07-07T03:09:14] v1 @2000: FAIL (record-loss)  rps=2000 ok=100.0% p99=2ms rss 308→885MB slope=30.06MB/min persisted=271001/600000 (0.4517) hostmem_peak=4% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T03:09:14] v1 @4000 req/s — clean store + restart bifrost, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T03:17:55]   drain: bifrost settled after 120+45s (persisted stabilized at 265000)
+[2026-07-07T03:17:55] v1 @4000: FAIL (memory-growth)  rps=3999 ok=100.0% p99=3ms rss 314→1083MB slope=65.83MB/min persisted=265000/1199999 (0.2208) hostmem_peak=5% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T03:17:55] v1 @8000 req/s — clean store + restart bifrost, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T03:26:36]   drain: bifrost settled after 120+45s (persisted stabilized at 260000)
+[2026-07-07T03:26:36] v1 @8000: FAIL (memory-growth)  rps=8000 ok=100.0% p99=3ms rss 316→1461MB slope=146.73MB/min persisted=260000/2400000 (0.1083) hostmem_peak=6% gen_cpu_peak=17%
+[2026-07-07T03:26:36] v1 @16000 req/s — clean store + restart bifrost, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T03:35:17]   drain: bifrost settled after 120+45s (persisted stabilized at 224000)
+[2026-07-07T03:35:17] v1 @16000: FAIL (memory-growth)  rps=16000 ok=100.0% p99=14ms rss 317→3012MB slope=548.28MB/min persisted=224000/4800000 (0.0467) hostmem_peak=11% gen_cpu_peak=28%
+[2026-07-07T03:35:17] v1 @24000 req/s — clean store + restart bifrost, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T03:43:59]   drain: bifrost settled after 120+45s (persisted stabilized at 80000)
+[2026-07-07T03:43:59] v1 @24000: FAIL (latency-runaway)  rps=24000 ok=100.0% p99=7454ms rss 319→8821MB slope=-833.34MB/min persisted=80000/7200000 (0.0111) hostmem_peak=52% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T03:43:59] v2 @2000 req/s — clean store + restart bifrost, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T03:52:40]   drain: bifrost settled after 120+45s (persisted stabilized at 266000)
+[2026-07-07T03:52:40] v2 @2000: FAIL (record-loss)  rps=2000 ok=100.0% p99=2ms rss 305→887MB slope=35.55MB/min persisted=266000/600000 (0.4433) hostmem_peak=4% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T03:52:40] v2 @4000 req/s — clean store + restart bifrost, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T04:01:21]   drain: bifrost settled after 120+45s (persisted stabilized at 266000)
+[2026-07-07T04:01:21] v2 @4000: FAIL (memory-growth)  rps=4000 ok=100.0% p99=3ms rss 317→1064MB slope=69.99MB/min persisted=266000/1200000 (0.2217) hostmem_peak=5% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T04:01:21] v2 @8000 req/s — clean store + restart bifrost, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T04:10:01]   drain: bifrost settled after 120+45s (persisted stabilized at 260000)
+[2026-07-07T04:10:01] v2 @8000: FAIL (memory-growth)  rps=8000 ok=100.0% p99=3ms rss 314→1471MB slope=141.05MB/min persisted=260000/2400000 (0.1083) hostmem_peak=6% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T04:10:01] v2 @16000 req/s — clean store + restart bifrost, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T04:18:43]   drain: bifrost settled after 120+45s (persisted stabilized at 222000)
+[2026-07-07T04:18:43] v2 @16000: FAIL (memory-growth)  rps=16000 ok=100.0% p99=15ms rss 317→3062MB slope=769.24MB/min persisted=222000/4800000 (0.0462) hostmem_peak=11% gen_cpu_peak=27%
+[2026-07-07T04:18:43] v2 @24000 req/s — clean store + restart bifrost, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T04:27:25]   drain: bifrost settled after 120+45s (persisted stabilized at 76000)
+[2026-07-07T04:27:25] v2 @24000: FAIL (latency-runaway)  rps=24000 ok=100.0% p99=6733ms rss 309→6802MB slope=-1524.24MB/min persisted=76000/7200000 (0.0106) hostmem_peak=49% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T04:27:25] === DONE — report: /home/ec2-user/ae-nostream-newbuild/bifrost/phaseA/PHASE-A-REPORT.md ===

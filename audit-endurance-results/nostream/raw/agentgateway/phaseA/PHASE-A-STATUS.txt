@@ -1,0 +1,65 @@
+[2026-07-07T08:10:52] === PHASE A — governed ceiling · gw:agentgateway · rates:{2000 4000 8000 16000 24000} · 300s/step · rounds:2 · SLO p99<2000ms ===
+[2026-07-07T08:10:53] store: agentgateway → pg on agentgateway-db
+[2026-07-07T08:10:54] config gate: agentgateway-db shared_buffers=8GB listen_addresses=*
+[2026-07-07T08:10:54] config gate: agentgateway → 10.20.2.116 wiring verified ✓
+[2026-07-07T08:10:55] v1 @2000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T08:19:35]   drain: agentgateway settled after 120+45s (persisted stabilized at 600000)
+[2026-07-07T08:19:35] v1 @2000: PASS (-)  rps=2000 ok=100.0% p99=1ms rss 22→39MB slope=0.42MB/min persisted=600000/600000 (1.0000) hostmem_peak=2% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T08:19:35] v1 @4000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T08:28:16]   drain: agentgateway settled after 120+45s (persisted stabilized at 1200000)
+[2026-07-07T08:28:16] v1 @4000: PASS (-)  rps=4000 ok=100.0% p99=2ms rss 22→49MB slope=0.31MB/min persisted=1200000/1200000 (1.0000) hostmem_peak=2% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T08:28:16] v1 @8000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T08:36:57]   drain: agentgateway settled after 120+45s (persisted stabilized at 2400000)
+[2026-07-07T08:36:57] v1 @8000: PASS (-)  rps=8000 ok=100.0% p99=3ms rss 22→66MB slope=-45.93MB/min persisted=2400000/2400000 (1.0000) hostmem_peak=2% gen_cpu_peak=10%
+[2026-07-07T08:36:57] v1 @16000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T08:45:40]   drain: agentgateway settled after 120+45s (persisted stabilized at 4800000)
+[2026-07-07T08:45:40] v1 @16000: PASS (-)  rps=16000 ok=100.0% p99=435ms rss 22→204MB slope=-239.54MB/min persisted=4800000/4800000 (1.0000) hostmem_peak=15% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T08:45:40] v1 @24000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T08:54:24]   drain: agentgateway settled after 120+45s (persisted stabilized at 7200000)
+[2026-07-07T08:54:24] v1 @24000: FAIL (memory-growth)  rps=24000 ok=100.0% p99=2760ms rss 22→7342MB slope=954.71MB/min persisted=7200000/7200000 (1.0000) hostmem_peak=25% gen_cpu_peak=99%  ⚠ GENERATOR peak 99% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T08:54:24] v2 @2000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T09:03:05]   drain: agentgateway settled after 120+45s (persisted stabilized at 600000)
+[2026-07-07T09:03:05] v2 @2000: PASS (-)  rps=2000 ok=100.0% p99=1ms rss 22→39MB slope=0.07MB/min persisted=600000/600000 (1.0000) hostmem_peak=2% gen_cpu_peak=6%
+[2026-07-07T09:03:05] v2 @4000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T09:11:46]   drain: agentgateway settled after 120+45s (persisted stabilized at 1200000)
+[2026-07-07T09:11:46] v2 @4000: PASS (-)  rps=4000 ok=100.0% p99=1ms rss 22→48MB slope=0.38MB/min persisted=1200000/1200000 (1.0000) hostmem_peak=2% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T09:11:46] v2 @8000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T09:20:27]   drain: agentgateway settled after 120+45s (persisted stabilized at 2400000)
+[2026-07-07T09:20:27] v2 @8000: PASS (-)  rps=8000 ok=100.0% p99=2ms rss 22→60MB slope=-0.04MB/min persisted=2400000/2400000 (1.0000) hostmem_peak=2% gen_cpu_peak=10%
+[2026-07-07T09:20:27] v2 @16000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T09:29:09]   drain: agentgateway settled after 120+45s (persisted stabilized at 4800000)
+[2026-07-07T09:29:09] v2 @16000: FAIL (latency-runaway)  rps=16000 ok=100.0% p99=3366ms rss 22→218MB slope=-163.24MB/min persisted=4800000/4800000 (1.0000) hostmem_peak=17% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T09:29:09] v2 @24000 req/s — clean store + restart agentgateway, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T09:37:53]   drain: agentgateway settled after 120+45s (persisted stabilized at 7200000)
+[2026-07-07T09:37:53] v2 @24000: FAIL (memory-growth)  rps=24000 ok=100.0% p99=100ms rss 22→7374MB slope=820.18MB/min persisted=7200000/7200000 (1.0000) hostmem_peak=25% gen_cpu_peak=99%  ⚠ GENERATOR peak 99% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T09:37:53] === DONE — report: /home/ec2-user/ae-nostream-newbuild/agentgateway/phaseA/PHASE-A-REPORT.md ===

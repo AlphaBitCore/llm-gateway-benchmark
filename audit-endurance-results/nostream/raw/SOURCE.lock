@@ -1,0 +1,12 @@
+# Built by scripts/build-box.sh — provenance for the Audit-Endurance report (Appendix A).
+builder             = x86_64 Amazon Linux 2023.12.20260629
+go_version          = go1.26.4
+libhs               = vectorscan/5.4.11 (FAT_RUNTIME=OFF, BUILD_AVX512VBMI=ON, static)  [from cache]
+nexus-gateway       = b065cffd6bb3d7930864a6c26a1e6e5bddaacacd (main)
+nexus-mock-provider = 83d4f939825253fb7169c5cc080735fc06e3eaa5 (main)
+nexus-loadtest      = 87b26f03a89a48c3a1eb56643395f720ef4edfa2 (itechchoice/nexus-loadtest main — generator parse optimization, 16k open-loop streaming)
+cfe97e0f6ab6ff768c9d0d81968ba03b3f0c9987a95be219695b6fed32366ddb  /home/ec2-user/out/nexus-ai-gateway
+a5e9db5764facc1fa93945cf44fd1b4d7f9637ad3b91cc53d3b7efae24acc1a1  /home/ec2-user/out/nexus-hub
+8d1d7eafc2ad8380ed3702e406fc58b3b03d1c6d07adfd7b879aff57e50dc96a  /home/ec2-user/out/nexus-control-plane
+1b439d1614c05ff3927a59949dc41e12254f47f3ea8109318f357bb11d9409e5  /home/ec2-user/out/nexus-mock-provider
+ba9b2c9ecf3ced89de32198dfbf7d180089ca05936004697bea4067459e9096c  /home/ec2-user/out/loadtest

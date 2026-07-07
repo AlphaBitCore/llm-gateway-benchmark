@@ -1,0 +1,24 @@
+[2026-07-07T06:58:03] === PHASE B — litellm (gw:litellm) @200 req/s · 1800s · fault@900s for 30s · rounds:2 ===
+[2026-07-07T06:58:06] v1 — litellm @200 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   litellm idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T07:14:01] FAULT: pg outage for 30s (minute 15)
+[2026-07-07T07:14:33] FAULT: recovered
+[2026-07-07T07:29:01] v1 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-07T07:31:48]   drain: settled after 120+45s (persisted=354051)
+[2026-07-07T07:31:49] v1: survived=yes membound=yes p99=15ms expected=360000 persisted=354051 LOST=5949 (slope=22.02MB/min hostpeak=54% gen_cpu_peak=100%)  ⚠ generator peak 100% ≥ 90% — may have throttled achieved rps below @200
+[2026-07-07T07:31:49] v2 — litellm @200 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   litellm idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T07:47:43] FAULT: pg outage for 30s (minute 15)
+[2026-07-07T07:48:15] FAULT: recovered
+[2026-07-07T08:02:44] v2 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-07T08:05:31]   drain: settled after 120+45s (persisted=352463)
+[2026-07-07T08:05:32] v2: survived=yes membound=yes p99=19ms expected=360000 persisted=352463 LOST=7537 (slope=11.27MB/min hostpeak=54% gen_cpu_peak=100%)  ⚠ generator peak 100% ≥ 90% — may have throttled achieved rps below @200
+[2026-07-07T08:05:32] ⚠ last two rounds disagree >10% on Lost — extra round 3 (retry 1/3)
+[2026-07-07T08:05:32] v3 — litellm @200 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   litellm idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete

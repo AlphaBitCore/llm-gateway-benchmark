@@ -1,0 +1,20 @@
+[2026-07-06T15:45:25] === PHASE B — nexus-scanoff (gw:nexus) @5000 req/s · 1800s · fault@900s for 30s · rounds:2 ===
+[2026-07-06T15:45:27] v1 — nexus-scanoff @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T16:01:19] FAULT: pg outage for 30s (minute 15)
+[2026-07-06T16:01:52] FAULT: recovered
+[2026-07-06T16:16:19] v1 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-06T16:19:07]   drain: settled after 120+45s (persisted=9000001)
+[2026-07-06T16:19:08] v1: survived=yes membound=yes p99=15ms expected=9000000 persisted=9000001 LOST=0 (slope=-48.76MB/min hostpeak=9% gen_cpu_peak=23%)
+[2026-07-06T16:19:08] v2 — nexus-scanoff @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T16:35:01] FAULT: pg outage for 30s (minute 15)
+[2026-07-06T16:35:34] FAULT: recovered
+[2026-07-06T16:50:01] v2 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-06T16:52:49]   drain: settled after 120+45s (persisted=9000000)
+[2026-07-06T16:52:50] v2: survived=yes membound=yes p99=14ms expected=9000000 persisted=9000000 LOST=0 (slope=-3.54MB/min hostpeak=8% gen_cpu_peak=20%)
+[2026-07-06T16:52:50] round stability: stable (n=2)

@@ -1,0 +1,65 @@
+[2026-07-06T21:44:31] === PHASE A — governed ceiling · gw:nexus · rates:{2000 4000 8000 16000 24000} · 300s/step · rounds:2 · SLO p99<2000ms ===
+[2026-07-06T21:44:32] store: nexus → pg on nexus-db
+[2026-07-06T21:44:33] config gate: nexus-db shared_buffers=8GB listen_addresses=*
+[2026-07-06T21:44:33] config gate: nexus → 10.20.2.169 wiring verified ✓
+[2026-07-06T21:44:34] v1 @2000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T21:53:12]   drain: nexus settled after 120+45s (persisted stabilized at 600002)
+[2026-07-06T21:53:12] v1 @2000: PASS (-)  rps=2000 ok=100.0% p99=1ms rss 700→534MB slope=1.92MB/min persisted=600002/600000 (1.0000) hostmem_peak=7% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-06T21:53:12] v1 @4000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T22:01:49]   drain: nexus settled after 120+45s (persisted stabilized at 1200000)
+[2026-07-06T22:01:49] v1 @4000: PASS (-)  rps=4000 ok=100.0% p99=3ms rss 547→646MB slope=15.63MB/min persisted=1200000/1200000 (1.0000) hostmem_peak=7% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-06T22:01:49] v1 @8000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T22:10:27]   drain: nexus settled after 120+45s (persisted stabilized at 2400000)
+[2026-07-06T22:10:27] v1 @8000: PASS (-)  rps=8000 ok=100.0% p99=4ms rss 915→804MB slope=18.48MB/min persisted=2400000/2400000 (1.0000) hostmem_peak=9% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-06T22:10:27] v1 @16000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T22:19:07]   drain: nexus settled after 120+45s (persisted stabilized at 4798553)
+[2026-07-06T22:19:07] v1 @16000: PASS (-)  rps=16000 ok=100.0% p99=11ms rss 938→1007MB slope=-68.76MB/min persisted=4798553/4800000 (0.9997) hostmem_peak=21% gen_cpu_peak=17%
+[2026-07-06T22:19:07] v1 @24000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T22:27:48]   drain: nexus settled after 120+45s (persisted stabilized at 6944131)
+[2026-07-06T22:27:48] v1 @24000: FAIL (latency-runaway)  rps=23999 ok=97.9% p99=6537ms rss 623→1779MB slope=-437.11MB/min persisted=6944131/7199995 (0.9645) hostmem_peak=33% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-06T22:27:48] v2 @2000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T22:36:47]   drain: nexus settled after 120+45s (persisted stabilized at 600000)
+[2026-07-06T22:36:47] v2 @2000: PASS (-)  rps=2000 ok=100.0% p99=2ms rss 692→553MB slope=0.05MB/min persisted=600000/600000 (1.0000) hostmem_peak=7% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-06T22:36:47] v2 @4000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T22:45:24]   drain: nexus settled after 120+45s (persisted stabilized at 1200000)
+[2026-07-06T22:45:24] v2 @4000: PASS (-)  rps=4000 ok=100.0% p99=3ms rss 1176→633MB slope=-1.81MB/min persisted=1200000/1200000 (1.0000) hostmem_peak=8% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-06T22:45:24] v2 @8000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T22:54:02]   drain: nexus settled after 120+45s (persisted stabilized at 2399999)
+[2026-07-06T22:54:02] v2 @8000: PASS (-)  rps=7999 ok=100.0% p99=4ms rss 691→854MB slope=33.37MB/min persisted=2399999/2399999 (1.0000) hostmem_peak=9% gen_cpu_peak=10%
+[2026-07-06T22:54:02] v2 @16000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T23:02:41]   drain: nexus settled after 120+45s (persisted stabilized at 4800000)
+[2026-07-06T23:02:41] v2 @16000: PASS (-)  rps=16000 ok=100.0% p99=9ms rss 893→1215MB slope=-28.01MB/min persisted=4800000/4800000 (1.0000) hostmem_peak=20% gen_cpu_peak=17%
+[2026-07-06T23:02:41] v2 @24000 req/s — clean store + restart nexus, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   nexus idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-06T23:11:47]   drain: nexus settled after 120+45s (persisted stabilized at 7200000)
+[2026-07-06T23:11:47] v2 @24000: PASS (-)  rps=24000 ok=100.0% p99=28ms rss 693→1245MB slope=-81.24MB/min persisted=7200000/7200000 (1.0000) hostmem_peak=21% gen_cpu_peak=23%
+[2026-07-06T23:11:47] === DONE — report: /home/ec2-user/ae-nostream-newbuild/nexus-scanoff/phaseA/PHASE-A-REPORT.md ===

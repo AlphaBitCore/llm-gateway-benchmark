@@ -1,0 +1,20 @@
+[2026-07-07T04:27:26] === PHASE B — bifrost (gw:bifrost) @5000 req/s · 1800s · fault@900s for 30s · rounds:2 ===
+[2026-07-07T04:27:27] v1 — bifrost @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T04:43:21] FAULT: pg outage for 30s (minute 15)
+[2026-07-07T04:43:53] FAULT: recovered
+[2026-07-07T04:58:21] v1 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-07T05:01:09]   drain: settled after 120+45s (persisted=1517085)
+[2026-07-07T05:01:09] v1: survived=yes membound=yes p99=3ms expected=9000000 persisted=1517085 LOST=7482915 (slope=1.07MB/min hostpeak=6% gen_cpu_peak=100%)  ⚠ generator peak 100% ≥ 90% — may have throttled achieved rps below @5000
+[2026-07-07T05:01:09] v2 — bifrost @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T05:17:06] FAULT: pg outage for 30s (minute 15)
+[2026-07-07T05:17:38] FAULT: recovered
+[2026-07-07T05:32:04] v2 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-07T05:34:51]   drain: settled after 120+45s (persisted=1522042)
+[2026-07-07T05:34:52] v2: survived=yes membound=yes p99=3ms expected=9000000 persisted=1522042 LOST=7477958 (slope=3.31MB/min hostpeak=6% gen_cpu_peak=100%)  ⚠ generator peak 100% ≥ 90% — may have throttled achieved rps below @5000
+[2026-07-07T05:34:52] round stability: stable (n=2)

@@ -158,17 +158,21 @@ DISCLOSURE = """## Disclosure — read first
   high load and a backend outage* — and reports each gateway's measured behaviour on it. "Best"
   depends entirely on which capabilities you require; that judgement is left to the reader.
 - **Data caveats (none hidden):**
-  - **nexus data is from a pre-fix build** (public `develop`); a memory/latency fix for the scan-on
-    path was in flight at report time — the scan-on numbers are expected to improve on re-run.
-  - **litellm** required a mock change to be measurable at all: the mock originally returned a
-    constant response id, which LiteLLM upserts spend-logs on, collapsing every request into one row.
-    The mock now returns a unique id per response; litellm's numbers here are from that corrected run.
-  - **agentgateway**'s Phase A `latency-runaway` verdicts at 4k/8k are an artifact of a sub-millisecond
-    p99 rounding to 0 ms (since fixed); those steps served + persisted 100% and are read as sustained.
-  - **Only CPU-adjacent memory is sampled** (gateway-process RSS + host memory %); there is no
-    CPU-% or disk-I/O time series. Latency/throughput per step are the load generator's view.
-  - **Non-streaming only** (OpenAI in / OpenAI out). A streaming (SSE) pass — where the audit path is
-    harder (the gateway must tee the stream to storage while forwarding) — is a separate measurement.
+  - **nexus is the fixed build** (`abc-nexus-gateway` main `b065cffd`) — it includes the audit
+    death-spiral fix (bounded publish-retry + spillblock back-pressure + byte-bounded queue), the
+    HealthTracker async single-writer, and the per-SSE-frame fast-path. Where the old build
+    (`c2c7f76b`) is shown alongside, it is for before/after context only.
+  - **Components are unified across all gateways:** the same optimized load generator
+    (`nexus-loadtest` `87b26f0`, profile-tuned to sustain ~16k open-loop streaming on one box so the
+    generator is not the bottleneck) and the same mock (`nexus-mock-provider` `83d4f939`, unique
+    response id per request). litellm in particular needs the unique id — it upserts spend-logs on
+    the upstream id, so a constant id would collapse every request into one row.
+  - **Every FAIL step is classified by its actual numbers** (achieved vs target, ok%, p99, host mem,
+    RSS, persist ratio) — OVERLOAD-TIMEOUT / RPS-DROP / GATEWAY-MELTDOWN / HIGH-LATENCY / RECORD-LOSS
+    / OOM — so a bare "FAIL" is never mistaken for a crash. See the reading rule below.
+  - **Only CPU-adjacent memory is sampled** (gateway-process RSS + host memory %); plus the load
+    generator's own CPU per step (gen_cpu) to flag any step where the generator co-limited.
+    Latency/throughput per step are the load generator's view.
 """
 
 CAPABILITIES = """## What each gateway does per request (feature/category — read before the numbers)
@@ -232,20 +236,49 @@ triggers extra rounds until two agree.
 """
 
 
-def emit(results):
+def emit(results, mode="nostream"):
     o = []
-    o.append("# Audit-Endurance — cross-gateway comparison (non-streaming)\n")
-    src = rd(os.path.join(results, "SOURCE.lock")).strip()
-    o.append("Spec v2 · profile `nonstream-550` (550 in / 150 out) · one dedicated PostgreSQL box per "
-             "gateway · same c6i.4xlarge / gp3 for all. Numbers below are read from the raw "
-             "`phaseA/steps.tsv` and `phaseB/rounds.tsv`.\n")
-    o.append(DISCLOSURE)
-    o.append(CAPABILITIES)
+    stream = (mode == "stream")
+    profile = "stream-550" if stream else "nonstream-550"
 
+    # Discover the gateway set FIRST — the framing (cross-gateway vs single-gateway) depends on it.
     rows = [r for r in ROWS_ORDER if os.path.isdir(os.path.join(results, r))]
     rows += [os.path.basename(d.rstrip("/")) for d in glob.glob(os.path.join(results, "*", ""))
              if os.path.basename(d.rstrip("/")) not in ROWS_ORDER
              and os.path.isdir(os.path.join(d, "phaseA"))]
+    has_other = any(not r.startswith("nexus") for r in rows)
+
+    title_mode = "streaming (SSE)" if stream else "non-streaming"
+    # A streaming pass that carries only nexus is a new-build validation, NOT a cross-gateway compare
+    # (the other gateways' streaming data predates the load-generator fix and would be generator-capped).
+    if has_other:
+        o.append(f"# Audit-Endurance — cross-gateway comparison ({title_mode})\n")
+    else:
+        o.append(f"# Audit-Endurance — nexus new-build validation ({title_mode})\n")
+    src = rd(os.path.join(results, "SOURCE.lock")).strip()
+    o.append(f"Spec v2 · profile `{profile}` (550 in / 150 out) · one dedicated PostgreSQL box per "
+             "gateway · same c6i.4xlarge / gp3 for all. Numbers below are read from the raw "
+             "`phaseA/steps.tsv` and `phaseB/rounds.tsv`.\n")
+    if stream:
+        o.append("> **Streaming report.** Each response is streamed as ~150 SSE frames, so per-request "
+                 "gateway work is far higher than non-streaming and clean ceilings are much lower. "
+                 "Non-streaming is a separate report.\n")
+    else:
+        o.append("> **Non-streaming report.** One JSON response per request (no SSE). The streaming "
+                 "(SSE) pass is a separate report.\n")
+    if not has_other:
+        o.append("> **Scope — nexus only, and why.** This streaming pass carries **only nexus** "
+                 "(scan-off + scan-on). The streaming benchmark's whole point was that the *old* load "
+                 "generator was itself the bottleneck for SSE; the fixed generator (`87b26f0`, "
+                 "profile-tuned to ~16k open-loop streaming) was used to re-measure nexus on the new "
+                 "build. The other gateways' streaming numbers were captured with the **pre-fix "
+                 "generator** and would be **generator-capped, not comparable** — so they are "
+                 "deliberately excluded here rather than shown on unequal footing. The full "
+                 "cross-gateway comparison lives in the **non-streaming** report, where every gateway "
+                 "ran on the same unified components. The per-request capability table below is kept "
+                 "for context on what nexus does vs. a bare proxy.\n")
+    o.append(DISCLOSURE)
+    o.append(CAPABILITIES)
 
     # ---- Phase B headline (the axis this test isolates) ----
     o.append("## Phase B — the audit-durability headline (@5000 req/s, 30 min, backend stopped 30 s at minute 15)\n")
@@ -310,12 +343,17 @@ def emit(results):
 
 
 def main():
+    flags = [a for a in sys.argv[1:] if a.startswith("-")]
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    # mode: --stream / --nostream (default nostream). Determines title, profile label, intro.
+    mode = "stream" if "--stream" in flags else "nostream"
+    # Default raw dir follows the two-mode layout: audit-endurance-results/{stream,nostream}/raw.
     results = args[0] if args else os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "..", "..", "results-audit-endurance", "raw")
+        os.path.dirname(os.path.abspath(__file__)), "..", "..", "audit-endurance-results",
+        "streaming" if mode == "stream" else "nostream", "raw")
     if not os.path.isdir(results):
         sys.exit(f"no results dir: {results}")
-    print(emit(results))
+    print(emit(results, mode))
 
 
 if __name__ == "__main__":

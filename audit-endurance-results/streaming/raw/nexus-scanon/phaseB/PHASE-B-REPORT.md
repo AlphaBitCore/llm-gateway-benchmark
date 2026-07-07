@@ -1,0 +1,3 @@
+# Phase B — endurance soak: nexus-scanon
+
+Load 5000 req/s, 1800s, profile `stream-550`, fault (stop nexus-db PG 30s) at 900s, 2 rounds.

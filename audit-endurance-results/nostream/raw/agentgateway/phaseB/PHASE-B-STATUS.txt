@@ -1,0 +1,8 @@
+[2026-07-07T09:37:55] === PHASE B — agentgateway (gw:agentgateway) @5000 req/s · 1800s · fault@900s for 30s · rounds:2 ===
+[2026-07-07T09:37:56] v1 — agentgateway @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T09:53:50] FAULT: pg outage for 30s (minute 15)
+[2026-07-07T09:54:23] FAULT: recovered
+[2026-07-07T10:08:51] v1 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
