@@ -170,12 +170,14 @@ print(a.get('successful',0), a.get('total_turns',0) or 0, int((t.get('latency_ms
   # logs warmup requests too; summary-aggregate excludes warmup and skews Lost. (See phase-a note.)
   local completed; completed="$(on_lt "cat $out/results-*.jsonl 2>/dev/null | wc -l" | tr -dc '0-9')"; : "${completed:=0}"
 
-  # Archive the generator's FULL per-round artefacts into this round's dir before the next round's
-  # `rm -rf $out` wipes them: the summary JSON (full latency distribution + throughput + health) and
-  # the console. rounds.tsv only keeps the extracted p99 — this preserves the rich data for later
-  # re-analysis. The (potentially huge) results-*.jsonl is NOT copied.
-  scp "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest):$out/summary-*.json" "$dir/" >/dev/null 2>&1 || true
-  scp "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest):$out/console.txt"     "$dir/" >/dev/null 2>&1 || true
+  # Archive ALL of the generator's per-round artefacts into this round's dir before the next round's
+  # `rm -rf $out` wipes them — everything EXCEPT the (potentially huge) results-*.jsonl: the summary
+  # JSON (full latency distribution + throughput + generator_health), the human/CSV per-stage reports,
+  # the Prometheus metrics snapshot, and the console. rounds.tsv keeps only the extracted p99; this
+  # preserves the rich raw experiment data for later re-analysis. tar-pipe so any new artefact type is
+  # captured automatically.
+  timeout 60 ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$(inv_pub loadtest)" \
+    "tar -C $out -cf - --exclude='results-*.jsonl' . 2>/dev/null" | tar -C "$dir" -xf - 2>/dev/null || true
 
   note "v$r reconciling — settle ${SETTLE}s + adaptive drain (durable queue keeps writing after load)"
   sleep "$SETTLE"
