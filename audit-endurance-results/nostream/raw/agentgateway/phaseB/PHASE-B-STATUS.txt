@@ -6,3 +6,15 @@
 [2026-07-07T09:53:50] FAULT: pg outage for 30s (minute 15)
 [2026-07-07T09:54:23] FAULT: recovered
 [2026-07-07T10:08:51] v1 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-07T10:11:41]   drain: settled after 120+45s (persisted=8999929)
+[2026-07-07T10:11:42] v1: survived=yes membound=yes p99=2ms expected=9000000 persisted=8999929 LOST=71 (slope=0.11MB/min hostpeak=6% gen_cpu_peak=100%)  ⚠ generator peak 100% ≥ 90% — may have throttled achieved rps below @5000
+[2026-07-07T10:11:42] v2 — agentgateway @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T10:27:35] FAULT: pg outage for 30s (minute 15)
+[2026-07-07T10:28:09] FAULT: recovered
+[2026-07-07T10:42:37] v2 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-07T10:45:27]   drain: settled after 120+45s (persisted=8999998)
+[2026-07-07T10:45:28] v2: survived=yes membound=yes p99=2ms expected=9000000 persisted=8999998 LOST=2 (slope=-0.43MB/min hostpeak=6% gen_cpu_peak=100%)  ⚠ generator peak 100% ≥ 90% — may have throttled achieved rps below @5000
+[2026-07-07T10:45:28] round stability: stable (n=2)

@@ -63,7 +63,7 @@ Worst of n≥2 rounds. **Lost = requests the client completed (2xx) minus record
 | nexus-scanoff | 5,000 | yes | yes | 4 | 9,000,000 | 9,000,001 | **0** | 0.0000% |
 | nexus-scanon | 5,000 | yes | yes | 5 | 9,000,000 | 9,000,001 | **0** | 0.0000% |
 | bifrost | 5,000 | yes | yes | 3 | 9,000,000 | 1,517,085 | **7,482,915** | 83.1435% |
-| agentgateway | — | — | — | — | — | — | *Phase B pending* | — |
+| agentgateway | 5,000 | yes | yes | 2 | 9,000,000 | 8,999,929 | **71** | 0.0008% |
 | litellm | 200 | yes | yes | 19 | 360,000 | 352,463 | **7,537** | 2.0936% |
 
 ## Phase A — governed ceilings
