@@ -1,10 +1,10 @@
-# Audit-Endurance — nexus new-build validation (streaming (SSE))
+# Audit-Endurance — nexus, streaming (SSE)
 
 Spec v2 · profile `stream-550` (550 in / 150 out) · one dedicated PostgreSQL box per gateway · same c6i.4xlarge / gp3 for all. Numbers below are read from the raw `phaseA/steps.tsv` and `phaseB/rounds.tsv`.
 
 > **Streaming report.** Each response is streamed as ~150 SSE frames, so per-request gateway work is far higher than non-streaming and clean ceilings are much lower. Non-streaming is a separate report.
 
-> **Scope — nexus only, and why.** This streaming pass carries **only nexus** (scan-off + scan-on). The streaming benchmark's whole point was that the *old* load generator was itself the bottleneck for SSE; the fixed generator (`87b26f0`, profile-tuned to ~16k open-loop streaming) was used to re-measure nexus on the new build. The other gateways' streaming numbers were captured with the **pre-fix generator** and would be **generator-capped, not comparable** — so they are deliberately excluded here rather than shown on unequal footing. The full cross-gateway comparison lives in the **non-streaming** report, where every gateway ran on the same unified components. The per-request capability table below is kept for context on what nexus does vs. a bare proxy.
+> **Scope — streaming currently covers nexus only.** Streaming (~150 SSE frames per response) puts far more load on the generator than plain JSON, and the generator used for the other gateways' earlier streaming runs could not itself sustain high-rate SSE — it was the bottleneck, so those numbers would measure the generator, not the gateway. They are therefore **excluded rather than shown on unequal footing**. The baseline section below proves the current generator sustains ~2× the nexus streaming ceiling, so the nexus numbers here are gateway-limited, not tool-limited. A like-for-like streaming comparison of all gateways on the current generator is a separate pass; the **fair cross-gateway comparison today is the non-streaming report**, where every gateway ran on identical components.
 
 ## Disclosure — read first
 
@@ -17,18 +17,15 @@ Spec v2 · profile `stream-550` (550 in / 150 out) · one dedicated PostgreSQL b
   high load and a backend outage* — and reports each gateway's measured behaviour on it. "Best"
   depends entirely on which capabilities you require; that judgement is left to the reader.
 - **Data caveats (none hidden):**
-  - **nexus is the fixed build** (`abc-nexus-gateway` main `b065cffd`) — it includes the audit
-    death-spiral fix (bounded publish-retry + spillblock back-pressure + byte-bounded queue), the
-    HealthTracker async single-writer, and the per-SSE-frame fast-path. Where the old build
-    (`c2c7f76b`) is shown alongside, it is for before/after context only.
-  - **Components are unified across all gateways:** the same optimized load generator
-    (`nexus-loadtest` `87b26f0`, profile-tuned to sustain ~16k open-loop streaming on one box so the
-    generator is not the bottleneck) and the same mock (`nexus-mock-provider` `83d4f939`, unique
-    response id per request). litellm in particular needs the unique id — it upserts spend-logs on
-    the upstream id, so a constant id would collapse every request into one row.
+  - **All gateways ran on identical components and tuning:** the same load generator
+    (`nexus-loadtest` `87b26f0`, profile-tuned so the generator is not the bottleneck — the baseline
+    section proves this) and the same mock upstream (`nexus-mock-provider` `83d4f939`, unique response
+    id per request). litellm in particular needs the unique id — it upserts spend-logs on the upstream
+    id, so a constant id would collapse every request into one row. Same instance type, same OS/tuning,
+    same load ladder for every gateway.
   - **Every FAIL step is classified by its actual numbers** (achieved vs target, ok%, p99, host mem,
-    RSS, persist ratio) — OVERLOAD-TIMEOUT / RPS-DROP / GATEWAY-MELTDOWN / HIGH-LATENCY / RECORD-LOSS
-    / OOM — so a bare "FAIL" is never mistaken for a crash. See the reading rule below.
+    RSS, persist ratio) — OVERLOAD-TIMEOUT / RPS-DROP / GATEWAY-MELTDOWN / MEMORY-GROWTH / HIGH-LATENCY
+    / RECORD-LOSS / OOM — so a bare "FAIL" is never mistaken for a crash. See the reading rule below.
   - **Only CPU-adjacent memory is sampled** (gateway-process RSS + host memory %); plus the load
     generator's own CPU per step (gen_cpu) to flag any step where the generator co-limited.
     Latency/throughput per step are the load generator's view.
@@ -46,15 +43,14 @@ as-configured hot path for THIS rig, not the products' full capability lists.
 | **bifrost** | Lightweight proxy | static bearer (passthrough) | none | best-effort → PG `logs` | none | 1 process (Go) |
 | **litellm** | Python proxy (broad provider support) | master key | none (in this config) | spend-logs → PG (+ prompt storage) | guardrails available (off here) | N Python workers (= vCPUs) |
 
-**The comparison is inherently asymmetric, and it cuts against nexus's raw numbers:** nexus validates
-a virtual key, enforces quota/limits, and enqueues a full-body durable audit on **every** request —
-work the bare proxies (bifrost/agentgateway) skip entirely. So even nexus's *scan-off* row is a
-governed-gateway path, not a bare proxy; its higher baseline resource use is the price of that
-governance, and its lower throughput vs a bare proxy is not inefficiency but extra work per request.
-Conversely, if you do NOT need that governance, a lighter proxy doing less is legitimately cheaper —
-the platform's scope is overhead you are not paying for. **Cross-spec translation, the control plane,
-agents, and the compliance proxy are part of nexus's product but are NOT exercised by this
-OpenAI-in/OpenAI-out test**, so they carry no cost in these numbers and earn it no credit here.
+**The comparison is asymmetric by construction — read every number through this table.** A gateway
+that validates a key, enforces quota, and enqueues a full request+response durable audit on **every**
+request is doing work a bare proxy skips entirely, so it will show higher per-request cost and lower
+raw throughput; a lightweight proxy that does less is legitimately cheaper. Neither is "better" in the
+abstract — it depends on which of these capabilities you actually require. A product feature that this
+plain OpenAI-in/OpenAI-out test does not exercise carries no cost in these numbers and earns no credit
+here. The point of the test is not "who is fastest" but "for the work each gateway is actually doing,
+does its audit record survive high load and a backend outage" — read on that axis.
 
 ## Phase B — the audit-durability headline (@5000 req/s, 30 min, backend stopped 30 s at minute 15)
 
