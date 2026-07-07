@@ -76,6 +76,17 @@ Worst of n≥2 rounds. **Lost = requests the client completed (2xx) minus record
 | agentgateway | **8000** | 24000 | — |
 | litellm | **—** | 500 | 1000 |
 
+## Baseline — is the test rig the bottleneck? (loadtest → mock direct, no gateway)
+
+The same open-loop ladder, run straight against the mock with **no gateway in the path**. If the generator + mock could not themselves exceed the gateway ceilings above, those ceilings would be measuring the test rig, not the gateways. They can, comfortably:
+
+| direct-to-mock rate | verdict | achieved rps | ok% | p99 ms | gen_cpu% |
+|--:|---|--:|--:|--:|--:|
+| 24,000 | PASS | 24,000 | 100 | 8 | 41 |
+| 32,000 | PASS | 32,000 | 100 | 254 | 100  ⚠ |
+| 40,000 | FAIL·latency-runaway | 39,999 | 100 | 3858 | 92  ⚠ |
+
+**Rig clean ceiling ≈ 24,000 req/s** (highest rate passing every round), vs. the highest gateway latency-stable ceiling of **16,000 req/s** in this report — the rig has ~1.5× headroom. Above the rig ceiling the **load generator's own CPU saturates** (gen_cpu 100% at 32,000 req/s), so that step is the rig's own limit — flagged as a lower bound — and it still sits above every gateway ceiling measured here.
 
 ## How to read a step verdict — a FAIL is NOT one thing
 

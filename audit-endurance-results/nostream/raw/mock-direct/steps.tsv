@@ -1,0 +1,7 @@
+round	rate	verdict	fail_mode	achieved_rps	ok_pct	p99_ms	rss_base_mb	rss_end_mb	slope_mb_min	completed	persisted	complete_ratio	host_mem_peak_pct	gen_cpu_peak_pct
+v1	24000	PASS	-	24000	100.0	8	724	210	-34.57	7200000	0	0.0000	5	41
+v1	32000	PASS	-	32000	100.0	254	192	241	-123.17	9600000	0	0.0000	8	100
+v1	40000	FAIL	latency-runaway	39999	100.0	3858	239	261	-190.63	11999999	0	0.0000	8	92
+v2	24000	PASS	-	24000	100.0	5	255	203	-46.95	7200000	0	0.0000	4	21
+v2	32000	FAIL	latency-runaway	32000	100.0	4341	203	244	-241.10	9600000	0	0.0000	8	100
+v2	40000	FAIL	latency-runaway	40000	100.0	6111	243	262	-298.17	12000000	0	0.0000	8	87
