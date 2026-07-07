@@ -103,6 +103,7 @@ CLEAN_TABLES_agentgateway="request_logs,request_log_payloads"
 # ============================================================================
 store_kind() { case "$1" in
   kong) echo file;; tensorzero) echo clickhouse;; portkey) echo none;;
+  mock) echo none;;  # baseline target (loadtest→mock direct) — no gateway, no durable store; completeness is N/A
   nexus|bifrost|litellm|agentgateway) echo pg;; *) echo pg;; esac; }
 # durable table (pg/clickhouse). ⚠ VERIFY on pinned versions: bifrost=logs, litellm=LiteLLM_SpendLogs,
 # tensorzero ClickHouse inference table = ChatInference.
