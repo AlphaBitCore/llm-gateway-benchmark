@@ -72,6 +72,19 @@ Worst of n≥2 rounds. **Lost = requests the client completed (2xx) minus record
 | nexus-scanoff | **8000** | 8000 | — |
 | nexus-scanon | **8000** | 8000 | — |
 
+## Baseline — is the test rig the bottleneck? (loadtest → mock direct, no gateway)
+
+The same open-loop ladder, run straight against the mock with **no gateway in the path**. If the generator + mock could not themselves exceed the gateway ceilings above, those ceilings would be measuring the test rig, not the gateways. They can, comfortably:
+
+| direct-to-mock rate | verdict | achieved rps | ok% | p99 ms | gen_cpu% |
+|--:|---|--:|--:|--:|--:|
+| 8,000 | PASS | 8,000 | 100 | 5 | 24 |
+| 12,000 | PASS | 12,000 | 100 | 8 | 35 |
+| 16,000 | PASS | 16,000 | 100 | 14 | 44 |
+| 20,000 | FAIL·memory-growth | 19,941 | 100 | 31260 | 100  ⚠ |
+
+**Rig clean ceiling ≈ 16,000 req/s** (highest rate passing every round), vs. the highest gateway latency-stable ceiling of **8,000 req/s** in this report — the rig has ~2.0× headroom. At 8,000 req/s — the toughest gateway ceiling here — the rig alone served p99 **5 ms** with no gateway in the path, so the wall a gateway hits at that rate is the gateway's, not the harness's. Above the rig ceiling the **load generator's own CPU saturates** (gen_cpu 100% at 20,000 req/s), so that step is the rig's own limit — flagged as a lower bound — and it still sits above every gateway ceiling measured here.
+
 ## How to read a step verdict — a FAIL is NOT one thing
 
 A step "FAIL" is only "missed the strict SLO" (all three of: RSS slope ≈ 0 over the final 3 min,

@@ -39,10 +39,12 @@ def num(x, d=0.0):
         return d
 
 
-def load_steps(rowdir):
+def load_steps(rowdir, flat=False):
     """Phase A ladder → list of dicts, one per (round, rate). Skips a degenerate step (completed==0
-    and not PASS → box wedged past saturation, never a data point)."""
-    lines = rd(os.path.join(rowdir, "phaseA", "steps.tsv")).strip().splitlines()
+    and not PASS → box wedged past saturation, never a data point).
+    flat=True reads <rowdir>/steps.tsv directly (the mock-direct baseline has no phaseA/ subdir)."""
+    tsv = os.path.join(rowdir, "steps.tsv") if flat else os.path.join(rowdir, "phaseA", "steps.tsv")
+    lines = rd(tsv).strip().splitlines()
     out = []
     for l in lines[1:]:
         f = l.split("\t")
@@ -236,6 +238,48 @@ triggers extra rounds until two agree.
 """
 
 
+def baseline_section(results, max_gw_ceil):
+    """Tool-innocence baseline: the same ladder run loadtest→mock direct (no gateway). If the rig
+    (generator + mock) can exceed the gateway ceilings, the gateway numbers measure gateways, not the
+    harness. Reads mock-direct/steps.tsv (flat, no phaseA/); returns '' if no baseline was captured."""
+    steps = load_steps(os.path.join(results, "mock-direct"), flat=True)
+    if not steps:
+        return ""
+    st, _, _ = ceilings(steps)                                   # rig clean ceiling
+    at_gw = [s["p99"] for s in steps if s["rate"] == max_gw_ceil]
+    p99_at_gw = min(at_gw) if at_gw else None                    # best p99 the rig served at the gateway ceiling
+    fails = sorted((s for s in steps if s["verdict"] != "PASS"), key=lambda s: s["rate"])
+    o = ["## Baseline — is the test rig the bottleneck? (loadtest → mock direct, no gateway)\n",
+         "The same open-loop ladder, run straight against the mock with **no gateway in the path**. If "
+         "the generator + mock could not themselves exceed the gateway ceilings above, those ceilings "
+         "would be measuring the test rig, not the gateways. They can, comfortably:\n",
+         "| direct-to-mock rate | verdict | achieved rps | ok% | p99 ms | gen_cpu% |",
+         "|--:|---|--:|--:|--:|--:|"]
+    for s in steps:
+        if s["round"] != "v1":
+            continue
+        v = "PASS" if s["verdict"] == "PASS" else f"FAIL·{s['mode']}"
+        flag = "  ⚠" if s["gencpu"] >= 90 else ""
+        o.append(f"| {s['rate']:,} | {v} | {s['rps']:,} | {s['ok']:g} | {int(s['p99'])} | {s['gencpu']}{flag} |")
+    o.append("")
+    line = f"**Rig clean ceiling ≈ {st:,} req/s** (highest rate passing every round)"
+    if max_gw_ceil:
+        line += (f", vs. the highest gateway latency-stable ceiling of **{max_gw_ceil:,} req/s** in this "
+                 f"report — the rig has ~{st/max_gw_ceil:.1f}× headroom")
+    line += "."
+    if p99_at_gw is not None:
+        line += (f" At {max_gw_ceil:,} req/s — the toughest gateway ceiling here — the rig alone served "
+                 f"p99 **{int(p99_at_gw)} ms** with no gateway in the path, so the wall a gateway hits at "
+                 f"that rate is the gateway's, not the harness's.")
+    if fails and fails[0]["gencpu"] >= 90:
+        f0 = fails[0]
+        line += (f" Above the rig ceiling the **load generator's own CPU saturates** (gen_cpu "
+                 f"{f0['gencpu']}% at {f0['rate']:,} req/s), so that step is the rig's own limit — flagged "
+                 f"as a lower bound — and it still sits above every gateway ceiling measured here.")
+    o.append(line + "\n")
+    return "\n".join(o)
+
+
 def emit(results, mode="nostream"):
     o = []
     stream = (mode == "stream")
@@ -307,14 +351,19 @@ def emit(results, mode="nostream"):
     o.append("## Phase A — governed ceilings\n")
     o.append("| Gateway | Latency-stable ceiling (req/s) | Durability ceiling (req/s) | Crash point (OOM) |")
     o.append("|---|--:|--:|--:|")
+    max_gw_ceil = 0
     for r in rows:
         steps = load_steps(os.path.join(results, r))
         if not steps:
             o.append(f"| {r} | *pending* | — | — |")
             continue
         st, du, cr = ceilings(steps)
+        max_gw_ceil = max(max_gw_ceil, st or 0)
         o.append(f"| {r} | **{st or '—'}** | {du or '—'} | {cr if cr else '—'} |")
     o.append("")
+
+    # ---- Baseline: is the RIG (generator + mock) the bottleneck? (loadtest → mock, no gateway) ----
+    o.append(baseline_section(results, max_gw_ceil))
     o.append(HOWTO)
 
     # ---- Per-gateway Phase A ladder (round v1 shown; v2 in raw) ----

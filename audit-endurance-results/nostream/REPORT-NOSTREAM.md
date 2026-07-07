@@ -76,6 +76,7 @@ Worst of n≥2 rounds. **Lost = requests the client completed (2xx) minus record
 | agentgateway | **8000** | 24000 | — |
 | litellm | **—** | 500 | 1000 |
 
+
 ## How to read a step verdict — a FAIL is NOT one thing
 
 A step "FAIL" is only "missed the strict SLO" (all three of: RSS slope ≈ 0 over the final 3 min,

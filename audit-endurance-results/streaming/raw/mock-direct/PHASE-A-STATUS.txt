@@ -1,0 +1,52 @@
+[2026-07-07T10:52:15] === PHASE A — governed ceiling · gw:mock · rates:{8000 12000 16000 20000} · 300s/step · rounds:2 · SLO p99<2000ms ===
+[2026-07-07T10:52:16] ⚠ mock has NO durable store (OSS stateless) — 'complete' criterion is N/A; ceiling is memory+latency only
+[2026-07-07T10:52:16] store: mock → none
+[2026-07-07T10:52:17] v1 @8000 req/s — clean store + restart mock, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   mock idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T11:00:55]   drain: mock settled after 120+45s (persisted stabilized at 0)
+[2026-07-07T11:00:55] v1 @8000: PASS (-)  rps=8000 ok=100.0% p99=5ms rss 143→181MB slope=-0.26MB/min persisted=0/2400000 (0.0000) hostmem_peak=2% gen_cpu_peak=24%
+[2026-07-07T11:00:55] v1 @12000 req/s — clean store + restart mock, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   mock idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T11:09:34]   drain: mock settled after 120+45s (persisted stabilized at 0)
+[2026-07-07T11:09:34] v1 @12000: PASS (-)  rps=12000 ok=100.0% p99=8ms rss 150→189MB slope=-1.15MB/min persisted=0/3600000 (0.0000) hostmem_peak=3% gen_cpu_peak=35%
+[2026-07-07T11:09:34] v1 @16000 req/s — clean store + restart mock, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   mock idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T11:18:12]   drain: mock settled after 120+45s (persisted stabilized at 0)
+[2026-07-07T11:18:12] v1 @16000: PASS (-)  rps=16000 ok=100.0% p99=14ms rss 150→205MB slope=-1.99MB/min persisted=0/4800000 (0.0000) hostmem_peak=3% gen_cpu_peak=44%
+[2026-07-07T11:18:12] v1 @20000 req/s — clean store + restart mock, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   mock idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T11:26:55]   drain: mock settled after 120+45s (persisted stabilized at 0)
+[2026-07-07T11:26:55] v1 @20000: FAIL (memory-growth)  rps=19941 ok=100.0% p99=31260ms rss 156→2252MB slope=197.32MB/min persisted=0/5983367 (0.0000) hostmem_peak=10% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T11:26:55] v2 @8000 req/s — clean store + restart mock, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   mock idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T11:35:33]   drain: mock settled after 120+45s (persisted stabilized at 0)
+[2026-07-07T11:35:33] v2 @8000: PASS (-)  rps=8000 ok=100.0% p99=6ms rss 1696→195MB slope=0.52MB/min persisted=0/2400000 (0.0000) hostmem_peak=7% gen_cpu_peak=24%
+[2026-07-07T11:35:33] v2 @12000 req/s — clean store + restart mock, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   mock idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T11:44:12]   drain: mock settled after 120+45s (persisted stabilized at 0)
+[2026-07-07T11:44:12] v2 @12000: PASS (-)  rps=11999 ok=100.0% p99=9ms rss 170→206MB slope=1.90MB/min persisted=0/3599995 (0.0000) hostmem_peak=3% gen_cpu_peak=37%
+[2026-07-07T11:44:12] v2 @16000 req/s — clean store + restart mock, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   mock idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T11:52:51]   drain: mock settled after 120+45s (persisted stabilized at 0)
+[2026-07-07T11:52:51] v2 @16000: PASS (-)  rps=16000 ok=100.0% p99=25ms rss 175→216MB slope=2.82MB/min persisted=0/4800000 (0.0000) hostmem_peak=4% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T11:52:51] v2 @20000 req/s — clean store + restart mock, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   mock idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-07T12:01:32]   drain: mock settled after 120+45s (persisted stabilized at 0)
+[2026-07-07T12:01:32] v2 @20000: FAIL (latency-runaway)  rps=20000 ok=100.0% p99=29163ms rss 170→433MB slope=-147.97MB/min persisted=0/6000000 (0.0000) hostmem_peak=11% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-07T12:01:32] === DONE — report: /home/ec2-user/ae-baseline-stream/mock/PHASE-A-REPORT.md ===
