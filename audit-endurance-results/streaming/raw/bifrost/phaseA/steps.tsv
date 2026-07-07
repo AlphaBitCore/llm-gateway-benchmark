@@ -1,0 +1,6 @@
+round	rate	verdict	fail_mode	achieved_rps	ok_pct	p99_ms	rss_base_mb	rss_end_mb	slope_mb_min	completed	persisted	complete_ratio	host_mem_peak_pct	gen_cpu_peak_pct
+v1	2000	FAIL	memory-growth	1609	100.0	61210	317	16409	8294.73	199043	11002	0.0553	55	53
+v1	4000	FAIL	memory-growth	1338	100.0	108265	332	16178	13704.22	200569	11000	0.0548	54	100
+v1	8000	FAIL	memory-growth	745	99.9	133431	335	16973	5314.69	198233	11000	0.0555	56	95
+v1	16000	FAIL	memory-growth	0		0	331	16712	8489.24	199681	11000	0.0551	55	98
+v1	24000	FAIL	memory-growth	0		0	326	16947	13761.62	200134	11000	0.0550	56	99

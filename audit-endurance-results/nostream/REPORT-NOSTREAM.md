@@ -1,6 +1,8 @@
 # Audit-Endurance — cross-gateway comparison (non-streaming)
 
-Spec v2 · profile `nonstream-550` (550 in / 150 out) · one dedicated PostgreSQL box per gateway · same c6i.4xlarge / gp3 for all. Numbers below are read from the raw `phaseA/steps.tsv` and `phaseB/rounds.tsv`.
+Spec v2 · profile `nonstream-550` (550 in / 150 out) · one dedicated PostgreSQL box per gateway · same c6i.4xlarge / gp3 for all.
+
+> **Data provenance.** Every number in this report is loaded verbatim from the raw test output under `raw/<gateway>/` — `phaseA/steps.tsv` and `phaseB/rounds.tsv` (each row is the load generator's own per-step summary: achieved rps, ok%, p99, completed vs persisted) and `phaseA/**/rss.csv` (5-second RSS sampling). No figure is hand-entered. The prose is analysis *of those numbers*: each FAIL's nature is computed from that row's own achieved/ok%/p99/RSS/slope/persist-ratio, and the capability table below is configuration (what each gateway was set to do), labelled as such — not a test result. Regenerate with `scripts/bench/ae-compare.py` to reproduce every table from the raw files.
 
 > **Non-streaming report.** One JSON response per request (no SSE). The streaming (SSE) pass is a separate report.
 
@@ -170,8 +172,8 @@ its latency-stable ceiling.
 |--:|---|---|--:|--:|--:|--:|--:|--:|
 | 250 | FAIL·memory-growth | MEMORY-GROWTH — served + persisted 100% at low latency (p99 17 ms), but the gateway's memory is NOT bounded: RSS climbing +60 MB/min (RSS 11,259 MB, host mem 45%). Not killed at this step, but the upward trend means it would not survive a longer soak — an unsustainable-memory ceiling approaching OOM, not a clean crash | 250 | 100.0 | 17 | 11,259 | 75,000/75,000 (1.0000) | 45 |
 | 500 | FAIL·memory-growth | MEMORY-GROWTH — served + persisted 100% at low latency (p99 57 ms), but the gateway's memory is NOT bounded: RSS climbing +66 MB/min (RSS 11,615 MB, host mem 53%). Not killed at this step, but the upward trend means it would not survive a longer soak — an unsustainable-memory ceiling approaching OOM, not a clean crash | 500 | 100.0 | 57 | 11,615 | 150,000/150,000 (1.0000) | 53 |
-| 1,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 19,768 MB, slope +921 MB/min) and it stalled (p99 132,382 ms). achieved dropped to 903 because stalled requests back-pressured the generator to 100% — the GATEWAY dragged the generator down, NOT a generator shortfall. This is the gateway's real ceiling (its `memory-growth` mode) | 903 | 69.8 | 132382 | 19,768 | 190,541/272,499 (0.6992) | 85 |
-| 2,000 | FAIL·latency-runaway | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 14,036 MB, slope -126 MB/min) and it stalled (p99 178,782 ms). achieved dropped to 1,326 because stalled requests back-pressured the generator to 100% — the GATEWAY dragged the generator down, NOT a generator shortfall. This is the gateway's real ceiling (its `latency-runaway` mode) | 1,326 | 53.0 | 178782 | 14,036 | 229,077/408,093 (0.5613) | 94 |
+| 1,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 19,768 MB, slope +921 MB/min) and it stalled (p99 132,382 ms); achieved held near 903 but only 69.8% of requests succeeded. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 903 | 69.8 | 132382 | 19,768 | 190,541/272,499 (0.6992) | 85 |
+| 2,000 | FAIL·latency-runaway | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 14,036 MB, slope -126 MB/min) and it stalled (p99 178,782 ms); achieved collapsed to 1,326 req/s. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 1,326 | 53.0 | 178782 | 14,036 | 229,077/408,093 (0.5613) | 94 |
 
 ## Glossary
 

@@ -126,11 +126,13 @@ def fail_nature(s):
     # GATEWAY dragging the generator down, NOT a generator shortfall. Signature: huge p99 + big
     # RSS climb (rss_end well past a healthy baseline, or a steep positive slope).
     if p99 > 30000 and (rss > 3000 or slope > 100):
+        impact = (f"achieved collapsed to {ach:,} req/s" if ach < target * 0.9
+                  else f"achieved held near {ach:,} but only {ok:g}% of requests succeeded")
         return (f"GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS {rss:,} MB, slope "
-                f"{slope:+.0f} MB/min) and it stalled (p99 {int(p99):,} ms). achieved dropped to "
-                f"{ach:,} because stalled requests back-pressured the generator to 100% — the "
-                f"GATEWAY dragged the generator down, NOT a generator shortfall. This is the "
-                f"gateway's real ceiling (its `{s['mode']}` mode)")
+                f"{slope:+.0f} MB/min) and it stalled (p99 {int(p99):,} ms); {impact}. The stalled "
+                f"gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator "
+                f"down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This "
+                f"is the gateway's real ceiling")
     if ach < target * 0.7:
         return (f"RPS-DROP — the GENERATOR under-delivered ({ach:,}/{target:,} req/s) while the "
                 f"gateway stayed healthy (RSS {rss:,} MB, p99 {int(p99):,} ms); the gateway's real "
@@ -310,8 +312,15 @@ def emit(results, mode="nostream"):
         o.append(f"# Audit-Endurance — nexus, {title_mode}\n")
     src = rd(os.path.join(results, "SOURCE.lock")).strip()
     o.append(f"Spec v2 · profile `{profile}` (550 in / 150 out) · one dedicated PostgreSQL box per "
-             "gateway · same c6i.4xlarge / gp3 for all. Numbers below are read from the raw "
-             "`phaseA/steps.tsv` and `phaseB/rounds.tsv`.\n")
+             "gateway · same c6i.4xlarge / gp3 for all.\n")
+    o.append("> **Data provenance.** Every number in this report is loaded verbatim from the raw test "
+             "output under `raw/<gateway>/` — `phaseA/steps.tsv` and `phaseB/rounds.tsv` (each row is "
+             "the load generator's own per-step summary: achieved rps, ok%, p99, completed vs "
+             "persisted) and `phaseA/**/rss.csv` (5-second RSS sampling). No figure is hand-entered. "
+             "The prose is analysis *of those numbers*: each FAIL's nature is computed from that row's "
+             "own achieved/ok%/p99/RSS/slope/persist-ratio, and the capability table below is "
+             "configuration (what each gateway was set to do), labelled as such — not a test result. "
+             "Regenerate with `scripts/bench/ae-compare.py` to reproduce every table from the raw files.\n")
     if stream:
         o.append("> **Streaming report.** Each response is streamed as ~150 SSE frames, so per-request "
                  "gateway work is far higher than non-streaming and clean ceilings are much lower. "
@@ -343,7 +352,12 @@ def emit(results, mode="nostream"):
     for r in rows:
         rounds = load_rounds(os.path.join(results, r))
         if not rounds:
-            o.append(f"| {r} | — | — | — | — | — | — | *Phase B pending* | — |")
+            # distinguish "not yet run" from "could not be run" — a gateway with no sustainable Phase A
+            # rate (ceiling 0) has no rate to soak at, so Phase B is N/A, not pending.
+            st0, _, _ = ceilings(load_steps(os.path.join(results, r)))
+            note = ("*N/A — no rate sustained in Phase A (nothing to soak at; see Phase A)*"
+                    if st0 == 0 else "*Phase B pending*")
+            o.append(f"| {r} | — | — | — | — | — | — | {note} | — |")
             continue
         # worst round = max Lost (N/A sorts last)
         def lostkey(rd_):

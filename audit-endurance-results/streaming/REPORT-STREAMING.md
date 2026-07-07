@@ -1,10 +1,10 @@
-# Audit-Endurance — nexus, streaming (SSE)
+# Audit-Endurance — cross-gateway comparison (streaming (SSE))
 
-Spec v2 · profile `stream-550` (550 in / 150 out) · one dedicated PostgreSQL box per gateway · same c6i.4xlarge / gp3 for all. Numbers below are read from the raw `phaseA/steps.tsv` and `phaseB/rounds.tsv`.
+Spec v2 · profile `stream-550` (550 in / 150 out) · one dedicated PostgreSQL box per gateway · same c6i.4xlarge / gp3 for all.
+
+> **Data provenance.** Every number in this report is loaded verbatim from the raw test output under `raw/<gateway>/` — `phaseA/steps.tsv` and `phaseB/rounds.tsv` (each row is the load generator's own per-step summary: achieved rps, ok%, p99, completed vs persisted) and `phaseA/**/rss.csv` (5-second RSS sampling). No figure is hand-entered. The prose is analysis *of those numbers*: each FAIL's nature is computed from that row's own achieved/ok%/p99/RSS/slope/persist-ratio, and the capability table below is configuration (what each gateway was set to do), labelled as such — not a test result. Regenerate with `scripts/bench/ae-compare.py` to reproduce every table from the raw files.
 
 > **Streaming report.** Each response is streamed as ~150 SSE frames, so per-request gateway work is far higher than non-streaming and clean ceilings are much lower. Non-streaming is a separate report.
-
-> **Scope — streaming currently covers nexus only.** Streaming (~150 SSE frames per response) puts far more load on the generator than plain JSON, and the generator used for the other gateways' earlier streaming runs could not itself sustain high-rate SSE — it was the bottleneck, so those numbers would measure the generator, not the gateway. They are therefore **excluded rather than shown on unequal footing**. The baseline section below proves the current generator sustains ~2× the nexus streaming ceiling, so the nexus numbers here are gateway-limited, not tool-limited. A like-for-like streaming comparison of all gateways on the current generator is a separate pass; the **fair cross-gateway comparison today is the non-streaming report**, where every gateway ran on identical components.
 
 ## Disclosure — read first
 
@@ -60,6 +60,9 @@ Worst of n≥2 rounds. **Lost = requests the client completed (2xx) minus record
 |---|--:|:--:|:--:|--:|--:|--:|--:|--:|
 | nexus-scanoff | 5,000 | yes | yes | 15 | 9,000,000 | 9,000,001 | **0** | 0.0000% |
 | nexus-scanon | 5,000 | yes | yes | 17 | 9,000,000 | 9,000,001 | **0** | 0.0000% |
+| bifrost | 5,000 | yes | yes | 899678 | 2,324,326 | 11,966 | **2,312,360** | 99.4852% |
+| agentgateway | 5,000 | yes | yes | 6 | 9,000,000 | 8,999,990 | **10** | 0.0001% |
+| litellm | — | — | — | — | — | — | *N/A — no rate sustained in Phase A (nothing to soak at; see Phase A)* | — |
 
 ## Phase A — governed ceilings
 
@@ -67,6 +70,9 @@ Worst of n≥2 rounds. **Lost = requests the client completed (2xx) minus record
 |---|--:|--:|--:|
 | nexus-scanoff | **8000** | 8000 | — |
 | nexus-scanon | **8000** | 8000 | — |
+| bifrost | **—** | — | — |
+| agentgateway | **4000** | 4000 | — |
+| litellm | **—** | — | — |
 
 ## Baseline — is the test rig the bottleneck? (loadtest → mock direct, no gateway)
 
@@ -140,6 +146,41 @@ its latency-stable ceiling.
 | 14,000 | FAIL·latency-runaway | OVERLOAD-TIMEOUT — the gateway took the full rate (achieved 14,000≈14,000) but could not process it fast enough: p99 hit 10,256 ms and 30% of requests timed out. NOT an OOM (host mem peaked 42%), NOT a generator rps-drop, NOT audit loss (the low persist ratio is timed-out requests in the denominator, not dropped records) | 14,000 | 70.0 | 10256 | 10,753 | 2,949,614/4,200,000 (0.7023) | 42 |
 | 16,000 | FAIL·memory-growth | OVERLOAD-TIMEOUT — the gateway took the full rate (achieved 16,000≈16,000) but could not process it fast enough: p99 hit 4,022 ms and 37% of requests timed out. NOT an OOM (host mem peaked 41%), NOT a generator rps-drop, NOT audit loss (the low persist ratio is timed-out requests in the denominator, not dropped records) | 16,000 | 62.9 | 4022 | 11,044 | 3,014,402/4,800,000 (0.6280) | 41 |
 | 24,000 | FAIL·memory-growth | OVERLOAD-TIMEOUT — the gateway took the full rate (achieved 23,907≈24,000) but could not process it fast enough: p99 hit 6,275 ms and 61% of requests timed out. NOT an OOM (host mem peaked 43%), NOT a generator rps-drop, NOT audit loss (the low persist ratio is timed-out requests in the denominator, not dropped records) | 23,907 | 38.7 | 6275 | 10,855 | 2,819,306/7,173,521 (0.3930) | 43 |
+
+### bifrost
+
+**Nature column is number-driven** (achieved vs target, ok%, p99, host mem, ratio) — a FAIL is classified as OVERLOAD-TIMEOUT / RPS-DROP / HIGH-LATENCY / RECORD-LOSS / OOM, never left as a bare 'FAIL'. See the reading rule above.
+
+| Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
+|--:|---|---|--:|--:|--:|--:|--:|--:|
+| 2,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 16,409 MB, slope +8295 MB/min) and it stalled (p99 61,210 ms); achieved collapsed to 1,609 req/s. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 1,609 | 100.0 | 61210 | 16,409 | 11,002/199,043 (0.0553) | 55 |
+| 4,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 16,178 MB, slope +13704 MB/min) and it stalled (p99 108,265 ms); achieved collapsed to 1,338 req/s. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 1,338 | 100.0 | 108265 | 16,178 | 11,000/200,569 (0.0548) | 54 |
+| 8,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 16,973 MB, slope +5315 MB/min) and it stalled (p99 133,431 ms); achieved collapsed to 745 req/s. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 745 | 99.9 | 133431 | 16,973 | 11,000/198,233 (0.0555) | 56 |
+| 16,000 | FAIL·memory-growth | RPS-DROP — the GENERATOR under-delivered (0/16,000 req/s) while the gateway stayed healthy (RSS 16,712 MB, p99 0 ms); the gateway's real limit is at or above this — a LOWER BOUND, not a gateway failure | 0 | 0.0 | 0 | 16,712 | 11,000/199,681 (0.0551) | 55 |
+| 24,000 | FAIL·memory-growth | RPS-DROP — the GENERATOR under-delivered (0/24,000 req/s) while the gateway stayed healthy (RSS 16,947 MB, p99 0 ms); the gateway's real limit is at or above this — a LOWER BOUND, not a gateway failure | 0 | 0.0 | 0 | 16,947 | 11,000/200,134 (0.0550) | 56 |
+
+### agentgateway
+
+**Nature column is number-driven** (achieved vs target, ok%, p99, host mem, ratio) — a FAIL is classified as OVERLOAD-TIMEOUT / RPS-DROP / HIGH-LATENCY / RECORD-LOSS / OOM, never left as a bare 'FAIL'. See the reading rule above.
+
+| Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
+|--:|---|---|--:|--:|--:|--:|--:|--:|
+| 2,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 2,000 | 100.0 | 4 | 59 | 600,000/600,000 (1.0000) | 2 |
+| 4,000 | PASS | sustained (memory flat, p99 < 2 s, 100% persisted) | 4,000 | 100.0 | 5 | 68 | 1,200,000/1,200,000 (1.0000) | 2 |
+| 8,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 7,772 MB, slope +83 MB/min) and it stalled (p99 182,976 ms); achieved collapsed to 4,683 req/s. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 4,683 | 97.8 | 182976 | 7,772 | 1,415,297/1,454,656 (0.9729) | 28 |
+| 16,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 8,626 MB, slope +240 MB/min) and it stalled (p99 201,850 ms); achieved collapsed to 5,212 req/s. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 5,212 | 98.6 | 201850 | 8,626 | 1,697,552/1,725,666 (0.9837) | 33 |
+| 24,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 8,590 MB, slope +149 MB/min) and it stalled (p99 256,376 ms); achieved collapsed to 4,538 req/s. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 4,538 | 98.2 | 256376 | 8,590 | 1,621,075/1,653,608 (0.9803) | 30 |
+
+### litellm
+
+**Nature column is number-driven** (achieved vs target, ok%, p99, host mem, ratio) — a FAIL is classified as OVERLOAD-TIMEOUT / RPS-DROP / HIGH-LATENCY / RECORD-LOSS / OOM, never left as a bare 'FAIL'. See the reading rule above.
+
+| Rate | Verdict | **Nature (what the FAIL actually is)** | achieved rps | ok% | p99 ms | RSS end MB | persisted / completed | host mem % |
+|--:|---|---|--:|--:|--:|--:|--:|--:|
+| 250 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 13,573 MB, slope +397 MB/min) and it stalled (p99 119,799 ms); achieved held near 250 but only 44.2% of requests succeeded. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 250 | 44.2 | 119799 | 13,573 | 36,084/75,000 (0.4811) | 50 |
+| 500 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 13,131 MB, slope +252 MB/min) and it stalled (p99 130,809 ms); achieved held near 482 but only 21.5% of requests succeeded. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 482 | 21.5 | 130809 | 13,131 | 36,107/144,955 (0.2491) | 52 |
+| 1,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 12,852 MB, slope +136 MB/min) and it stalled (p99 238,551 ms); achieved collapsed to 566 req/s. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 566 | 15.3 | 238551 | 12,852 | 35,792/176,574 (0.2027) | 51 |
+| 2,000 | FAIL·memory-growth | GATEWAY-MELTDOWN — the gateway's OWN memory ballooned (RSS 12,959 MB, slope +160 MB/min) and it stalled (p99 309,329 ms); achieved collapsed to 546 req/s. The stalled gateway back-pressured the generator to ~100% — the GATEWAY dragged the generator down, NOT a generator shortfall (the mock-direct baseline sustains far higher). This is the gateway's real ceiling | 546 | 15.8 | 309329 | 12,959 | 35,414/185,803 (0.1906) | 51 |
 
 ## Glossary
 

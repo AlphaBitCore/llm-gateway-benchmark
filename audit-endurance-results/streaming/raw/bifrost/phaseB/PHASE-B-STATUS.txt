@@ -1,0 +1,11 @@
+[2026-07-05T10:30:21] === PHASE B — bifrost (gw:bifrost) @5000 req/s · 1800s · fault@900s for 30s · rounds:1 ===
+[2026-07-05T10:30:22] v1 — bifrost @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   bifrost idle (cpu 4% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-05T10:47:03] FAULT: pg outage for 30s (minute 15)
+[2026-07-05T10:47:34] FAULT: recovered
+[2026-07-05T11:03:56] v1 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-05T11:06:43]   drain: settled after 120+45s (persisted=11966)
+[2026-07-05T11:06:44] v1: survived=yes membound=yes p99=899678ms expected=2324326 persisted=11966 LOST=2312360 (slope=14.72MB/min hostpeak=62% gen_cpu_peak=99%)  ⚠ generator peak 99% ≥ 90% — may have throttled achieved rps below @5000
+[2026-07-05T11:06:44] round stability: stable (n=1)

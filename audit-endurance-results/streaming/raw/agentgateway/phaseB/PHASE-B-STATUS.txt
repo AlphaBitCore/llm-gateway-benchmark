@@ -1,0 +1,20 @@
+[2026-07-05T14:23:26] === PHASE B — agentgateway (gw:agentgateway) @5000 req/s · 1800s · fault@900s for 30s · rounds:2 ===
+[2026-07-05T14:23:27] v1 — agentgateway @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-05T14:39:19] FAULT: pg outage for 30s (minute 15)
+[2026-07-05T14:39:52] FAULT: recovered
+[2026-07-05T14:54:22] v1 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-05T14:57:11]   drain: settled after 120+45s (persisted=8999990)
+[2026-07-05T14:57:11] v1: survived=yes membound=yes p99=6ms expected=9000000 persisted=8999990 LOST=10 (slope=0.09MB/min hostpeak=6% gen_cpu_peak=35%)
+[2026-07-05T14:57:11] v2 — agentgateway @5000 req/s for 1800s, fault at 900s; clean store + restart
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   agentgateway idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-05T15:13:05] FAULT: pg outage for 30s (minute 15)
+[2026-07-05T15:13:38] FAULT: recovered
+[2026-07-05T15:28:08] v2 reconciling — settle 120s + adaptive drain (durable queue keeps writing after load)
+[2026-07-05T15:30:57]   drain: settled after 120+45s (persisted=8999997)
+[2026-07-05T15:30:58] v2: survived=yes membound=yes p99=6ms expected=9000000 persisted=8999997 LOST=3 (slope=-0.01MB/min hostpeak=6% gen_cpu_peak=40%)
+[2026-07-05T15:30:58] round stability: stable (n=2)

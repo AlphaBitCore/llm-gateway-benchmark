@@ -6,23 +6,25 @@ because streaming and non-streaming stress the gateway very differently.
 
 ```
 audit-endurance-results/
-├── nostream/                      one JSON response per request — the cross-gateway comparison
-│   ├── REPORT-NOSTREAM.md         ← all gateways, identical components
+├── nostream/                      one JSON response per request
+│   ├── REPORT-NOSTREAM.md         ← all 5 gateways
 │   └── raw/  nexus-scanoff · nexus-scanon · bifrost · litellm · agentgateway · mock-direct
 └── streaming/                     SSE responses (~150 frames/response — high per-request work)
-    ├── REPORT-STREAMING.md        ← nexus only for now (see below)
-    └── raw/  nexus-scanoff · nexus-scanon · mock-direct
+    ├── REPORT-STREAMING.md        ← all 5 gateways
+    └── raw/  nexus-scanoff · nexus-scanon · bifrost · litellm · agentgateway · mock-direct
 ```
 
 ## The two passes
 
-| | Gateways | Notes |
-|---|---|---|
-| **nostream/** | **all 5** (nexus-scanoff/scanon, bifrost, litellm, agentgateway) | Every gateway on identical components — the fair cross-gateway comparison. |
-| **streaming/** | **nexus only (for now)** | Streaming (~150 SSE frames/response) loads the generator far harder; the generator used for the other gateways' earlier streaming runs was itself the bottleneck, so those numbers would measure the tool, not the gateway, and are excluded rather than shown on unequal footing. A like-for-like streaming pass of all gateways is a separate run. The `mock-direct` baseline proves the current generator is not the limit. |
+Both are full **5-gateway** cross-gateway comparisons (nexus-scanoff, nexus-scanon, bifrost, litellm,
+agentgateway), each on identical components. They are separate reports because streaming and
+non-streaming stress the gateway very differently: streaming sends ~150 SSE frames per response, so
+per-request work is far higher and clean ceilings are much lower.
 
 Each pass carries a **`mock-direct`** baseline (loadtest → mock, no gateway) that establishes the
-generator + mock ceiling, so the report can show the gateway walls are the gateways', not the harness's.
+generator + mock ceiling, so the report can show the gateway walls are the gateways', not the harness's
+— on the streaming pass the baseline sustains ~2× the highest gateway ceiling, so where a gateway melts
+down (e.g. RSS ballooning to 7–16 GB), that is the gateway's own limit, not a generator shortfall.
 
 ## Components (identical for every gateway)
 

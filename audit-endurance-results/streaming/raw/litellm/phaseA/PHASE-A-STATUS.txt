@@ -1,0 +1,55 @@
+[2026-07-05T11:14:59] === PHASE A — governed ceiling · gw:litellm · rates:{250 500 1000 2000} · 300s/step · rounds:2 · SLO p99<2000ms ===
+[2026-07-05T11:14:59] store: litellm → pg on litellm-db
+[2026-07-05T11:15:00] health gate: litellm not ready yet (attempt 1) — waiting 10s
+[2026-07-05T11:15:10] health gate: litellm not ready yet (attempt 2) — waiting 10s
+[2026-07-05T11:15:22] config gate: litellm-db shared_buffers=8GB listen_addresses=*
+[2026-07-05T11:15:23] config gate: litellm → 10.20.2.222 wiring verified ✓
+[2026-07-05T11:15:23] v1 @250 req/s — clean store + restart litellm, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   litellm idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-05T11:25:58]   drain: litellm settled after 120+45s (persisted stabilized at 36084)
+[2026-07-05T11:25:58] v1 @250: FAIL (memory-growth)  rps=250 ok=44.2% p99=119799ms rss 10260→13573MB slope=396.60MB/min persisted=36084/75000 (0.4811) hostmem_peak=50% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-05T11:25:58] v1 @500 req/s — clean store + restart litellm, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   litellm idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-05T11:36:39]   drain: litellm settled after 120+45s (persisted stabilized at 36107)
+[2026-07-05T11:36:39] v1 @500: FAIL (memory-growth)  rps=482 ok=21.5% p99=130809ms rss 10260→13131MB slope=251.85MB/min persisted=36107/144955 (0.2491) hostmem_peak=52% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-05T11:36:39] v1 @1000 req/s — clean store + restart litellm, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   litellm idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-05T11:47:17]   drain: litellm settled after 120+45s (persisted stabilized at 35792)
+[2026-07-05T11:47:17] v1 @1000: FAIL (memory-growth)  rps=566 ok=15.3% p99=238551ms rss 10261→12852MB slope=136.19MB/min persisted=35792/176574 (0.2027) hostmem_peak=51% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-05T11:47:17] v1 @2000 req/s — clean store + restart litellm, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   litellm idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-05T11:57:58]   drain: litellm settled after 120+45s (persisted stabilized at 35414)
+[2026-07-05T11:57:58] v1 @2000: FAIL (memory-growth)  rps=546 ok=15.8% p99=309329ms rss 10261→12959MB slope=160.47MB/min persisted=35414/185803 (0.1906) hostmem_peak=51% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-05T11:57:58] v2 @250 req/s — clean store + restart litellm, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   litellm idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-05T12:08:29]   drain: litellm settled after 120+45s (persisted stabilized at 35557)
+[2026-07-05T12:08:29] v2 @250: FAIL (memory-growth)  rps=250 ok=44.0% p99=119799ms rss 10261→13604MB slope=357.21MB/min persisted=35557/75000 (0.4741) hostmem_peak=52% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-05T12:08:29] v2 @500 req/s — clean store + restart litellm, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   litellm idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-05T12:19:11]   drain: litellm settled after 120+45s (persisted stabilized at 35853)
+[2026-07-05T12:19:11] v2 @500: FAIL (memory-growth)  rps=497 ok=20.4% p99=125566ms rss 10260→13110MB slope=145.46MB/min persisted=35853/149181 (0.2403) hostmem_peak=50% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-05T12:19:11] v2 @1000 req/s — clean store + restart litellm, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   litellm idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-05T12:29:53]   drain: litellm settled after 120+45s (persisted stabilized at 35557)
+[2026-07-05T12:29:53] v2 @1000: FAIL (memory-growth)  rps=561 ok=15.5% p99=241696ms rss 10258→13011MB slope=152.19MB/min persisted=35557/175096 (0.2031) hostmem_peak=52% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-05T12:29:53] v2 @2000 req/s — clean store + restart litellm, then 300s open-loop
+[1;34m»[0m cooldown: 45s settle
+[1;32m✓[0m   litellm idle (cpu 0% ≤ 15%, conns 0 ≤ 2)
+[1;32m✓[0m cooldown complete
+[2026-07-05T12:40:33]   drain: litellm settled after 120+45s (persisted stabilized at 35558)
+[2026-07-05T12:40:33] v2 @2000: FAIL (memory-growth)  rps=546 ok=15.9% p99=317718ms rss 10261→12969MB slope=122.50MB/min persisted=35558/185652 (0.1915) hostmem_peak=51% gen_cpu_peak=100%  ⚠ GENERATOR peak 100% ≥ 90% — load generator may be a co-limit at this rate; treat as a LOWER BOUND
+[2026-07-05T12:40:33] === DONE — report: /home/ec2-user/ae-archive-stream/litellm/phaseA/PHASE-A-REPORT.md ===

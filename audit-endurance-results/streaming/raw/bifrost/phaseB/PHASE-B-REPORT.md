@@ -1,0 +1,3 @@
+# Phase B — endurance soak: bifrost
+
+Load 5000 req/s, 1800s, profile `stream-550`, fault (stop bifrost-db PG 30s) at 900s, 1 rounds.
