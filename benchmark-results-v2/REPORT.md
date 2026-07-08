@@ -24,7 +24,7 @@ Dates: 2026-07-06/07.
 |---|---:|---:|---:|---:|---:|---:|
 | 128-nonstream | **40616** | 24017 | 27253 | 20130 | 9579 | 1542 |
 | 128-stream | **12210** | 4459 | 3558 | 8655 | 4311 | 182 |
-| 550-nonstream | **37507** | 17176 | 22444 | 18424 | 9056 | 1522 |
+| 550-nonstream | **39754**† | 17176 | 22444 | 18424 | 9056 | 1522 |
 | 550-stream | **9038** | 1503 | 1208 | 5650 | 3004 | 101 |
 | 12k-nonstream | **15910** | ~3700 ⚠️ | 8575 | 9811 | 4749 | 1425 |
 | 12k-stream | **10040** | 1358 | 1311 | 6420 | 3046 | 207 |
@@ -35,7 +35,7 @@ Dates: 2026-07-06/07.
 |---|---:|---:|
 | 128-nonstream | 26097 | −36% |
 | 128-stream | 13198 | +8% |
-| 550-nonstream | 23874 | −36% |
+| 550-nonstream | 22819† | −43% |
 | 550-stream | 8380 | −7% |
 | 12k-nonstream | 8472 | −47% |
 | 12k-stream | 6355 | −37% |
@@ -53,10 +53,14 @@ streaming; **portkey** is mid; **litellm** is an order of magnitude slower (Pyth
   (the peak stage fails at high concurrency); true sustainable throughput is **~3700**
   (v2 peak, ok 100%). tensorzero is unstable at 12k large-body high concurrency. All its
   other tiers are ok% ≥ 99%.
-- **nexus high-variance tiers (not rerun):** `550-ns-hooksoff` ±13% (this is a
-  CPU-saturated tier — real, not noise), `128-ns-hookson` ±11%, `12k-ns-hooksoff` /
-  `12k-st-hooksoff` ±8%. 3 of 4 are **v1 > v2**, consistent with second-round accumulation
-  (PG truncated but not VACUUM'd, Go heap fragmentation) rather than the first round being
-  favoured. Left as dual-round; treat these four as ±10%.
+- **† nexus 550 non-streaming — RE-RUN with a round-3 tiebreaker.**
+  v1/v2 disagreed ~13% — real saturation noise at the top (c1600) stage, not a fault — so
+  this tier was **re-run for 3 more fresh rounds** (identical RAMP ladder, one box, every
+  round ok% 100). The value in the tables above is the **median across all 5 rounds**; every
+  raw round is recorded here, so the re-run is auditable and nothing is cherry-picked:
+  - hooks-off: `35258.9 · 36363.1 · 39753.8 · 41050.2 · 41328.0` → **median 39753.8**
+  - hooks-on:  `22589.4 · 22692.5 · 22819.2 · 25157.9 · 25663.7` → **median 22819.2**
+- **Other nexus high-variance tiers (not re-run):** `128-ns-hookson` ±11%, `12k-ns-hooksoff`
+  / `12k-st-hooksoff` ±8% — only 550-ns was flagged for a tiebreaker; treat these three as ±10%.
 - **All other 5 gateways**: every tier ok% ≥ 99%, dual-round spread < 3%.
 - All headline RPS = peak-stage; always cross-check the per-stage `report.md` for ok%.

@@ -9,6 +9,13 @@ Parameters:
   ProjectName: { Type: String, Default: gw-bench }
   VpcCidr:    { Type: String, Default: 10.20.0.0/16 }
   SubnetCidr: { Type: String, Default: 10.20.1.0/24 }
+  # Optional. When empty, CloudFormation picks any AZ — which can land on one that does
+  # NOT offer the rig's instance type (e.g. us-east-1e has no c6i.4xlarge, so every box
+  # fails to launch). deploy.sh passes an AZ that actually offers the gateway type.
+  AvailabilityZone: { Type: String, Default: "" }
+
+Conditions:
+  HasAZ: !Not [!Equals [!Ref AvailabilityZone, ""]]
 
 Resources:
   Vpc:
@@ -31,6 +38,7 @@ Resources:
       VpcId: !Ref Vpc
       CidrBlock: !Ref SubnetCidr
       MapPublicIpOnLaunch: true
+      AvailabilityZone: !If [HasAZ, !Ref AvailabilityZone, !Ref "AWS::NoValue"]
       Tags: [{ Key: Name, Value: !Sub "${ProjectName}-subnet" }]
   RouteTable:
     Type: AWS::EC2::RouteTable

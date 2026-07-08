@@ -33,23 +33,25 @@ docs/             LOADTEST-RUNBOOK.md (how to run + read results)
 ## Workflow
 
 ```
-build-box (from source) → deploy (CFN) → gen-inventory → provision (Ansible) → smoke-verify → load-test → tear down / stop
+deploy (CFN) → build-box (from source) → gen-inventory → provision (Ansible) → smoke-verify → load-test → tear down / stop
 ```
 
 ```bash
-scripts/build-box.sh                                     # build our bins from pinned source → artifacts/ (once, before first provision)
-./deploy.sh                                              # CFN: bring up the boxes
+./deploy.sh                                              # CFN: bring up the boxes (build-box borrows their subnet/SG/AMI)
+scripts/build-box.sh                                     # throwaway builder → our bins into artifacts/ (needs the stack up; once, before first provision)
 scripts/gen-inventory.sh <stack> <key.pem> <region>      # inventory from stack outputs
 cd ansible && ansible-playbook -i inventory.ini site.yml # host-native install + per-role smoke
 GATEWAY=bifrost scripts/bench/run-tiers.sh               # benchmark a gateway (all tiers)
 ```
 
 `build-box.sh` spins a throwaway EC2 builder, compiles our binaries (nexus ×3 + cp-ui + mock +
-loadtest) from pinned commits, self-terminates, and populates `artifacts/` (gitignored). Run it
-**once before the first `ansible-playbook`**; skip it on re-provisions where `artifacts/` is already
-populated. It links a cached `artifacts/vectorscan/libhs.a` (fast) or compiles libhs once and caches
-it. Source defaults to the public AlphaBitCore repos; override `NEXUS_REPO`/`MOCK_REPO`/`LOADTEST_REPO`
-(+ their `*_REF`) to build from a private fork (e.g. `itechchoice/abc-nexus-gateway`).
+loadtest) from pinned commits, self-terminates, and populates `artifacts/` (gitignored). It runs
+**after `deploy.sh`**: it discovers the builder's subnet/SG/AMI from the stack's running boxes, so
+`STACK` must be set (in `deploy.env`) and the stack already up. Run it **once before the first
+`ansible-playbook`**; skip it on re-provisions where `artifacts/` is already populated. It links a
+cached `artifacts/vectorscan/libhs.a` (fast) or compiles libhs once and caches it. Source defaults to
+the public AlphaBitCore repos; override `NEXUS_REPO`/`MOCK_REPO`/`LOADTEST_REPO` (+ their `*_REF`, and
+`ssh-add` a key first for a private `git@` repo) to build from a private fork (e.g. `itechchoice/abc-nexus-gateway`).
 
 Each gateway role ends with a smoke check asserting it reaches the shared mock.
 `docs/LOADTEST-RUNBOOK.md` covers running the benchmark and reading the report

@@ -279,9 +279,19 @@ else
   if [ "$sel" = "__create__" ]; then
     NET_STACK="$(prompt_free_name "name for the new network stack" "$NET_STACK" stack_exists)"
     inf "creating a dedicated VPC + public subnet via stack '$NET_STACK' (CFN-managed)…"
+    # c6i.4xlarge (and some newer types) aren't offered in every AZ — e.g. us-east-1e has
+    # no c6i.4xlarge, so an unpinned subnet landing there makes every box fail to launch
+    # ("instance type not supported in your requested Availability Zone"). Pin the subnet
+    # to an AZ that actually offers the gateway instance type.
+    subnet_az="$(aws_ ec2 describe-instance-type-offerings --location-type availability-zone \
+      --filters "Name=instance-type,Values=$GATEWAY_TYPE" \
+      --query 'InstanceTypeOfferings[0].Location' --output text 2>/dev/null || true)"
+    [ "$subnet_az" = "None" ] && subnet_az=""
+    az_override=()
+    [ -n "$subnet_az" ] && { az_override=("AvailabilityZone=$subnet_az"); inf "  pinning subnet to $subnet_az (offers $GATEWAY_TYPE)"; }
     aws cloudformation deploy --region "$REGION" --stack-name "$NET_STACK" \
       --template-file "$ROOT/cloudformation/network-stack.yaml" \
-      --parameter-overrides "ProjectName=$NET_STACK"
+      --parameter-overrides "ProjectName=$NET_STACK" ${az_override[@]+"${az_override[@]}"}
     VPC_ID=$(aws_ cloudformation describe-stacks --stack-name "$NET_STACK" \
       --query "Stacks[0].Outputs[?OutputKey=='VpcId'].OutputValue" --output text)
     SUBNET_ID=$(aws_ cloudformation describe-stacks --stack-name "$NET_STACK" \

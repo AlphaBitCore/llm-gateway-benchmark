@@ -24,7 +24,8 @@ in the numbered sections below.
 
 | I want to… | run this | what it does |
 |------------|----------|--------------|
-| **Build the whole environment** (boxes **and** software, one shot) | `PROVISION=1 ./deploy.sh` | interactive bring-up (pick account/region/key/VPC/SG) **then** auto-runs Ansible. (Or `./deploy.sh` then `cd ansible && ansible-playbook -i inventory.ini site.yml`.) → §1–3 |
+| **Build our binaries from source** (after the boxes are up, before provisioning) | `scripts/build-box.sh` | throwaway builder → nexus×3 + cp-ui + mock + loadtest at pinned commits into `artifacts/` (gitignored) + `SOURCE.lock`, then self-terminates. **Zero config on the control box** (STACK/REGION auto-detect). Skip if `artifacts/` already populated. → §2.5 |
+| **Build the whole environment** (boxes **and** software) | `./deploy.sh` → `scripts/build-box.sh` → `ansible-playbook` | a first bring-up is these **three steps in order** — build-box needs the boxes up, and must fill `artifacts/` before Ansible copies from it. `PROVISION=1 ./deploy.sh` one-shots deploy+provision **only when `artifacts/` is already built**. → §1–3, §2.5 |
 | **Stop one or more machines** (save cost) | `scripts/boxes.sh` | menu: pick account/region → list boxes → select one/many → **stop**. (Scriptable: `scripts/box.sh stop nexus bifrost`.) → §8 |
 | **Start stopped machines** | `scripts/box.sh start nexus` | then `scripts/gen-inventory.sh gw-bench ~/.ssh/<key>.pem us-east-1` (public IPs changed) → §8 |
 | **Destroy the entire environment** | `./down.sh` | deletes the whole CloudFormation stack (all boxes) → §8 |
@@ -124,15 +125,59 @@ DEPLOY_LITELLM=true DEPLOY_KONG=true DEPLOY_PORTKEY=true DEPLOY_TENSORZERO=true
 
 ---
 
+## 2.5 Build our binaries from source (build-box)
+
+The rig runs **our own** binaries — nexus (×3) + cp-ui, the mock, and the load generator —
+built from **pinned commits**, never compiled on the gateway boxes (a binding rule). The Ansible
+roles only **copy** from `artifacts/`, so that directory must be populated first. `build-box.sh`
+spins a **throwaway** EC2 builder, compiles all of them, writes `artifacts/SOURCE.lock` (the repo +
+commit each binary came from), and self-terminates.
+
+**Order matters: `deploy.sh` (§2) → `build-box.sh` → provision (§3).** The builder borrows its
+subnet / security-group / AMI from the stack's already-running boxes, so the stack must be up.
+
+```bash
+scripts/build-box.sh
+```
+
+**No env to set up on the control box** (or any box in the stack): `STACK` defaults to `gw-bench`
+and `REGION` auto-detects from IMDS — the same convention as `control-bootstrap.sh` /
+`gen-inventory.sh`, so build-box discovers everything from the running stack. Only a **non-default**
+stack/region (or running from a laptop) needs `STACK=`/`REGION=` (inline or in `deploy.env`).
+
+- **Skip it** if `artifacts/` is already populated from an earlier build (binaries don't change
+  between provisions unless you rebuild).
+- `artifacts/vectorscan/libhs.a` is **reused** if present (fast link); compiled once only if absent.
+- This is why a first bring-up is **three separate steps**, not the one-shot `PROVISION=1 ./deploy.sh`
+  (which would provision before the binaries exist).
+
+**Building from a private fork** (internal testing against `itechchoice/…` instead of the public
+AlphaBitCore repos) — load the key into ssh-agent, override the repo URLs, and **pin exact commits**
+so the build is reproducible and comparable to prior results:
+
+```bash
+eval "$(ssh-agent -s)"; ssh-add ~/.ssh/id_rsa          # a key with access to the private repos
+NEXUS_REPO=git@github.com:itechchoice/abc-nexus-gateway.git   NEXUS_REF=<sha> \
+MOCK_REPO=git@github.com:itechchoice/nexus-mock-provider.git  MOCK_REF=<sha> \
+LOADTEST_REPO=git@github.com:itechchoice/nexus-loadtest.git   LOADTEST_REF=<sha> \
+  scripts/build-box.sh
+```
+
+`SOURCE.lock` then records exactly which repo + commit each binary came from — cite it in the report.
+
+---
+
 ## 3. Install the software on the boxes
 
 ```bash
 cd ansible && ansible-playbook -i inventory.ini site.yml
 ```
 This installs and configures every box (host-native, no containers): kernel tuning,
-PostgreSQL/Redis where needed, each gateway, and the load generator. It is
-**idempotent** — safe to re-run. It takes several minutes (the gateways download/build
-their bits).
+PostgreSQL/Redis where needed, each gateway, and the load generator. **Our** binaries
+(nexus ×3, mock, loadtest) are **copied** from `artifacts/` — populate it with `build-box.sh`
+first (§2.5), or this step fails on an empty `artifacts/`. The third-party gateways
+(bifrost/litellm/kong/portkey/tensorzero/agentgateway) install themselves here. It is
+**idempotent** — safe to re-run, and takes several minutes.
 
 **Success looks like** `PLAY RECAP` with `failed=0` for every box, and each gateway's
 `Smoke ... ok` line (it confirms the gateway reaches the mock and gets

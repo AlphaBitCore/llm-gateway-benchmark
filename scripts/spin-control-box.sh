@@ -15,7 +15,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$ROOT/deploy.env" ] && . "$ROOT/deploy.env"
 
-STACK="${STACK:?set STACK (in deploy.env)}"
+STACK="${STACK:-gw-bench}"                         # default like control-bootstrap.sh; override for a non-default stack
 REGION="${REGION:-us-east-1}"
 KEY_NAME="${KEY_NAME:?set KEY_NAME — the EC2 key pair, same one the rig uses}"
 TYPE="${CONTROL_TYPE:-t3.large}"

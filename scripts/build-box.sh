@@ -35,7 +35,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$ROOT/deploy.env" ] && . "$ROOT/deploy.env"
 
-STACK="${STACK:?set STACK (in deploy.env) — used to discover subnet/SG/AMI}"
+# No manual env needed on the control box (or any box in the stack): STACK defaults to
+# gw-bench and REGION auto-detects from this box's IMDS — the SAME convention as
+# control-bootstrap.sh / control-ssh-setup.sh / gen-inventory.sh. build-box then discovers
+# subnet/SG/AMI from the stack's running boxes. Set STACK=/REGION= (env or deploy.env)
+# only for a non-default stack/region, or when running off a laptop (no IMDS → us-east-1).
+STACK="${STACK:-gw-bench}"
+if [ -z "${REGION:-}" ]; then
+  _tok="$(curl -s -m 2 -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' 2>/dev/null || true)"
+  REGION="$(curl -s -m 2 ${_tok:+-H "X-aws-ec2-metadata-token: $_tok"} 'http://169.254.169.254/latest/meta-data/placement/region' 2>/dev/null || true)"
+  [ -n "$REGION" ] && echo "→ region auto-detected from this box (IMDS): $REGION" >&2
+fi
 REGION="${REGION:-us-east-1}"
 TYPE="${BUILD_TYPE:-c6i.4xlarge}"          # match the gateway boxes: Ice Lake → AVX512VBMI build runs there
 NAME="${BUILD_NAME:-${STACK}-builder}"
